@@ -1,0 +1,10 @@
+{
+	// Only files, no script: requests for files are free and without a limit.
+	"name": "watari",
+	"compatibility_date": "2026-12-24",
+	"assets": { "directory": "build", "not_found_handling": "404-page" },
+	"routes": [{ "pattern": "watari.iceyio.me", "custom_domain": true }],
+	// One address only.
+	"workers_dev": false,
+	"preview_urls": false
+}

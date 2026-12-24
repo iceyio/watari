@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - uses: actions/cache@v6
+        id: audit
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0
+      - if: steps.audit.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-audit --version 0.23.0
+      - run: cargo audit
+      - run: cargo fmt --check -p watari-maps
+      - run: cargo clippy --locked -p watari-maps --all-targets --no-deps -- -D warnings
+      - run: cargo test --locked --workspace
+
+  # The output, read by the code of the games themselves. Nothing of theirs ships with Watari.
+  second-parsers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/cache@v6
+        id: checkers
+        with:
+          path: checkers
+          key: checkers-${{ hashFiles('tools/**') }}
+      - if: steps.checkers.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p checkers
+          tools/etterna-check/build.sh checkers/etterna-check
+          tools/quaver-check/build.sh checkers/quaver-check
+      - run: cargo test --locked -p watari-maps --test second_parser -- --include-ignored
+        env:
+          ETTERNA_CHECK: ${{ github.workspace }}/checkers/etterna-check
+          QUAVER_CHECK: ${{ github.workspace }}/checkers/quaver-check/quaver-check
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v6
+        id: wasm
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/bin/wasm-bindgen
+            target
+          key: wasm-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Install wasm-bindgen
+        if: steps.wasm.outputs.cache-hit != 'true'
+        run: |
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' Cargo.lock)
+          cargo install --locked wasm-bindgen-cli --version "$version"
+      - run: npm run build:wasm
+      - run: npm ci
+      - run: npm audit --omit=dev
+      - run: npm run lint
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium firefox webkit
+        working-directory: site
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: test-results
+          path: site/test-results

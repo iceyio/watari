@@ -1,0 +1,12 @@
+vendor/
+reference/
+target/
+.toolchain/
+packages/convert/wasm/
+site/build/
+site/.svelte-kit/
+site/.wrangler/
+site/test-results/
+package-lock.json
+*.md
+*.yml

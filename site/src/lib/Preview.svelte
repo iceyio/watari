@@ -1,0 +1,121 @@
+<script lang="ts">
+	import type { Chart } from '@watari/convert';
+	import { onMount } from 'svelte';
+	import PlayButton from './PlayButton.svelte';
+
+	interface Props {
+		chart: Chart;
+		notes: Int32Array;
+	}
+
+	let { chart, notes }: Props = $props();
+
+	/** The most a column takes. Wider ones do not look like a playfield any more. */
+	const LANE = 84;
+	/** Milliseconds between the top and the bottom of the picture. */
+	const WINDOW = 1400;
+	let canvas = $state<HTMLCanvasElement>();
+	let start = $derived(notes[0] ?? 0);
+	let position = $derived(start);
+	let playing = $state(false);
+	let width = $state(0);
+
+	const end = $derived(start + chart.lengthMs);
+
+	function clock(ms: number): string {
+		const seconds = Math.max(0, Math.floor(ms / 1000));
+		return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+	}
+
+	$effect(() => {
+		if (!canvas || width === 0) return;
+		const height = 360;
+		const scale = window.devicePixelRatio || 1;
+		canvas.width = width * scale;
+		canvas.height = height * scale;
+		const context = canvas.getContext('2d');
+		if (!context) return;
+		context.scale(scale, scale);
+		const style = getComputedStyle(canvas);
+		const colours = [
+			style.getPropertyValue('--color-ink'),
+			style.getPropertyValue('--color-hold'),
+			style.getPropertyValue('--color-roll'),
+			style.getPropertyValue('--color-mine')
+		];
+		const lane = Math.min(LANE, width / chart.keys);
+		const across = lane * chart.keys;
+		context.translate((width - across) / 2, 0);
+		context.fillStyle = style.getPropertyValue('--color-line');
+		// The sides have a line too where the columns do not fill the picture.
+		for (let i = 0; i <= chart.keys; i++) context.fillRect(Math.round(i * lane), 0, 1, height);
+		const y = (ms: number) => height - 24 - ((ms - position) / WINDOW) * (height - 24);
+		context.fillRect(0, height - 24, across, 2);
+		for (let i = 0; i < notes.length; i += 4) {
+			const [from = 0, to = 0, column = 0, kind = 0] = notes.subarray(i, i + 4);
+			if (from > position + WINDOW) break;
+			if (to < position - 100) continue;
+			const left = column * lane + 3;
+			context.fillStyle = colours[kind] ?? '';
+			if (kind === 3) {
+				context.beginPath();
+				context.arc(left + lane / 2 - 3, y(from), 5, 0, Math.PI * 2);
+				context.fill();
+				continue;
+			}
+			if (to > from) {
+				context.globalAlpha = 0.45;
+				context.fillRect(left + lane * 0.15, y(to), lane * 0.7 - 6, y(from) - y(to));
+				context.globalAlpha = 1;
+			}
+			context.fillRect(left, y(from) - 8, lane - 6, 8);
+		}
+	});
+
+	$effect(() => {
+		if (!playing) return;
+		let last = performance.now();
+		let frame = requestAnimationFrame(function step(now) {
+			position = Math.min(end, position + now - last);
+			last = now;
+			if (position >= end) playing = false;
+			else frame = requestAnimationFrame(step);
+		});
+		return () => cancelAnimationFrame(frame);
+	});
+
+	onMount(() => {
+		playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+	});
+
+	function toggle() {
+		if (!playing && position >= end) position = start;
+		playing = !playing;
+	}
+</script>
+
+<div class="group/player relative">
+	<div class="relative" bind:clientWidth={width}>
+		<div role="img" aria-label="Notes of {chart.name} at {clock(position - start)}">
+			<canvas class="h-90 w-full rounded-lg bg-page" bind:this={canvas}></canvas>
+		</div>
+		<PlayButton {playing} onclick={toggle} />
+	</div>
+	<!-- It lies over the picture while the pointer or the keyboard is there. -->
+	<div
+		class="absolute inset-x-2 bottom-2 flex items-center gap-3 rounded-control bg-page/92 px-3 py-1 group-hover/player:opacity-100 can-hover:opacity-0 can-hover:transition-opacity can-hover:group-has-focus-visible/player:opacity-100 no-hover:static no-hover:mt-2 no-hover:bg-transparent no-hover:p-0"
+	>
+		<input
+			class="min-w-0 flex-1"
+			type="range"
+			min={start}
+			max={end}
+			step="10"
+			bind:value={position}
+			style:--fill={(position - start) / (end - start || 1)}
+			aria-label="Position in the map"
+			aria-valuetext={clock(position - start)}
+		/>
+		<span class="tabular-nums">{clock(position - start)} / {clock(chart.lengthMs)}</span>
+	</div>
+</div>

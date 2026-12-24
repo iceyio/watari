@@ -1,0 +1,624 @@
+import { BlobReader, BlobWriter, ZipReader } from '@zip.js/zip.js';
+import { describe, expect, it } from 'vitest';
+import { Converter } from '../wasm/watari_maps.js';
+import { Session } from '../src/session.ts';
+import {
+	callsOf,
+	LuaError,
+	readLua,
+	redirected,
+	Script,
+	Table,
+	type Host
+} from '../src/skin/lua.ts';
+import { noteskinName } from '../src/skin/etterna-write.ts';
+import { RHYTHMS, type Colour } from '../src/skin/model.ts';
+import type { Game, SkinInfo, SkinRequest } from '../src/types.ts';
+import { zip, type Files } from './helpers.ts';
+import { decode, NodePainter, pixel, png, type Pixels } from './raster.ts';
+import { BLUE, CLEAR, GREEN, GREY, osuSkin, quaverSkin, RED, snapColour } from './skins.ts';
+
+const WHITE: Colour = [255, 255, 255, 255];
+
+const metrics = `[Global]
+FallbackNoteSkin=common
+[NoteDisplay]
+TapNoteNoteColorTextureCoordSpacingY=.125 // eighths
+HoldHeadNoteColorTextureCoordSpacingY=.125
+FlipHoldBodyWhenReverse=1
+StopDrawingHoldBodyOffsetFromTail=0
+[Mine]
+ShowGlass=off
+[ReceptorOverlay]
+InitCommand=visible,false
+PressCommand=visible,true
+`;
+const script = `
+--[[ Down is turned for the others. ]]
+local skin = {}
+skin.ButtonRedir = { Up = "Down", Down = "Down", Left = "Down", Right = "Down" }
+skin.Rotate = { Up = 180, Down = 0, Left = 90, Right = -90 }
+skin.ElementRedir = { ["Hold Body Inactive"] = "Hold Body Active"; ["Hold Bottomcap Inactive"] = "Hold Bottomcap Active"; }
+skin.PartsToRotate = { ["Receptor"] = true, ["Tap Note"] = true, ["Hold Head Inactive"] = true }
+skin.Blank = { ["Hold Tail Inactive"] = true }
+function skin.Load()
+	local sElement = Var "Element"
+	if string.find(sElement, "Head") then sElement = "Tap Note" end
+	return LoadActor(NOTESKIN:GetPath("Down", sElement))
+end
+return skin`;
+
+/** An arrow skin in the usual form. The lower quarter of a note is white, which shows the turn. */
+const arrows: Files = {
+	'Arrows/NoteSkin.lua': script,
+	'Arrows/metrics.ini': metrics,
+	'Arrows/_arrow 1x8 (doubleres).png': png(128, 1024, (_, y) =>
+		y % 128 >= 96 ? WHITE : snapColour(Math.floor(y / 128))
+	),
+	'Arrows/Down Tap Note.lua':
+		'return Def.ActorFrame { Def.Sprite { Texture = "_arrow", Frame0000 = 0, Delay0000 = 1 } }',
+	// Red at the head of the hold, blue at its end.
+	'Arrows/Down Hold Body Active.png': png(64, 64, (_, y) => (y < 32 ? RED : BLUE)),
+	'Arrows/Down Hold BottomCap Active.png': png(64, 32, (_, y) => (y < 16 ? RED : BLUE)),
+	'Arrows/Looks/idle.png': png(64, 64, GREY),
+	'Arrows/Looks/pressed.png': png(64, 64, GREEN),
+	'Arrows/Looks/glass.png': png(64, 64, RED),
+	'Arrows/Looks/off.png': png(4, 4, CLEAR),
+	'Arrows/Looks/stage.png': png(400, 400, RED),
+	'Arrows/Down Receptor.lua': `
+local reverse = string.find(GAMESTATE:GetPlayerState():GetPlayerOptionsString("ModsLevel_Preferred"), "Reverse")
+local glass = tostring(NOTESKIN:GetMetric("Mine", "ShowGlass")) == "off" and "off" or "glass"
+local t = Def.ActorFrame {
+	Def.Sprite { Texture = "Looks/idle", InitCommand = function(self) if reverse then self:zoomto(32, 32):y(16) end end },
+	Def.Sprite { Texture = "Looks/" .. glass },
+	Def.Sprite { Texture = "Looks/stage", InitCommand = cmd(x,96) }
+}
+t[#t + 1] = Def.Sprite {
+	Texture = "Looks/pressed",
+	InitCommand = NOTESKIN:GetMetricA("ReceptorOverlay", "InitCommand"),
+	PressCommand = NOTESKIN:GetMetricA("ReceptorOverlay", "PressCommand")
+}
+return t`,
+	'Arrows/Down Roll Body Active.png': png(64, 64, RED)
+};
+
+async function convert(files: Files, target: Game, edits: Partial<SkinRequest> = {}) {
+	const session = new Session(new Converter(), new NodePainter());
+	const opened = await session.open([{ path: 'skin.zip', file: await zip(files) }]);
+	const info = opened.skins[0] as SkinInfo;
+	expect(opened.skins).toHaveLength(1);
+	const { name, author, layouts } = info;
+	const result = await session.convertSkin({
+		...{ skin: info.id, target, name, author, layouts, rhythm: 0 },
+		...edits
+	});
+	const out = new Map<string, Uint8Array>();
+	for (const entry of await new ZipReader(new BlobReader(result.file)).getEntries())
+		if (!entry.directory)
+			out.set(
+				entry.filename,
+				new Uint8Array(await (await entry.getData(new BlobWriter())).arrayBuffer())
+			);
+	const picture = (path: string): Pixels => {
+		const file = out.get(path);
+		if (!file) throw new Error(`${path} is missing: ${[...out.keys()].join(', ')}`);
+		return decode(file);
+	};
+	const text = (path: string) => new TextDecoder().decode(out.get(path));
+	return { session, info, result, out, picture, text };
+}
+
+describe('Etterna to Quaver', () => {
+	it('turns one arrow for all columns and keeps the colour of each note value', async () => {
+		const { info, picture, text } = await convert(arrows, 'quaver');
+		expect(info).toMatchObject({ game: 'etterna', name: 'Arrows', byRhythm: true });
+		expect(text('skin.ini')).toContain('ColorObjectsBySnapDistance = True');
+		// White is below for Down, on the left for Left, above for Up, on the right for Right.
+		for (const [lane, x, y] of [
+			[1, 4, 64],
+			[2, 64, 124],
+			[3, 64, 4],
+			[4, 124, 64]
+		] as const) {
+			const note = picture(`4k/HitObjects/note-hitobject-${lane}.png`);
+			expect(pixel(note, x, y)).toEqual(WHITE);
+			expect(pixel(note, 64, 64)).toEqual(snapColour(0));
+		}
+		const snaps = ['2nd', '3rd', '4th', '6th', '8th', '12th', '16th', '48th'];
+		expect(snaps).toHaveLength(RHYTHMS.length - 1);
+		// The sheet has eight colours, and the last counts for everything finer.
+		for (const [i, snap] of snaps.entries())
+			for (const name of ['note-hitobject', 'note-holdhitobject'])
+				expect(pixel(picture(`4k/HitObjects/${name}-2-${snap}.png`), 64, 64)).toEqual(
+					snapColour(Math.min(7, i + 1))
+				);
+	});
+
+	it('turns holds over, since notes fall down', async () => {
+		const { picture } = await convert(arrows, 'quaver');
+		const body = picture('4k/HitObjects/note-holdbody-1.png');
+		expect(pixel(body, 32, 2)).toEqual(BLUE);
+		expect(pixel(body, 32, 60)).toEqual(RED);
+		// The end starts in the middle of its picture and goes up.
+		const end = picture('4k/HitObjects/note-holdend-1.png');
+		expect([end.width, end.height]).toEqual([64, 64]);
+		expect([4, 28, 48].map((y) => pixel(end, 32, y))).toEqual([BLUE, RED, CLEAR]);
+	});
+
+	it('reads what the commands of a receptor show', async () => {
+		const { picture, result } = await convert(arrows, 'quaver');
+		const up = picture('4k/Receptors/receptor-up-2.png');
+		const down = picture('4k/Receptors/receptor-down-2.png');
+		const at = (image: Pixels, x: number, y: number) =>
+			pixel(image, Math.floor(x * image.width), Math.floor(y * image.height));
+		// Half as wide, and moved down by a quarter.
+		expect(at(up, 0.5, 0.75)).toEqual(GREY);
+		expect(at(up, 0.5, 0.25)[3]).toBe(0);
+		expect(at(up, 0.1, 0.75)[3]).toBe(0);
+		expect(at(down, 0.1, 0.25)).toEqual(GREEN);
+		const lines = result.report.map(({ what }) => what);
+		expect(lines).toContain('Pictures of the stage');
+		expect(lines).toContain('Rolls');
+		expect(lines).not.toContain('Scripts');
+	});
+
+	it('gives osu! the colour of the chosen note value', async () => {
+		const { picture, text } = await convert(arrows, 'osu', { rhythm: 3 });
+		const name = /NoteImage1: (.+)/.exec(text('skin.ini'))?.[1]?.trim() ?? '';
+		const note = picture(`${name.replaceAll('\\', '/')}.png`);
+		expect(pixel(note, note.width / 2, note.height / 2)).toEqual(snapColour(3));
+	});
+});
+
+describe('noteskins that build on others', () => {
+	const rest = Object.fromEntries(
+		Object.entries(arrows)
+			.filter(([path]) => !/Receptor|Looks/.test(path))
+			.map(([path, file]) => [path.replace('Arrows', 'dance/Base'), file])
+	);
+
+	it('finds them beside the skin', async () => {
+		const session = new Session(new Converter(), new NodePainter());
+		const variant = {
+			'dance/Variant/metrics.ini': '[Global]\nFallbackNoteSkin=Base\n',
+			'dance/Variant/Down Receptor.png': png(64, 64, GREEN)
+		};
+		const { skins } = await session.open([
+			{ path: 'pack.zip', file: await zip({ ...rest, ...variant }) }
+		]);
+		expect(skins.map(({ name }) => name).sort()).toEqual(['Base', 'Variant']);
+		expect(skins.every(({ byRhythm }) => byRhythm)).toBe(true);
+	});
+
+	it('follows .redir files and the rules of the default noteskin', async () => {
+		const { picture } = await convert(
+			{
+				'Plain/metrics.ini': '[NoteDisplay]\nTapNoteNoteColorTextureCoordSpacingY=0\n',
+				'Plain/Down Tap Note.redir': '_note\n',
+				'Plain/_note.png': png(64, 64, (_, y) => (y >= 48 ? WHITE : RED))
+			},
+			'quaver'
+		);
+		expect(pixel(picture('4k/HitObjects/note-hitobject-3.png'), 32, 4)).toEqual(WHITE);
+	});
+
+	it('refuses other game modes and skins it cannot read', async () => {
+		const session = new Session(new Converter(), new NodePainter());
+		const { skins, skipped } = await session.open([
+			{
+				path: 'pack.zip',
+				file: await zip({
+					'pump/Five/NoteSkin.lua': script,
+					'dance/Odd/NoteSkin.lua': 'this is not lua ('
+				})
+			}
+		]);
+		expect(skins).toEqual([]);
+		expect(skipped).toHaveLength(2);
+		expect(skipped.find(({ name }) => name === 'pump/Five')?.reason).toContain('for pump');
+	});
+});
+
+describe('ways of writing a noteskin', () => {
+	const open = async (files: Files) =>
+		new Session(new Converter(), new NodePainter()).open([
+			{ path: 'pack.zip', file: await zip(files) }
+		]);
+	const middle = (image: Pixels) =>
+		pixel(image, Math.floor(image.width / 2), Math.floor(image.height / 2));
+
+	const note = 'Def.Sprite { Texture = "_note.png" }';
+	it.each([
+		['loads itself', `return Def.ActorFrame { ${'LoadActor("Down Tap Note.lua"), '.repeat(10)} }`],
+		[
+			'plays itself',
+			`return Def.Sprite { Texture = "_note.png", InitCommand = function(self) ${'self:playcommand("Init") '.repeat(10)} end }`
+		],
+		['doubles a text', `local a = "aa" ${'a = a .. a '.repeat(40)} return ${note}`]
+	])('refuses a noteskin that %s without end', async (_, script) => {
+		const { skins, skipped } = await open({
+			'dance/Loop/metrics.ini': metrics,
+			'dance/Loop/_note.png': png(64, 64, RED),
+			'dance/Loop/Down Tap Note.lua': script
+		});
+		expect(skins).toEqual([]);
+		expect(skipped[0]?.reason).toBe('The scripts of this noteskin take too much work to read.');
+	});
+
+	it('reads a variant of a noteskin of Etterna that has only a sheet', async () => {
+		// Nine colours of 64 make 576, in a texture of 1024: a step is 64 / 1024.
+		const { info, picture, result } = await convert(
+			{
+				'Variant/metrics.ini': '[Global]\nFallbackNoteSkin=DivideByInf\n',
+				'Variant/_Down Tap Note 1x9.png': png(64, 576, (_, y) => snapColour(Math.floor(y / 64)))
+			},
+			'quaver'
+		);
+		expect(info.byRhythm).toBe(true);
+		for (const [i, snap] of ['2nd', '3rd', '4th', '6th', '8th', '12th', '16th', '48th'].entries())
+			expect(middle(picture(`4k/HitObjects/note-hitobject-2-${snap}.png`))).toEqual(
+				snapColour(i + 1)
+			);
+		const fallback = result.report.find(({ what }) => what === 'Fallback noteskin');
+		expect(fallback?.why).toContain('DivideByInf and DivideByZero');
+	});
+
+	it('takes a file for every note value', async () => {
+		const files: Files = {
+			'Many/NoteSkin.lua': script,
+			'Many/Down Tap Note.lua': 'return Def.Sprite { Texture = "n" .. Var "Color" }',
+			'Many/Down Hold Body Active.lua': 'return Def.Sprite { Texture = "n" .. Var "Color" }'
+		};
+		for (const [i, name] of RHYTHMS.entries())
+			files[`Many/n${name}.png`] = png(64, 64, snapColour(i));
+		const { picture, result } = await convert(files, 'quaver');
+		expect(middle(picture('4k/HitObjects/note-hitobject-1.png'))).toEqual(snapColour(0));
+		expect(middle(picture('4k/HitObjects/note-hitobject-1-2nd.png'))).toEqual(snapColour(1));
+		expect(middle(picture('4k/HitObjects/note-hitobject-1-48th.png'))).toEqual(snapColour(8));
+		expect(result.report.map(({ what }) => what)).toContain('Colours of holds');
+	});
+
+	it('follows Redir, and actors given to other files', async () => {
+		const { picture } = await convert(
+			{
+				'Own/metrics.ini': '[Global]\nFallbackNoteSkin=common\n',
+				'Own/NoteSkin.lua': `
+local ret = ... or {}
+ret.RedirTable = { Up = "Down", Down = "Down", Left = "Down", Right = "Down" }
+local OldRedir = ret.Redir
+ret.Redir = function(sButton, sElement)
+	sButton, sElement = OldRedir(sButton, sElement)
+	if sElement == "Tap Note" then sButton = ret.RedirTable[sButton] end
+	return sButton, sElement
+end
+local OldRedir = ret.Redir
+ret.Redir = function(sButton, sElement)
+	if string.find(sElement, "Body") then return "Up", "Hold Body Active" end
+	return OldRedir(sButton, sElement)
+end
+return ret`,
+				'Own/Down Tap Note.png': png(64, 64, RED),
+				'Own/Left Hold Head Inactive.png': png(64, 64, GREEN),
+				'Own/Up Hold Body Active.png': png(64, 64, BLUE),
+				'Own/Ready.png': png(64, 64, (_, y) => (y >= 48 ? WHITE : GREY)),
+				'Own/_frame.lua': 'local t = ... return t .. { NoneCommand = cmd(zoom,1) }',
+				'Own/Fallback Receptor.lua': `return Def.ActorFrame {
+	LoadActor("_frame", NOTESKIN:LoadActor("", "Ready")) .. {
+		InitCommand = cmd(baserotationz,180;playcommand,"Set");
+		SetCommand = cmd(visible,not GAMESTATE:GetGameplayLeadIn());
+	};
+}`
+			},
+			'quaver'
+		);
+		expect(middle(picture('4k/HitObjects/note-hitobject-1.png'))).toEqual(RED);
+		expect(middle(picture('4k/HitObjects/note-holdhitobject-1.png'))).toEqual(GREEN);
+		expect(middle(picture('4k/HitObjects/note-holdbody-1.png'))).toEqual(BLUE);
+		const receptor = picture('4k/Receptors/receptor-up-1.png');
+		expect(pixel(receptor, Math.floor(receptor.width / 2), 4)).toEqual(WHITE);
+	});
+
+	it('says why it cannot take a noteskin', async () => {
+		const { skins, skipped } = await open({
+			'dance/Model/NoteSkin.lua': script,
+			'dance/Model/Down Tap Note.lua': 'return Def.Model { Meshes = "note.txt" }',
+			'dance/Layers/noteskin.lua': 'return { notes = "notes.lua", layers = { "receptors.lua" } }',
+			'dance/Layers/Down Tap Note 2x8.png': png(64, 256, RED),
+			'dance/Bare/metrics.ini': '[Global]\nFallbackNoteSkin=DivideByZero\n',
+			'dance/Endless/NoteSkin.lua':
+				'local r = {} r.Redir = function(a, b) a, b = f(a, b) return f(a, b) end f = r.Redir return r',
+			'Themes/Some/metrics.ini': '[Global]\n',
+			'Themes/Some/ThemeInfo.ini': '[ThemeInfo]\n'
+		});
+		expect(skins).toEqual([]);
+		const why = Object.fromEntries(skipped.map(({ name, reason }) => [name, reason]));
+		expect(Object.keys(why).sort()).toEqual(
+			['Bare', 'Endless', 'Layers', 'Model'].map((name) => `dance/${name}`)
+		);
+		expect(why['dance/Model']).toContain('3D models');
+		expect(why['dance/Layers']).toContain('StepMania 5.1');
+		expect(why['dance/Bare']).toContain('DivideByZero');
+	});
+});
+
+describe('the name of a noteskin', () => {
+	it('is one that Etterna can choose', () => {
+		for (const [name, folder] of [
+			['Cinnamon', 'Cinnamon'],
+			['4K arrows, blue', '4K_arrows_blue'],
+			['Dark', 'Skin_Dark'],
+			['default', 'Skin_default'],
+			['C4 bars', 'Skin_C4_bars'],
+			['m1', 'Skin_m1'],
+			['2x', 'Skin_2x'],
+			['Mint', 'Mint'],
+			['渡り　スキン', '渡り_スキン']
+		] as const) {
+			expect(noteskinName(name)).toBe(folder);
+			expect(noteskinName(folder)).toBe(folder);
+		}
+	});
+
+	it('is reported when it changes', async () => {
+		const names = async (skin: Parameters<typeof convert>[0]) =>
+			(await convert(skin, 'etterna')).result.report
+				.map(({ what }) => what)
+				.filter((what) => what.startsWith('Name'));
+		expect(await names(osuSkin)).toEqual(['Name: Sample_skin']);
+		expect(await names(quaverSkin)).toEqual([]);
+	});
+});
+
+describe('osu! to Etterna', () => {
+	it('draws a missing hold body without gaps, as Etterna repeats it', async () => {
+		const { picture } = await convert(osuSkin, 'etterna');
+		const body = picture('NoteSkins/dance/Sample_skin/Down Hold Body (res 64x15, 32bpp).png');
+		for (const y of [0, body.height - 1])
+			expect(pixel(body, body.width / 2, y)).toEqual([120, 180, 235, 255]);
+	});
+});
+
+describe('Quaver to Etterna', () => {
+	const root = 'NoteSkins/dance/Sample';
+
+	it('writes a noteskin with a sheet of eight colours', async () => {
+		const { picture, text, result } = await convert(quaverSkin, 'etterna');
+		expect(result.fileName).toBe('Sample.zip');
+		expect(text(`${root}/metrics.ini`)).toContain('TapNoteNoteColorTextureCoordSpacingY=0.125');
+		expect(text(`${root}/metrics.ini`)).toContain('UseStretchHolds=1');
+		// 100 of 104 are the column, the rest is the space between them: 61.5 of 64.
+		const sheet = picture(`${root}/_Down Note 1x8 (res 64x496, 32bpp).png`);
+		expect(Math.log2(sheet.width) % 1).toBe(0);
+		expect(Math.log2(sheet.height) % 1).toBe(0);
+		for (let i = 0; i < 8; i++)
+			expect(pixel(sheet, sheet.width / 2, Math.floor(((i + 0.5) * sheet.height) / 8))).toEqual(
+				snapColour(i)
+			);
+		const dropped = result.report.filter(({ level }) => level === 'dropped');
+		expect(dropped.map(({ what }) => what)).toEqual(
+			expect.arrayContaining(['5K', 'Column width and hit position', 'Everything around the notes'])
+		);
+	});
+
+	it('gives every column files of its own, which go before those of the default noteskin', async () => {
+		const { out } = await convert(quaverSkin, 'etterna');
+		for (const button of ['Left', 'Down', 'Up', 'Right'])
+			for (const element of ['Tap Note', 'Hold Head', 'Hold Body', 'Hold Tail', 'Receptor'])
+				expect(
+					[...out.keys()].filter((path) => path.startsWith(`${root}/${button} ${element}`))
+				).toHaveLength(1);
+	});
+
+	it('fills the picture of a hold end to its edges, which Etterna would darken', async () => {
+		const { out, picture } = await convert(quaverSkin, 'etterna');
+		const path = [...out.keys()].find((path) => path.startsWith(`${root}/Left Hold Tail`)) ?? '';
+		const end = picture(path);
+		expect([Math.log2(end.width) % 1, Math.log2(end.height) % 1]).toEqual([0, 0]);
+		for (const y of [0, end.height - 1]) expect(pixel(end, end.width / 2, y)[3]).toBe(255);
+	});
+
+	it('can read its own noteskin, with everything in its place', async () => {
+		const { result, session, info } = await convert(quaverSkin, 'etterna');
+		const again = new Session(new Converter(), new NodePainter());
+		const { skins } = await again.open([{ path: 'a.zip', file: result.file }]);
+		const [before, after] = [
+			await session.look(info.id, 4, 0),
+			await again.look(skins[0]!.id, 4, 0)
+		];
+		// Etterna has columns of 102.4 without space between them, where this skin has 104 with it.
+		const scale = 102.4 / 104;
+		const middle = (look: typeof before) => look.tuning.hitY - look.columns[0]!.note.height / 2;
+		// The picture goes as far down from the middle of a note as before.
+		const below = (look: typeof before) => look.columns[0]!.receptor.bottom - middle(look);
+		expect(Math.abs(below(after) - below(before) * scale)).toBeLessThan(2);
+		expect(skins[0]!.byRhythm).toBe(true);
+	});
+
+	it('keeps names out of the script', async () => {
+		const { text, out } = await convert(quaverSkin, 'etterna', {
+			name: '../x\nos.exit()',
+			author: 'a\nos.exit()'
+		});
+		expect(
+			[...out.keys()].every((path) => /^NoteSkins\/(dance|kb7)\/[^/]+\/[^/]+$/.test(path))
+		).toBe(true);
+		const file = [...out.keys()].find((path) => path.endsWith('NoteSkin.lua')) ?? '';
+		expect(text(file)).not.toMatch(/^os\.exit/m);
+	});
+
+	it('refuses a skin without 4K and 7K', async () => {
+		const five = Object.fromEntries(
+			Object.entries(quaverSkin).filter(([path]) => !/^[47]k\//.test(path))
+		);
+		five['skin.ini'] = '[General]\nName = Five\n[5K]\nColumnSize = 60\n';
+		await expect(convert(five, 'etterna')).rejects.toThrow('4K and 7K only');
+	});
+});
+
+describe('7K', () => {
+	const loader = `local skin = ... or {}
+skin.ElementRedirs = { ["Hold Head Inactive"] = "Tap Note" }
+skin.ButtonRedirs = {
+	Left = "White", Down = "White", Up = "White", Right = "White",
+	Key1 = "White", Key2 = "Blue", Key3 = "White", Key4 = "Yellow", Key5 = "White", Key6 = "Blue", Key7 = "White"
+}
+skin.Load = function()
+	return LoadActor(NOTESKIN:GetPath(skin.ButtonRedirs[Var "Button"], skin.ElementRedirs[Var "Element"] or Var "Element"))
+end
+return skin`;
+	const YELLOW: Colour = [255, 255, 0, 255];
+	const bars = (root: string): Files => ({
+		[`${root}/NoteSkin.lua`]: loader,
+		[`${root}/metrics.ini`]: '[NoteDisplay]\nTapNoteNoteColorTextureCoordSpacingY=0\n',
+		[`${root}/White Tap Note.png`]: png(64, 16, WHITE),
+		[`${root}/Blue Tap Note.png`]: png(64, 16, BLUE),
+		[`${root}/Yellow Tap Note.png`]: png(64, 16, YELLOW)
+	});
+	const seen = ({ picture }: Awaited<ReturnType<typeof convert>>, keys: number) =>
+		Array.from({ length: keys }, (_, i) =>
+			pixel(picture(`${keys}k/HitObjects/note-hitobject-${i + 1}.png`), 8, 4)
+		);
+	const SEVEN = [WHITE, BLUE, WHITE, YELLOW, WHITE, BLUE, WHITE];
+
+	it('is read from the folder for kb7, with every column in its place', async () => {
+		const made = await convert(bars('NoteSkins/kb7/Bars'), 'quaver');
+		expect(made.info).toMatchObject({ name: 'Bars', layouts: [{ keys: 7 }] });
+		expect(seen(made, 7)).toEqual(SEVEN);
+	});
+
+	it('is found without that folder, next to 4K if the skin has both', async () => {
+		const made = await convert(bars('Bars'), 'quaver');
+		expect(made.info.layouts.map(({ keys }) => keys)).toEqual([4, 7]);
+		expect(seen(made, 4)).toEqual([WHITE, WHITE, WHITE, WHITE]);
+		expect(seen(made, 7)).toEqual(SEVEN);
+	});
+
+	it('takes over the rules of the default noteskin for 7K, and of retrobar', async () => {
+		const sheet = png(256, 512, (_, y) => snapColour(Math.floor(y / 64)));
+		for (const files of [
+			{ 'kb7/Mine/Key Tap Note 4x8.png': sheet, 'kb7/Mine/metrics.ini': '[Global]\n' },
+			{
+				'kb7/Mine/_bar tap note 4x8.png': sheet,
+				'kb7/Mine/metrics.ini': '[Global]\nFallbackNoteSkin=retrobar\n'
+			}
+		] as Files[]) {
+			const { info, picture } = await convert(files, 'quaver');
+			expect(info).toMatchObject({ byRhythm: true, layouts: [{ keys: 7 }] });
+			for (const [i, name] of ['', '-2nd', '-3rd', '-4th'].entries()) {
+				const note = picture(`7k/HitObjects/note-hitobject-7${name}.png`);
+				const middle = [Math.floor(note.width / 2), Math.floor(note.height / 2)] as const;
+				expect(pixel(note, ...middle)).toEqual(snapColour(i));
+			}
+		}
+	});
+
+	it('is written into the folder for kb7, and both folders are one skin again', async () => {
+		const { out, result, text } = await convert(quaverSkin, 'etterna');
+		const root = 'NoteSkins/kb7/Sample';
+		expect(text(`${root}/metrics.ini`)).toContain('FallbackNoteSkin=common');
+		for (let key = 1; key <= 7; key++)
+			for (const element of ['Tap Note', 'Hold Head', 'Hold Body', 'Receptor'])
+				expect(
+					[...out.keys()].filter((path) => path.startsWith(`${root}/Key${key} ${element}`))
+				).toHaveLength(1);
+		expect(text(`${root}/Key7 Receptor.lua`)).toContain('Key7 = {');
+		const again = new Session(new Converter(), new NodePainter());
+		const { skins } = await again.open([{ path: 'a.zip', file: result.file }]);
+		expect(skins).toHaveLength(1);
+		expect(skins[0]!.layouts.map(({ keys }) => keys)).toEqual([4, 7]);
+		const look = await again.look(skins[0]!.id, 7, 0);
+		expect(look.columns).toHaveLength(7);
+	});
+});
+
+it('keeps the columns apart from Etterna to Etterna and back', async () => {
+	const colours = [RED, GREEN, BLUE, WHITE, RED, GREEN, BLUE];
+	const own: Files = {
+		'skin.ini': '[General]\nName = Own\n[4K]\nColumnSize = 100\n[7K]\nColumnSize = 70\n'
+	};
+	for (const keys of [4, 7])
+		for (let i = 0; i < keys; i++)
+			for (const kind of ['note-hitobject', 'note-holdhitobject'])
+				own[`${keys}k/HitObjects/${kind}-${i + 1}.png`] = png(64, 32, colours[i]!);
+	const made = await convert(own, 'etterna');
+	const back = await convert(Object.fromEntries(made.out) as Files, 'quaver');
+	for (const keys of [4, 7])
+		for (let i = 0; i < keys; i++)
+			for (const kind of ['note-hitobject', 'note-holdhitobject'])
+				expect(pixel(back.picture(`${keys}k/HitObjects/${kind}-${i + 1}.png`), 32, 16)).toEqual(
+					colours[i]
+				);
+});
+
+describe('reading scripts', () => {
+	it('knows the patterns of Lua that redirects use', () => {
+		const redirect = (body: string, text: string) => {
+			const host = { vars: {}, metric: () => undefined, unsure: () => {}, spend: () => {} };
+			const { value } = readLua(`return function(a) return ${body} end`, host);
+			return redirected(value as Script, [text], host)[0];
+		};
+		expect(redirect('a:gsub("^Roll ", "Hold ")', 'Roll Body Active')).toBe('Hold Body Active');
+		expect(redirect('a:gsub(" %a+$", "")', 'Hold Body Active')).toBe('Hold Body');
+		expect(redirect('string.gsub(a, "%d", "")', 'Key12')).toBe('Key');
+		expect(redirect('a:find("^Hold %a+ %a+$")', 'Hold Head Active')).toBe(1);
+		expect(redirect('a:find("(")', 'a(')).toBeTypeOf('symbol');
+		expect(redirect('a:gsub("(%a)", "%1")', 'x')).toBeTypeOf('symbol');
+	});
+
+	const host: Host = {
+		vars: { Button: 'Left' },
+		metric: () => undefined,
+		unsure: () => {},
+		spend: () => {}
+	};
+	const value = (text: string) => readLua(text, host).value;
+
+	it('works out constants', () => {
+		expect(value('return "a" .. 1 + 2 * 3 .. [[b]]')).toBe('a7b');
+		expect(value('if Var "Button" == "Up" then return 1 elseif 2 > 1 then return 2 end')).toBe(2);
+		expect(value('local t = { a = { 5 }, "x"; "y" } return #t + t.a[1]')).toBe(7);
+		expect(value('return nothing or -2 ^ 2')).toBe(-4);
+	});
+
+	it('never calls functions or runs loops', () => {
+		const read = readLua(
+			'x = 1; local function f() x = 2 end f(); while true do x = 3 end; for i = 1, 9 do x = i end',
+			host
+		);
+		expect(read.scope.get('x')).toBe(1);
+	});
+
+	it('lists the calls of a command', () => {
+		const table = value('return Def.Sprite { OnCommand = cmd(zoom,.5;diffusealpha,0) }') as Table;
+		expect(callsOf(table.entries.get('OnCommand') as Script, host)).toEqual([
+			{ method: 'zoom', args: [0.5] },
+			{ method: 'diffusealpha', args: [0] }
+		]);
+	});
+
+	it('leaves out patterns that take long on a long text', () => {
+		const find = (n: number, part: string) => value(`return ("${'a'.repeat(n)}"):find("${part}")`);
+		expect(find(20, '.+.+.+a')).toBe(1);
+		expect(find(5000, '.+.+.+b')).toBeTypeOf('symbol');
+		expect(find(5000, 'aab')).toBeNull();
+	});
+
+	it('reads long strings to the end of their own level', () => {
+		expect(value('return [[a]b]]')).toBe('a]b');
+		expect(value('return [==[a]]b]=]]==]')).toBe('a]]b]=]');
+		expect(value('return ({5})[1]')).toBe(5);
+	});
+
+	it.each(['[', '[=[ ', '[[ [=[ '])('does not take long over %j without an end', (open) => {
+		const began = performance.now();
+		expect(() => value('return ' + open.repeat(1_000_000 / open.length))).toThrow();
+		// Looking for the end at every bracket took minutes.
+		expect(performance.now() - began).toBeLessThan(5000);
+	});
+
+	it('gives up on nonsense, and on nesting without end', () => {
+		expect(() => value('return (')).toThrow(LuaError);
+		expect(() => value('@')).toThrow(LuaError);
+		expect(() => value('return ' + '('.repeat(200_000))).toThrow();
+	});
+});

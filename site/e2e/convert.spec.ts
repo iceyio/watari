@@ -1,0 +1,463 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Download, type Page } from '@playwright/test';
+import {
+	BlobReader,
+	BlobWriter,
+	TextReader,
+	TextWriter,
+	ZipReader,
+	ZipWriter
+} from '@zip.js/zip.js';
+import { pairs } from '../src/lib/games.ts';
+
+const sample = (path: string) =>
+	readFileSync(
+		new URL(`../../vendor/rhythm-open-exchange/assets/${path}`, import.meta.url),
+		'utf8'
+	);
+
+async function zip(files: Record<string, string | Buffer>): Promise<Buffer> {
+	const writer = new ZipWriter(new BlobWriter());
+	for (const [name, text] of Object.entries(files))
+		await writer.add(
+			name,
+			typeof text === 'string'
+				? new TextReader(text)
+				: new BlobReader(new Blob([new Uint8Array(text)]))
+		);
+	return Buffer.from(await (await writer.close()).arrayBuffer());
+}
+
+const osz = () =>
+	zip({
+		'4.osu': sample('osu/mania_4k.osu'),
+		'7.osu': sample('osu/mania_7k.osu'),
+		'audio.mp3': 'audio'
+	});
+
+async function choose(page: Page, name: string, buffer: Buffer) {
+	// Without its script the page does not notice the files.
+	await page.waitForLoadState('networkidle');
+	await page
+		.getByLabel('Map or skin files')
+		.setInputFiles({ name, mimeType: 'application/zip', buffer });
+}
+
+test('a map set goes from osu!mania to Etterna', async ({ page }) => {
+	const requests: string[] = [];
+	page.on('request', (request) => requests.push(request.url()));
+	const errors: string[] = [];
+	page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
+	page.on('pageerror', (error) => errors.push(error.message));
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	expect(requests.some((url) => url.endsWith('.wasm'))).toBe(false);
+
+	await choose(page, 'set.osz', await osz());
+	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeChecked();
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Crossing');
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to Etterna' }).click();
+
+	await expect(page.getByRole('heading', { name: 'Your Etterna map is ready' })).toBeVisible();
+	await expect(page.getByText('bg.jpg is missing from the files.')).toBeVisible();
+	// The download starts by itself.
+	const file = await download;
+	expect(file.suggestedFilename()).toBe('Watari - Crossing.zip');
+	const entries = await new ZipReader(
+		new BlobReader(new Blob([readFileSync(await file.path())]))
+	).getEntries();
+	expect(entries.map((entry) => entry.filename)).toEqual([
+		'Watari/Watari - Crossing/Watari - Crossing.ssc',
+		'Watari/Watari - Crossing/audio.mp3'
+	]);
+	await page.getByRole('textbox', { name: 'Pack' }).fill('My pack');
+	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
+	const second = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to Etterna' }).click();
+	expect((await names(await second))[0]).toMatch(/^My pack\//);
+	const again = page.waitForEvent('download');
+	await page.getByRole('link', { name: 'Download again' }).click();
+	expect((await names(await again))[0]).toMatch(/^My pack\//);
+	// Nothing left the page.
+	expect(requests.every((url) => /^(http:\/\/localhost:4173|blob:|data:)/.test(url))).toBe(true);
+	expect(errors).toEqual([]);
+});
+
+test('changing an option removes the old result', async ({ page }) => {
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(page, 'set.osz', await osz());
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	await expect(page.getByRole('link', { name: /^Download/ })).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Convert 4K Sample' }).uncheck();
+	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
+});
+
+test('files that can not be used are explained', async ({ page }) => {
+	await page.goto('/');
+	await choose(page, 'broken.osz', Buffer.from('PK nothing'));
+	await expect(page.getByRole('alert')).toContainText('broken.osz is not a readable archive');
+	await choose(page, 'taiko.osu', Buffer.from(sample('osu/taiko.osu')));
+	await expect(page.getByText(/osu!taiko map/)).toBeVisible();
+	await choose(page, 'a.txt', Buffer.from('hello'));
+	await expect(page.getByRole('alert')).toContainText('There is no map or skin in these files');
+});
+
+test('files can be dropped anywhere, also while others are open', async ({ page }) => {
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	const drop = async (name: string, buffer: Buffer) => {
+		const files = await page.evaluateHandle(
+			([name, bytes]) => {
+				const data = new DataTransfer();
+				data.items.add(new File([new Uint8Array(bytes)], name));
+				return data;
+			},
+			[name, [...buffer]] as const
+		);
+		await page.dispatchEvent('header', 'dragover', { dataTransfer: files });
+		await page.dispatchEvent('header', 'drop', { dataTransfer: files });
+	};
+	await drop('a.osz', await osz());
+	await expect(page.getByText(/^osu!mania, 2 difficulties/)).toBeVisible();
+	// Only the converter is left on the page.
+	await expect(page.locator('footer')).toHaveCount(0);
+	// The start page does not come back in between.
+	await page.evaluate(() => {
+		new MutationObserver(() => {
+			if (document.querySelector('#heading')) document.body.dataset['flash'] = 'seen';
+		}).observe(document.body, { childList: true, subtree: true });
+	});
+	await drop('b.qp', await zip({ 'a.qua': sample('quaver/4K.qua') }));
+	await expect(page.getByText(/^Quaver, 1 difficulty/)).toBeVisible();
+	expect(await page.evaluate(() => document.body.dataset['flash'])).toBeUndefined();
+
+	await page.getByRole('link', { name: 'Watari', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Choose files' })).toBeVisible();
+	await expect(page.locator('footer')).toBeVisible();
+});
+
+test('a dropped folder opens without the files that cannot be read', async ({ page }) => {
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	const drop = (names: string[]) =>
+		page.evaluate(
+			([names, map]) => {
+				const file = (name: string) => ({
+					isDirectory: false,
+					fullPath: `/Song/${name}`,
+					file: (done: (file: File) => void, fail: (error: Error) => void) =>
+						name === 'gone.mp3'
+							? fail(new DOMException('gone', 'NotFoundError'))
+							: done(new File([map], name))
+				});
+				const parts = [names.map(file), []];
+				const folder = {
+					isDirectory: true,
+					fullPath: '/Song',
+					createReader: () => ({
+						readEntries: (done: (entries: unknown) => void) => done(parts.shift())
+					})
+				};
+				// A page cannot make a folder to drop.
+				DataTransferItem.prototype.webkitGetAsEntry = () => folder as never;
+				const dataTransfer = new DataTransfer();
+				dataTransfer.items.add(new File([], 'Song'));
+				document
+					.querySelector('header')!
+					.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+			},
+			[names, sample('osu/mania_4k.osu')] as const
+		);
+	await drop(['gone.mp3']);
+	await expect(page.getByText('Nothing in these files can be converted.')).toBeVisible();
+	await expect(page.getByText('Song/gone.mp3')).toBeVisible();
+	await drop(['gone.mp3', 'a.osu']);
+	await expect(page.getByText(/^osu!mania, 1 difficulty/)).toBeVisible();
+	await expect(page.getByText('Song/gone.mp3')).toBeVisible();
+});
+
+test('the preview of a map plays by itself, and a click anywhere on it stops it', async ({
+	page
+}) => {
+	await page.goto('/');
+	await choose(page, 'set.osz', await osz());
+	await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+	const position = page.getByRole('slider', { name: 'Position in the map' });
+	const before = await position.inputValue();
+	await expect.poll(() => position.inputValue()).not.toBe(before);
+	await page.getByRole('button', { name: 'Pause' }).click({ position: { x: 20, y: 30 } });
+	await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+});
+
+test('everything works from the keyboard', async ({ page, browserName }) => {
+	test.skip(browserName === 'webkit', 'Safari only tabs to buttons after a change in its settings');
+	await page.goto('/');
+	const chooser = page.waitForEvent('filechooser');
+	await page.getByRole('button', { name: 'Choose files' }).focus();
+	await page.keyboard.press('Enter');
+	await (await chooser).setFiles({ name: 'a.osz', mimeType: '', buffer: await osz() });
+	await expect(page.getByRole('form', { name: 'Conversion options' })).toBeFocused();
+	await page.keyboard.press('Tab');
+	await page.keyboard.press('Space');
+	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeChecked();
+	await page.getByRole('textbox', { name: 'Title', exact: true }).focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('region', { name: 'Your Quaver map is ready' })).toBeFocused();
+});
+
+test('every conversion has its own page', async ({ page }) => {
+	const sitemap = await (await page.request.get('/sitemap.xml')).text();
+	for (const { slug } of pairs) {
+		const response = await page.goto(`/${slug}/`);
+		expect(response?.ok()).toBe(true);
+		const address = await page.locator('link[rel=canonical]').getAttribute('href');
+		expect(sitemap).toContain(`<loc>${address}</loc>`);
+		const data = await page.locator('script[type="application/ld+json"]').textContent();
+		expect(JSON.parse(data!)['@graph'][0].url).toBe(address);
+		for (const game of ['osu!mania', 'Quaver', 'Etterna'])
+			expect(
+				(await page.title()) +
+					(await page.locator('meta[name=description]').getAttribute('content'))
+			).toContain(game);
+		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+	}
+});
+
+test('the help page has the licences, and the converter is one click away', async ({ page }) => {
+	await page.goto('/');
+	await page.getByRole('link', { name: 'Help', exact: true }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
+	const licences = await page
+		.getByRole('link', { name: 'Open-source, MIT or Apache 2.0' })
+		.getAttribute('href');
+	expect((await page.request.get(licences!)).ok()).toBe(true);
+	await page.getByRole('link', { name: 'Return' }).click();
+	await expect(page.getByRole('button', { name: 'Choose files' })).toBeVisible();
+});
+
+test('nothing is wider than the screen', async ({ page }) => {
+	for (const width of [320, 390, 768, 1280]) {
+		await page.setViewportSize({ width, height: 800 });
+		await page.goto('/');
+		await choose(page, 'set.osz', await osz());
+		await page.getByRole('radio', { name: /Quaver/ }).check();
+		await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+		await expect(page.getByRole('link', { name: /^Download/ })).toBeVisible();
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+		);
+		expect(overflow, `at ${width}`).toBeLessThanOrEqual(0);
+	}
+});
+
+test('a converter that does not load is explained', async ({ page }) => {
+	await page.route('**/*.wasm', (route) => route.abort());
+	await page.goto('/');
+	await choose(page, 'set.osz', await osz());
+	await expect(page.getByRole('alert')).toContainText('could not load');
+	await page.unroute('**/*.wasm');
+	await choose(page, 'set.osz', await osz());
+	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeVisible();
+});
+
+/** Every song of a pack gets its own title. */
+const pack = (songs: number, media: string | Buffer = 'audio') =>
+	zip(
+		Object.fromEntries(
+			Array.from({ length: songs }, (_, i) => [
+				[`${i}/a.osu`, sample('osu/mania_4k.osu').replace('Title:Sample 4K', `Title:Song ${i}`)],
+				[`${i}/audio.mp3`, media]
+			]).flat()
+		)
+	);
+
+async function names(download: Download): Promise<string[]> {
+	const file = new Blob([readFileSync(await download.path())]);
+	return (await new ZipReader(new BlobReader(file)).getEntries()).map(({ filename }) => filename);
+}
+
+for (const storage of ['the storage of the browser', 'memory'])
+	test(`several files are converted together, in ${storage}`, async ({ page }) => {
+		if (storage === 'memory')
+			await page.route('**/*.js', async (route) => {
+				const response = await route.fetch();
+				const body = await response.text();
+				await route.fulfill({
+					response,
+					body: body.replaceAll('navigator.storage.getDirectory', 'navigator.storage.missing')
+				});
+			});
+		await page.goto('/');
+		await page.waitForLoadState('networkidle');
+		await page.getByLabel('Map or skin files').setInputFiles([
+			{ name: 'pack.zip', mimeType: '', buffer: await pack(3) },
+			{
+				name: 'nine.osz',
+				mimeType: '',
+				buffer: await zip({
+					'9.osu': sample('osu/mania_4k.osu').replace('CircleSize:4', 'CircleSize:9')
+				})
+			},
+			{ name: 'broken.osz', mimeType: '', buffer: Buffer.from('PK nothing') }
+		]);
+		await expect(page.getByRole('heading', { name: '4 of 4 chosen' })).toBeVisible();
+		await expect(page.getByText('broken.osz is not a readable archive')).toBeVisible();
+		await page.getByRole('radio', { name: /Etterna/ }).check();
+		await page.getByRole('checkbox', { name: /Song 1/ }).uncheck();
+		await page.getByRole('textbox', { name: 'Pack' }).fill('Mine');
+		const download = page.waitForEvent('download');
+		await page.getByRole('button', { name: 'Convert 3 to Etterna' }).click();
+		const outcome = page.getByRole('region', { name: '2 of 3 converted for Etterna' });
+		await expect(outcome).toBeFocused();
+		await expect(outcome.getByText('Etterna has no mode with 9 keys.')).toBeVisible();
+
+		const file = await download;
+		expect(file.suggestedFilename()).toBe('Watari for Etterna.zip');
+		expect(await names(file)).toEqual(
+			[0, 2].flatMap((n) => [
+				`Songs/Mine/Watari - Song ${n}/Watari - Song ${n}.ssc`,
+				`Songs/Mine/Watari - Song ${n}/audio.mp3`
+			])
+		);
+
+		// Each can be edited, and the result has the changes.
+		await page.getByRole('button', { name: /^Edit Watari - Song 2/ }).click();
+		await expect(page.getByRole('form', { name: 'Conversion options' })).toBeFocused();
+		await expect(page.getByRole('button', { name: /^Convert/ })).toHaveCount(0);
+		await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Mine');
+		await page.getByRole('button', { name: 'Done' }).click();
+		await expect(page.getByRole('button', { name: /^Edit Watari - Mine/ })).toBeFocused();
+		await expect(page.getByText(/, edited$/)).toHaveCount(1);
+		await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
+		await page.getByRole('checkbox', { name: /Song 0/ }).uncheck();
+		const second = page.waitForEvent('download');
+		await page.getByRole('button', { name: 'Convert 2 to Etterna' }).click();
+		expect(await names(await second)).toEqual([
+			'Songs/Mine/Watari - Mine/Watari - Mine.ssc',
+			'Songs/Mine/Watari - Mine/audio.mp3'
+		]);
+
+		// Without any difficulty there is nothing to convert.
+		await page.getByRole('button', { name: /^Edit Watari - Mine/ }).click();
+		await page.getByRole('checkbox', { name: /^Convert / }).uncheck();
+		await page.getByRole('button', { name: 'Back to all 4' }).click();
+		await expect(page.getByRole('checkbox', { name: /Mine/ })).toBeDisabled();
+		await expect(page.getByText('No difficulty is chosen')).toBeVisible();
+	});
+
+test('the background and the banner can be chosen and removed', async ({ page }) => {
+	await page.goto('/');
+	const picture = Buffer.from(
+		'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+		'base64'
+	);
+	await choose(
+		page,
+		'set.osz',
+		await zip({ '4.osu': sample('osu/mania_4k.osu'), 'bg.jpg': picture })
+	);
+	await page.getByRole('radio', { name: /Quaver/ }).check();
+	const background = page.getByRole('group', { name: 'Background' });
+	const banner = page.getByRole('group', { name: 'Banner' });
+	await expect(background.locator('canvas')).toBeVisible();
+	const backdrop = page.locator('canvas.sticky');
+	await expect(backdrop).toBeVisible();
+	await expect(background).toContainText('bg.jpg');
+	await expect(banner).toContainText('None');
+
+	const file = (name: string, buffer: Buffer) => ({ name, mimeType: 'image/png', buffer });
+	await page.getByLabel('Banner file').setInputFiles(file('text.png', Buffer.from('text')));
+	await expect(banner.getByRole('alert')).toHaveText('text.png is not a PNG or JPEG picture.');
+	await page.getByLabel('Banner file').setInputFiles(file('mine.png', picture));
+	await expect(banner.locator('canvas')).toBeVisible();
+	await expect(banner.getByRole('alert')).toBeEmpty();
+	await background.getByRole('button', { name: 'Remove background' }).click();
+	await expect(background).toContainText('None');
+	await expect(backdrop).toHaveCount(0);
+	await expect(background.getByRole('button', { name: 'Choose background' })).toBeFocused();
+
+	const convert = async () => {
+		const download = page.waitForEvent('download');
+		await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+		return names(await download);
+	};
+	const without = await convert();
+	expect(without).toContain('mine.png');
+	expect(without).not.toContain('bg.jpg');
+	await background.getByRole('button', { name: 'Undo background' }).click();
+	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
+	expect(await convert()).toEqual(expect.arrayContaining(['mine.png', 'bg.jpg']));
+
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await expect(banner).toContainText('mine.png');
+});
+
+test('OD and HP can be chosen for osu!mania, and empty fields count as 8', async ({ page }) => {
+	await page.goto('/quaver-to-osu-mania-map-converter/');
+	await choose(page, 'set.qp', await zip({ 'a.qua': sample('quaver/4K.qua') }));
+	await page.getByRole('spinbutton', { name: 'OD' }).fill('7.5');
+	await page.getByRole('spinbutton', { name: 'HP' }).fill('');
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
+	const file = new Blob([readFileSync(await (await download).path())]);
+	const [map] = await new ZipReader(new BlobReader(file)).getEntries();
+	const text = map && !map.directory ? await map.getData(new TextWriter()) : '';
+	expect(text).toMatch(/OverallDifficulty: ?7\.5\s/);
+	expect(text).toMatch(/HPDrainRate: ?8\s/);
+	// Etterna has neither.
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await expect(page.getByRole('spinbutton', { name: 'OD' })).toHaveCount(0);
+});
+
+test('a batch can be cancelled and started again', async ({ page }) => {
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(page, 'pack.zip', await pack(60, Buffer.alloc(300_000, 'x')));
+	await page.getByRole('button', { name: 'Convert 60 to Quaver' }).click();
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page.getByRole('form', { name: 'Conversion options' })).toBeFocused();
+	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Choose none' }).click();
+	await expect(page.getByText('Choose at least one map or skin.')).toBeVisible();
+	await page.getByRole('checkbox', { name: /Song 7,?\b/ }).check();
+	await page.getByRole('button', { name: 'Convert 1 to Quaver' }).click();
+	await expect(page.getByRole('heading', { name: '1 of 1 converted' })).toBeVisible();
+});
+
+test('a batch without enough room warns first', async ({ page }) => {
+	await page.route('**/*.js', async (route) => {
+		const response = await route.fetch();
+		const body = await response.text();
+		await route.fulfill({
+			response,
+			body: body.replaceAll('navigator.storage.estimate()', '({ quota: 1000, usage: 0 })')
+		});
+	});
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(page, 'pack.zip', await pack(2, Buffer.alloc(4000, 'x')));
+	const warning = page.getByText('The conversion will probably stop before the end.');
+	const stored = await page.evaluate(() =>
+		navigator.storage.getDirectory().then(
+			() => true,
+			() => false
+		)
+	);
+	if (stored) await expect(warning).toBeVisible();
+	await page.getByRole('button', { name: 'Choose none' }).click();
+	await expect(warning).toHaveCount(0);
+});
+
+test('a batch is not wider than the screen', async ({ page }) => {
+	for (const width of [320, 390, 1280]) {
+		await page.setViewportSize({ width, height: 800 });
+		await page.goto('/osu-mania-to-quaver-map-converter/');
+		await choose(page, 'pack.zip', await pack(3));
+		await page.getByRole('button', { name: 'Convert 3 to Quaver' }).click();
+		await expect(page.getByRole('link', { name: /^Download/ })).toBeVisible();
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+		);
+		expect(overflow, `at ${width}`).toBeLessThanOrEqual(0);
+	}
+});

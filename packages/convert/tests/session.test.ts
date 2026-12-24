@@ -1,0 +1,433 @@
+import { BlobReader, ZipReader } from '@zip.js/zip.js';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { Budget, listArchive } from '../src/archive.ts';
+import { BatchFile } from '../src/batch.ts';
+import { MAP_DEFAULTS, OWN_PICTURES, type Game } from '../src/types.ts';
+import {
+	audio,
+	image,
+	media,
+	open,
+	png,
+	request,
+	sample,
+	session,
+	sets,
+	unzip,
+	zip,
+	type Files
+} from './helpers.ts';
+
+const games: Game[] = ['osu', 'quaver', 'etterna'];
+const extensions = { osu: 'osz', quaver: 'qp', etterna: 'zip' };
+const latin = (bytes: Uint8Array) => String.fromCharCode(...bytes);
+
+describe.each(games)('from %s', (source) => {
+	test.each(games.filter((game) => game !== source))('to %s', async (target) => {
+		const [from, { songs, skipped }] = await open(sets[source]);
+		expect(skipped).toEqual([]);
+		expect(songs).toHaveLength(1);
+		expect(songs[0]!.charts.map(({ keys }) => keys)).toEqual([4, 7]);
+		const result = await from.convert(request(songs[0]!, target));
+		expect(result.fileName).toMatch(new RegExp(`\\.${extensions[target]}$`));
+
+		// SharpCompress, which Quaver uses, unpacks the rest of the archive into files whose size follows
+		// after their data.
+		const entries = await new ZipReader(new BlobReader(result.file)).getEntries();
+		expect(entries.filter(({ bitFlag }) => bitFlag?.dataDescriptor !== false)).toEqual([]);
+		const files = await unzip(result.file);
+		const paths = [...files.keys()];
+		const at = (name: string) => files.get(paths.find((path) => path.endsWith(name))!);
+		expect(at('audio.mp3')).toBe(latin(audio));
+		expect(at('bg.jpg')).toBe(latin(image));
+		// Etterna installs one top folder; the others want the maps at the root.
+		for (const path of paths) expect(path.split('/')).toHaveLength(target === 'etterna' ? 3 : 1);
+
+		const again = session();
+		const read = await again.open([{ path: result.fileName, file: result.file }]);
+		expect(read.skipped).toEqual([]);
+		const facts = (song: (typeof songs)[0]) =>
+			song.charts.map(({ keys, name, notes, mines, audio, background }) => ({
+				keys,
+				name,
+				notes: notes - (target === 'osu' ? mines : 0),
+				audio,
+				background
+			}));
+		expect(read.songs[0]!.game).toBe(target);
+		expect(facts(read.songs[0]!)).toEqual(facts(songs[0]!));
+		expect(again.notes(0).length).toBe(read.songs[0]!.charts[0]!.notes * 4);
+	});
+});
+
+test('difficulties with their own audio keep it', async () => {
+	const other = new Uint8Array([1, 1, 1]);
+	const files = {
+		'a.osu': sample('osu/mania_4k.osu'),
+		'b.osu': sample('osu/mania_4k.osu').replace('audio.mp3', 'Slow.mp3'),
+		...media,
+		'slow.mp3': other
+	};
+	const [from, { songs }] = await open(files);
+	const result = await from.convert(request(songs[0]!, 'etterna'));
+	const written = await unzip(result.file);
+	const text = [...written].find(([path]) => path.endsWith('.ssc'))![1];
+	expect(text.match(/#MUSIC:.*;/g)).toEqual(['#MUSIC:audio.mp3;', '#MUSIC:slow.mp3;']);
+	expect([...written.values()]).toContain(latin(other));
+	expect(result.report.some(({ what }) => what === 'Difficulty name: 4K Sample (2)')).toBe(true);
+});
+
+test('missing media is reported and does not stop the conversion', async () => {
+	const [from, { songs }] = await open({ 'a.osu': sample('osu/mania_4k.osu') });
+	const { report, file } = await from.convert(request(songs[0]!, 'quaver'));
+	const dropped = report.filter(({ level }) => level === 'dropped');
+	expect(dropped.find(({ what }) => what === 'Audio')?.why).toContain('audio.mp3 is missing');
+	expect(dropped.find(({ what }) => what === 'Background')?.why).toContain('bg.jpg is missing');
+	expect([...(await unzip(file)).keys()]).toHaveLength(1);
+});
+
+test('Etterna falls back to the first audio file of the folder', async () => {
+	const files: Files = { ...sets.etterna, 'Pack/Song/other.ogg': audio };
+	delete files['Pack/Song/audio.mp3'];
+	const [from, { songs }] = await open(files);
+	const { report } = await from.convert(request(songs[0]!, 'osu'));
+	expect(report.find(({ what }) => what === 'Audio: other.ogg')?.level).toBe('approximated');
+});
+
+test('Unicode reaches the file names and the maps', async () => {
+	const map = sample('osu/mania_4k.osu')
+		.replace('Title:Sample 4K', 'Title:渡り: a/b')
+		.replace('audio.mp3', '音楽.mp3');
+	const [from, { songs }] = await open({ 'フォルダ/a.osu': map, 'フォルダ/音楽.mp3': audio });
+	const { fileName, file } = await from.convert(request(songs[0]!, 'quaver'));
+	expect(fileName).toBe('Watari - 渡り_ a_b.qp');
+	expect([...(await unzip(file)).keys()]).toEqual([
+		'Watari - 渡り_ a_b [4K Sample].qua',
+		'音楽.mp3'
+	]);
+});
+
+test('keysounds are copied, whatever their extension', async () => {
+	const files = {
+		'a.osu': sample('osu/mania_hitsound.osu'),
+		'key0.wav': audio,
+		'key1.ogg': image,
+		'key2.wav': audio
+	};
+	const [from, { songs }] = await open(files);
+	const { report, file } = await from.convert(request(songs[0]!, 'quaver'));
+	const written = await unzip(file);
+	expect([...written.keys()].sort()).toEqual(
+		['Watari - Keysounds [4K Keysounds].qua', 'key0.wav', 'key1.ogg', 'key2.wav'].sort()
+	);
+	const map = [...written.values()].find((text) => text.includes('CustomAudioSamples'))!;
+	expect(map).toContain('key1.ogg');
+	expect(map).not.toContain('key3');
+	expect(report.find(({ what }) => what === 'Keysounds of 4 notes')?.level).toBe('dropped');
+});
+
+test('a .ssc is used instead of the .sm next to it', async () => {
+	const [, { songs, skipped }] = await open({
+		...sets.etterna,
+		'Pack/Song/a.sm': sample('stepmania/4k.sm'),
+		'Pack/Other/b.sm': sample('stepmania/4k.sm')
+	});
+	expect(songs.map(({ folder }) => folder)).toEqual(['Pack/Song', 'Pack/Other']);
+	expect(skipped).toEqual([
+		{ name: 'Pack/Song/a.sm', reason: expect.stringContaining('.ssc') as string }
+	]);
+});
+
+test('other modes and key counts are listed with a reason', async () => {
+	const [, { songs, skipped }] = await open({
+		'a.osu': sample('osu/taiko.osu'),
+		'b.osu': sample('osu/mania_4k.osu').replace('CircleSize:4', 'CircleSize:12')
+	});
+	expect(songs).toEqual([]);
+	expect(skipped[0]!.reason).toContain('osu!taiko');
+	expect(skipped[1]!.reason).toContain('12K');
+});
+
+test('loose files work without an archive', async () => {
+	const one = session();
+	const { songs } = await one.open([
+		{ path: 'a.osu', file: new Blob([sample('osu/mania_4k.osu')]) },
+		{ path: 'audio.mp3', file: new Blob([audio]) }
+	]);
+	const { file } = await one.convert(request(songs[0]!, 'quaver'));
+	expect([...(await unzip(file)).keys()]).toContain('audio.mp3');
+});
+
+test('edits are written', async () => {
+	const [from, { songs }] = await open(sets.osu);
+	const edits = { title: 'New', titleOriginal: 'New', creator: 'Me', offsetMs: 1000 };
+	const { file, fileName } = await from.convert(
+		request(songs[0]!, 'quaver', { ...edits, charts: [{ id: songs[0]!.charts[0]!.id, name: 'X' }] })
+	);
+	expect(fileName).toBe('Watari - New.qp');
+	const map = [...(await unzip(file)).values()][0]!;
+	expect(map).toContain('Title: New\n');
+	expect(map).toContain('Creator: Me\n');
+	expect(map).toContain('DifficultyName: X\n');
+	expect(map).toContain('- StartTime: 1500\n  Lane: 1');
+});
+
+test('chosen and removed pictures are in the report', async () => {
+	const [from, { songs }] = await open(sets.osu);
+	const background = { path: 'x/new.png', file: new Blob([png(2, 2)]) };
+	const { report } = await from.convert(request(songs[0]!, 'quaver', { background, banner: null }));
+	expect(report.find(({ what }) => what === 'Background: new.png')?.level).toBe('converted');
+	// There was no banner to remove.
+	expect(report.some(({ what }) => what.startsWith('Banner'))).toBe(false);
+	const removed = await from.convert(request(songs[0]!, 'quaver', { background: null }));
+	expect(removed.report.find(({ what }) => what === 'Background')?.level).toBe('dropped');
+});
+
+test('only a PNG or JPEG of a sane size can be chosen', async () => {
+	const [from, { songs }] = await open({ ...sets.osu, 'bg.jpg': png(60_000, 2) });
+	for (const [data, message] of [
+		[audio, 'new.png is not a PNG or JPEG picture.'],
+		[png(30_000, 30_000), 'new.png is too large (30000 x 30000 pixels).']
+	] as const) {
+		const background = { path: 'new.png', file: new Blob([data]) };
+		await expect(from.picture(background)).rejects.toThrow(message);
+		await expect(from.convert(request(songs[0]!, 'quaver', { background }))).rejects.toThrow(
+			message
+		);
+	}
+	// What the map has is copied all the same, and only not shown.
+	const { id } = songs[0]!.charts[0]!;
+	expect(await from.picture({ chart: id, kind: 'background' })).toBeNull();
+	const [bare, opened] = await open({ 'a.osu': sample('osu/mania_4k.osu') });
+	await expect(
+		bare.picture({ chart: opened.songs[0]!.charts[0]!.id, kind: 'background' })
+	).rejects.toThrow('bg.jpg is missing');
+});
+
+test('a song of the target game is refused', async () => {
+	const [from, { songs }] = await open(sets.osu);
+	await expect(from.convert(request(songs[0]!, 'osu'))).rejects.toThrow('already for this game');
+});
+
+const nine = sample('osu/mania_4k.osu')
+	.replace('CircleSize:4', 'CircleSize:9')
+	.replace('Version:4K Sample', 'Version:Nine');
+
+test('difficulties with too many keys for Etterna are left out and reported', async () => {
+	const [from, { songs }] = await open({ ...sets.osu, '9.osu': nine });
+	expect(songs[0]!.charts.map(({ keys }) => keys)).toEqual([4, 7, 9]);
+	const { file, report } = await from.convert(request(songs[0]!, 'etterna'));
+	const text = [...(await unzip(file))].find(([path]) => path.endsWith('.ssc'))![1];
+	expect(text.match(/#STEPSTYPE:.*;/g)).toEqual([
+		'#STEPSTYPE:dance-single;',
+		'#STEPSTYPE:kb7-single;'
+	]);
+	expect(report).toContainEqual({
+		level: 'dropped',
+		what: 'Nine',
+		why: 'Etterna has no mode with 9 keys.',
+		chart: songs[0]!.charts[2]!.id
+	});
+	const [only, alone] = await open({ '9.osu': nine });
+	await expect(only.convert(request(alone.songs[0]!, 'etterna'))).rejects.toThrow('9 keys');
+});
+
+test('osu! finds pictures and sounds that had a comma in their name', async () => {
+	const [from, { songs }] = await open({
+		'a.qua': `AudioFile: a.mp3
+BackgroundFile: One, two.jpg
+Mode: Keys4
+CustomAudioSamples:
+- Path: "kick, hard.wav"
+TimingPoints:
+- StartTime: 0
+  Bpm: 150
+HitObjects:
+- StartTime: 100
+  Lane: 1
+  KeySounds:
+  - Sample: 1
+    Volume: 80
+`,
+		'a.mp3': audio,
+		'One, two.jpg': image,
+		'kick, hard.wav': audio
+	});
+	const files = await unzip((await from.convert(request(songs[0]!, 'osu'))).file);
+	const map = [...files].find(([path]) => path.endsWith('.osu'))![1];
+	expect(map).toContain('0,0,"One_ two.jpg",0,0');
+	expect(map).toContain(':kick_ hard.wav');
+	expect([...files.keys()]).toEqual(expect.arrayContaining(['One_ two.jpg', 'kick_ hard.wav']));
+
+	const background = { path: 'my, own.jpg', file: new Blob([png(8, 8)]) };
+	const chosen = await from.convert(request(songs[0]!, 'osu', { background }));
+	expect([...(await unzip(chosen.file)).keys()]).toContain('my_ own.png');
+});
+
+test('a file that cannot be read does not stop the others', async () => {
+	const gone = new Blob(['x']);
+	gone.slice = () =>
+		({ arrayBuffer: () => Promise.reject(new DOMException('gone', 'NotFoundError')) }) as never;
+	const { songs, skipped } = await session().open([
+		{ path: 'gone.mp3', file: gone },
+		{ path: 'a.osu', file: new Blob([sample('osu/mania_4k.osu')]) }
+	]);
+	expect(songs).toHaveLength(1);
+	expect(skipped).toEqual([{ name: 'gone.mp3', reason: 'The browser cannot read this file.' }]);
+});
+
+describe('what stops a batch', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	test('is only called a lack of space if it is one', async () => {
+		const batch = await BatchFile.create();
+		await batch.add([{ path: 'a', data: 'x' }]);
+		await expect(batch.add([{ path: 'a', data: 'x' }])).rejects.toThrow('already exists');
+		// The archive is damaged from then on.
+		await expect(batch.finish()).rejects.toThrow('already exists');
+	});
+
+	test.each(['an error', 'nothing written'])(
+		'says so when the storage is full, with %s',
+		async (how) => {
+			const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+			const write = () => {
+				if (how === 'an error') throw new DOMException('full', 'QuotaExceededError');
+				return 0;
+			};
+			const handle = { createSyncAccessHandle: async () => ({ write, close() {}, flush() {} }) };
+			const root = { getFileHandle: async () => handle, removeEntry: async () => {} };
+			vi.stubGlobal('navigator', {
+				storage: { getDirectory: async () => root },
+				locks: { request: async (_: string, held: () => void) => held() }
+			});
+			const batch = await BatchFile.create();
+			await expect(batch.add([{ path: 'a', data: new Blob(['x']) }])).rejects.toThrow(
+				'There is no space left'
+			);
+			await batch.discard();
+			log.mockRestore();
+		}
+	);
+});
+
+describe('a batch', () => {
+	const inside = (folder: string, files: Files): Files =>
+		Object.fromEntries(Object.entries(files).map(([path, data]) => [`${folder}/${path}`, data]));
+
+	/** Two songs of the same name, one Etterna cannot hold, one for Quaver, and one damaged. */
+	async function mixed() {
+		const from = session();
+		const inputs = [
+			['pack.zip', { ...inside('One', sets.osu), ...inside('Two', sets.osu) }],
+			['nine.osz', { '9.osu': nine }],
+			['set.qp', sets.quaver]
+		] as const;
+		const opened = await from.open([
+			...(await Promise.all(
+				inputs.map(async ([path, files]) => ({ path, file: await zip(files) }))
+			)),
+			{ path: 'broken.osz', file: new Blob(['PK nothing']) }
+		]);
+		return { from, opened };
+	}
+
+	test('puts everything it can into one archive', async () => {
+		const { from, opened } = await mixed();
+		expect(opened.songs).toHaveLength(4);
+		expect(opened.skipped).toHaveLength(1);
+		expect(opened.songs[0]!.bytes).toBe(audio.length + image.length);
+
+		await from.startBatch('etterna', MAP_DEFAULTS);
+		for (const { id } of opened.songs) await from.addToBatch({ song: id });
+		const { file, entries, fileName } = await from.finishBatch();
+		expect(fileName).toBe('Watari for Etterna.zip');
+		expect(entries.map(({ problem }) => problem === null)).toEqual([true, true, false, true]);
+		expect(entries[2]!.problem).toContain('9 keys');
+		expect(entries[0]!.report.length).toBeGreaterThan(3);
+		const folders = new Set(
+			[...(await unzip(file!)).keys()].map((path) => path.split('/').slice(0, -1).join('/'))
+		);
+		const [first, second, third] = [...folders];
+		expect(folders.size).toBe(3);
+		expect(first).toMatch(/^Songs\/Watari\/Watari - /);
+		expect(second).toBe(`${first} (2)`);
+		expect(third).toMatch(/^Songs\/Watari\//);
+
+		// Quaver gets a file for each song, which opens again.
+		await from.startBatch('quaver', MAP_DEFAULTS);
+		for (const { id } of opened.songs) await from.addToBatch({ song: id });
+		const again = await from.finishBatch();
+		expect(again.entries[3]!.problem).toContain('already for this game');
+		const outer = await listArchive('x.zip', again.file!);
+		expect(outer.sources.map(({ path }) => path.slice(-3))).toEqual(['.qp', '.qp', '.qp']);
+		const one = await session().open([{ path: 'x.qp', file: await outer.sources[0]!.read() }]);
+		expect(one.songs[0]!.charts).toHaveLength(2);
+	});
+
+	test('uses what was changed about one of them, and leaves the others alone', async () => {
+		const { from, opened } = await mixed();
+		const [first, second] = opened.songs;
+		const [chart] = first!.charts;
+		await from.startBatch('quaver', MAP_DEFAULTS);
+		const changes = {
+			charts: [{ id: chart!.id, name: 'Mine' }],
+			title: 'Changed',
+			titleOriginal: 'Changed',
+			artist: 'Someone',
+			artistOriginal: 'Someone',
+			creator: 'Me',
+			offsetMs: 0,
+			...OWN_PICTURES
+		};
+		await from.addToBatch({ song: first!.id, changes });
+		await from.addToBatch({ song: second!.id });
+		const { file } = await from.finishBatch();
+		const outer = await listArchive('x.zip', file!);
+		expect(outer.sources[0]!.path).toBe('Someone - Changed.qp');
+		const read = async (i: number) =>
+			(await session().open([{ path: 'x.qp', file: await outer.sources[i]!.read() }])).songs[0]!
+				.charts;
+		const changed = await read(0);
+		expect(changed.map(({ name, creator }) => [name, creator])).toEqual([['Mine', 'Me']]);
+		const kept = await read(1);
+		expect(kept.map(({ name }) => name)).toEqual(second!.charts.map(({ name }) => name));
+	});
+
+	test('has no file when nothing worked, and can be cancelled', async () => {
+		const { from, opened } = await mixed();
+		await from.startBatch('quaver', MAP_DEFAULTS);
+		await from.addToBatch({ song: opened.songs[3]!.id });
+		expect((await from.finishBatch()).file).toBeNull();
+		await from.startBatch('osu', MAP_DEFAULTS);
+		await from.cancelBatch();
+		await expect(from.finishBatch()).rejects.toThrow('Nothing is being converted');
+	});
+
+	test('does not add up what single songs unpack', async () => {
+		const files = Object.fromEntries(
+			[1, 2, 3].map((n) => [`${n}/a.osu`, sample('osu/mania_4k.osu')])
+		);
+		const big = new Uint8Array(3000);
+		for (const n of [1, 2, 3]) Object.assign(files, { [`${n}/audio.mp3`]: big });
+		const budget = new Budget(4000);
+		const { sources } = await listArchive('x.zip', await zip(files), budget);
+		const music = sources.filter(({ path }) => path.endsWith('.mp3'));
+		for (const source of music) {
+			budget.refill();
+			await source.read();
+		}
+		await expect(music[0]!.read()).rejects.toThrow('too large once unpacked');
+	});
+
+	test('says how far reading is', async () => {
+		const seen: number[][] = [];
+		await session().open([{ path: 'a.osz', file: await zip(sets.osu) }], (...step) =>
+			seen.push(step)
+		);
+		expect(seen).toEqual([
+			[0, 2],
+			[1, 2]
+		]);
+	});
+});

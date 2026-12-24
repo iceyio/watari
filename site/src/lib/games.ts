@@ -1,0 +1,334 @@
+import type { Game } from '@watari/convert';
+
+interface Output {
+	output: string;
+	steps: string[];
+}
+
+export const games: Record<Game, Output & { name: string; skin: Output }> = {
+	osu: {
+		name: 'osu!mania',
+		output: '.osz',
+		steps: [
+			'Open the .osz file, or drag it onto the osu! window.',
+			'Go to song select and switch to osu!mania.',
+			'Search for the title. The set is there with every difficulty you picked.'
+		],
+		skin: {
+			output: '.osk',
+			steps: [
+				'If you have a skin of the same name, change the name first. osu! could mix the two up.',
+				'Open the .osk file, or drag it onto the osu! window.',
+				'Choose the skin in the options, under Skin.',
+				'Play a map with the same keys. If the notes feel off, move the hit position and convert again.'
+			]
+		}
+	},
+	quaver: {
+		name: 'Quaver',
+		output: '.qp',
+		steps: [
+			'Start Quaver and drag the .qp file onto its window.',
+			'Go to song select and wait until the import has finished.',
+			'Search for the title.'
+		],
+		skin: {
+			output: '.qs',
+			steps: [
+				'If you have a skin of the same name, change the name first. Quaver overwrites it.',
+				'Start Quaver and drag the .qs file onto its window. It switches to the skin by itself.',
+				'Play a map with the same keys. If the notes feel off, move the hit position and convert again.'
+			]
+		}
+	},
+	etterna: {
+		name: 'Etterna',
+		output: '.zip',
+		steps: [
+			'Unpack the .zip into the Songs folder of Etterna. You get a folder with the name of the pack and the song in it.',
+			'Start Etterna, or restart it if it is already open.',
+			'Look for the pack in the song wheel. It is named Watari unless you changed that.',
+			'Charts with 5, 6 or 7 keys are only listed after you choose pump, solo or kb7 in the options, under Select Game.'
+		],
+		skin: {
+			output: '.zip',
+			steps: [
+				'Unpack the .zip into the folder of Etterna, the one that has NoteSkins in it.',
+				'Start Etterna, or restart it if it is already open.',
+				'Choose the noteskin in the player options of a 4K song. For 7K, first choose kb7 in the options, under Select Game.',
+				'Set the receptor size there too.'
+			]
+		}
+	}
+};
+
+export interface Pair {
+	slug: string;
+	kind: 'map' | 'skin';
+	from: Game;
+	to: Game;
+	/** What makes this conversion different from the others. */
+	kept: string[];
+	lost: string[];
+	/** For what the lists have no room for. */
+	more?: { heading: string; text: string }[];
+}
+
+const both = 'Audio, background, preview point, title, artist, creator and every difficulty.';
+
+export const pairs: Pair[] = [
+	{
+		slug: 'osu-mania-to-quaver-map-converter',
+		kind: 'map',
+		from: 'osu',
+		to: 'quaver',
+		kept: [
+			both,
+			'Every note and hold, to the millisecond.',
+			'Scroll velocity, hit sounds and keysounds.'
+		],
+		lost: [
+			'Storyboards, videos, breaks and kiai time.',
+			'OD and HP. Quaver sets judgement for the player, not for the map.',
+			'The title in its original script. Quaver has one title, and the romanised one is used.'
+		]
+	},
+	{
+		slug: 'quaver-to-osu-mania-map-converter',
+		kind: 'map',
+		from: 'quaver',
+		to: 'osu',
+		kept: [
+			both,
+			'Every note and hold, to the millisecond.',
+			'Scroll velocity, hit sounds and keysounds.'
+		],
+		lost: [
+			'Mines, because osu!mania has none.',
+			'Timing groups and scroll speed factors. The notes follow the main scroll velocity.',
+			'Scroll velocity below 0.01 or above 10 is limited to that range. OD and HP, which start at 8 and which you can change.'
+		]
+	},
+	{
+		slug: 'osu-mania-to-etterna-map-converter',
+		kind: 'map',
+		from: 'osu',
+		to: 'etterna',
+		kept: [
+			'The whole set in one song folder, every difficulty with its own name.',
+			'Title and artist in both scripts.',
+			'Green lines, as scroll velocity (#SCROLLS). Etterna ignores it if you play with a constant speed (CMod).',
+			'Difficulties with their own audio file, BPM or start.'
+		],
+		lost: [
+			'Storyboards, videos, breaks and kiai time.',
+			'Hit sounds, custom samples and keysounds.',
+			'Difficulties from 1K to 3K, 9K and 10K. Etterna has no mode for them.',
+			'Backgrounds and preview points that differ between difficulties. Etterna has one per song.'
+		],
+		more: [
+			{
+				heading: 'Etterna can read .osu files. Why convert?',
+				text: 'It ignores the scroll velocity in them and takes the timing from the first difficulty only, so the others can be out of sync. Watari writes an .ssc file, in which every difficulty has its own timing.'
+			},
+			{
+				heading: 'What happens to OD and HP?',
+				text: 'Etterna judges by the settings of the player, so an easy OD 5 and a strict OD 9 are judged the same there.'
+			},
+			{
+				heading: 'How exact are the notes?',
+				text: 'osu! stores whole milliseconds, Etterna 48 rows per beat. Notes on common snaps stay within 1 ms. Others move by about half a row at most - under 4 ms at 200 BPM and 6 ms at 120 BPM.'
+			}
+		]
+	},
+	{
+		slug: 'etterna-to-osu-mania-map-converter',
+		kind: 'map',
+		from: 'etterna',
+		to: 'osu',
+		kept: [
+			both,
+			'Times, to the nearest millisecond, with stops, delays and warps worked out.',
+			'.sm and .ssc files.'
+		],
+		lost: [
+			'Mines, because osu!mania has none.',
+			'Rolls become holds, and lifts become normal notes.',
+			'Fakes, #SPEEDS and scroll velocity outside 0.01 to 10. OD and HP, which start at 8 and which you can change.'
+		]
+	},
+	{
+		slug: 'quaver-to-etterna-map-converter',
+		kind: 'map',
+		from: 'quaver',
+		to: 'etterna',
+		kept: [
+			'Mines. Etterna has them too, unlike osu!mania.',
+			'Scroll velocity, also in maps that Quaver has normalised. It does not show with CMod.',
+			'Audio, background, banner and preview point.',
+			'The name, creator, BPM and audio file of each difficulty.'
+		],
+		lost: [
+			'Timing groups. Only Quaver can scroll notes apart, so they follow the main scroll velocity.',
+			'Scroll speed factors and sound effects.',
+			'The sounds of notes, both hit sounds and keysounds.',
+			'Maps with fewer than 4 or more than 8 keys.'
+		],
+		more: [
+			{
+				heading: 'What happens to 7K+1 maps?',
+				text: 'The scratch lane becomes a normal column, the last one. The result is an 8K chart, which Etterna lists without a change of the game type.'
+			},
+			{
+				heading: 'Do the notes stay in time?',
+				text: 'Everything on a usual snap, from 1/1 to 1/16, is within 1 ms of the Quaver map. The grid of Etterna is 48 rows per beat, so notes between the snaps go to the nearest row.'
+			},
+			{
+				heading: 'Do I need a map for every key count?',
+				text: 'No. A mapset with 4K and 7K stays one song. Etterna shows the difficulties of the game type you are in.'
+			}
+		]
+	},
+	{
+		slug: 'etterna-to-quaver-map-converter',
+		kind: 'map',
+		from: 'etterna',
+		to: 'quaver',
+		kept: [
+			both,
+			'Mines, and scroll velocity from #SCROLLS.',
+			'Times, to the nearest millisecond, with stops, delays and warps worked out.'
+		],
+		lost: [
+			'Rolls become holds, and lifts become normal notes.',
+			'Fakes and #SPEEDS.',
+			'The title in its original script, if the file has a romanised one.'
+		]
+	},
+	{
+		slug: 'osu-mania-to-quaver-skin-converter',
+		kind: 'skin',
+		from: 'osu',
+		to: 'quaver',
+		kept: [
+			'Notes, holds, receptors, column lights, hit lighting, judgements and digits for 1K to 10K.',
+			'Hit position, column width, judgement and combo position, worked out from what osu! shows.',
+			'Animated lighting, judgements and hold bodies, @2x images and most of the pause screen.'
+		],
+		lost: [
+			'Different widths or spacing within one stage. Quaver has one value for all columns, so they get the mean.',
+			'Animated notes stand still. Hold bodies are stretched instead of repeated.',
+			'Pictures the skin does not have. osu! fills them in with its own, which may not be copied.',
+			'Menus, results, combo bursts and the other osu! modes.'
+		]
+	},
+	{
+		slug: 'quaver-to-osu-mania-skin-converter',
+		kind: 'skin',
+		from: 'quaver',
+		to: 'osu',
+		kept: [
+			'Notes, holds, receptors, column lights, hit lighting, judgements and digits for 1K to 10K.',
+			'Arrows turned by column, note sheets and images shared between key counts.',
+			'Hit position, column width, judgement and combo position, worked out from what Quaver shows.'
+		],
+		lost: [
+			'Colours by rhythm. osu!mania colours notes by column, so you choose one of the colours.',
+			'The picture behind the stage. osu! takes a colour there, so it gets the mean colour.',
+			'Mines, lane covers, hit bubbles and the scoreboard.',
+			'Pictures the skin does not have. Quaver fills them in with its own, which may not be copied.'
+		]
+	},
+	{
+		slug: 'osu-mania-to-etterna-skin-converter',
+		kind: 'skin',
+		from: 'osu',
+		to: 'etterna',
+		kept: [
+			'Notes, holds and keys, which Etterna calls receptors, for 4K and 7K.',
+			'The light of the stage, hit lighting and hold lighting.',
+			'A picture of its own for every column, as the skin.ini names them.',
+			'Downscroll and upscroll. One noteskin does both.'
+		],
+		lost: [
+			'Animated notes and holds stand still.',
+			'Columns of different widths. Etterna has one width, so the pictures keep theirs inside of it.',
+			'Keys drawn over the notes. Etterna always has the notes on top.',
+			'Judgements, combo, stage, cursor, pause screen and sounds. In Etterna they belong to the theme.'
+		],
+		more: [
+			{
+				heading: 'Why are some notes plain?',
+				text: 'If a skin has no picture for a note, osu! shows its own. That one may not be copied, so Watari draws a plain note.'
+			},
+			{
+				heading: 'Can the notes change colour by rhythm?',
+				text: 'No. An osu!mania skin colours notes by column, so the noteskin does too. A skin made for Quaver can have a colour for each rhythm.'
+			}
+		]
+	},
+	{
+		slug: 'quaver-to-etterna-skin-converter',
+		kind: 'skin',
+		from: 'quaver',
+		to: 'etterna',
+		kept: [
+			'A colour for each rhythm, from 4th to 64th notes.',
+			'Arrows that Quaver turns by column, and pictures shared between key counts.',
+			'Holds, receptors, column lights and hit lighting in 4K and 7K.',
+			'The scroll direction is up to you - the noteskin works both ways.'
+		],
+		lost: [
+			'The colour for 192nd notes. Etterna gets eight colours, so these look like 64ths.',
+			'Mines, lane covers, hit bubbles and the scoreboard.',
+			'The scratch lane of 7K+1, and every key count but 4K and 7K.',
+			'Receptors with a hit position of their own. All columns use that of the first.',
+			'Judgements, numbers and the health bar, which a noteskin cannot have.'
+		],
+		more: [
+			{
+				heading: 'Why are the columns wider or narrower?',
+				text: 'Quaver takes the size of the columns from the skin, Etterna from the player. Set the receptor size in the player options of Etterna, for 4K and 7K each.'
+			},
+			{
+				heading: 'Does it colour notes like in Quaver?',
+				text: 'Yes, if the skin has ColorObjectsBySnapDistance turned on. If not, every column has one colour, as in Quaver.'
+			}
+		]
+	},
+	{
+		slug: 'etterna-to-quaver-skin-converter',
+		kind: 'skin',
+		from: 'etterna',
+		to: 'quaver',
+		kept: [
+			'Notes, holds and receptors of noteskins for 4K (dance) and 7K (kb7).',
+			'Colours by rhythm.',
+			'Hit lighting, and hold lighting if all columns share one picture.',
+			'Pictures of the noteskins it is based on, if their folders are in the same .zip.'
+		],
+		lost: [
+			'Movement and glow. A noteskin is partly a program, which Watari reads as text and never runs, so unusual ones may come out incomplete.',
+			'Mines and rolls. Noteskins made of 3D models are not supported.',
+			'Hold bodies are stretched instead of repeated.',
+			'Judgements, combo and the size of the columns. A noteskin has none, so you set the sizes yourself and Quaver shows its own judgements.'
+		]
+	},
+	{
+		slug: 'etterna-to-osu-mania-skin-converter',
+		kind: 'skin',
+		from: 'etterna',
+		to: 'osu',
+		kept: [
+			'Notes, holds and receptors of noteskins for 4K (dance) and 7K (kb7).',
+			'Hit lighting, and hold lighting if all columns share one picture.',
+			'Pictures of the noteskins it is based on, if their folders are in the same .zip.'
+		],
+		lost: [
+			'Colours by rhythm. osu!mania colours notes by column, so you choose one of the colours.',
+			'Movement and glow. A noteskin is partly a program, which Watari reads as text and never runs, so unusual ones may come out incomplete.',
+			'Mines and rolls. Noteskins made of 3D models are not supported.',
+			'Judgements, combo and the size of the columns. A noteskin has none, so you set the sizes yourself and osu! shows its own judgements.'
+		]
+	}
+];

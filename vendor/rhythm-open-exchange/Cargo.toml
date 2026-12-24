@@ -1,0 +1,48 @@
+[package]
+name = "rhythm-open-exchange"
+version = "0.8.1"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/Glubus/rhythm-open-exchange"
+description = "Universal VSRG chart model, codecs and format support"
+keywords = ["rhythm-game", "beatmap", "vsrg", "chart"]
+categories = ["encoding", "game-development"]
+readme = "README.md"
+
+# The package is `rhythm-open-exchange` (the name `rox` is taken on crates.io); the library stays `rox`.
+[lib]
+name = "rox"
+
+[features]
+default = ["formats"]
+alloc = []
+std = [
+    "thiserror/std",
+    "serde/std",
+    "compact_str/std",
+    "alloc",
+]
+formats = [
+    "std",
+    "dep:atoi",
+    "dep:memchr",
+    "dep:serde_yaml",
+    "dep:tracing",
+    "dep:unsafe-libyaml",
+]
+# Backward-compatible alias; format codecs require `std`.
+formats-std = ["formats"]
+
+[dependencies]
+atoi = { version = "2.0", default-features = false, optional = true }
+compact_str = { version = "0.9.0", default-features = false, features = ["serde"] }
+memchr = { version = "2.7", default-features = false, optional = true }
+serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
+serde_yaml = { version = "0.9", optional = true }
+thiserror = { version = "2.0", default-features = false }
+tracing = { version = "0.1", default-features = false, optional = true }
+# The scanner inside serde_yaml, to look at the nesting of a file first.
+unsafe-libyaml = { version = "0.2.11", optional = true }
+
+[dev-dependencies]
+rstest = "0.26.1"

@@ -1,0 +1,398 @@
+import { TooLarge, writeArchive, type OutputFile, type Source } from '../archive.ts';
+import { folderOf, nameOf, safeName } from '../paths.ts';
+import {
+	InputError,
+	SKIN_KEYS,
+	type Converted,
+	type Game,
+	type Look,
+	type SkinInfo,
+	type SkinRequest,
+	type Skipped
+} from '../types.ts';
+import { Folder, Report } from './folder.ts';
+import type { Layer, Painter } from './image.ts';
+import { plain } from './ini.ts';
+import {
+	columnEdges,
+	meanWidth,
+	RANKS,
+	RHYTHMS,
+	stageWidth,
+	tune,
+	tuningOf,
+	TUNABLE,
+	TUNING_LIMITS,
+	type Art,
+	type Layout,
+	type Placed,
+	type Skin
+} from './model.ts';
+import { readEtterna } from './etterna-read.ts';
+import { writeEtterna } from './etterna-write.ts';
+import { osuIni, readOsu, reportUnusedOsu } from './osu-read.ts';
+import { writeOsu } from './osu-write.ts';
+import { Output } from './output.ts';
+import { quaverIni, readQuaver, reportUnusedQuaver } from './quaver-read.ts';
+import { writeQuaver } from './quaver-write.ts';
+
+/** The key counts that can be read. */
+const KEYS = SKIN_KEYS.osu;
+const EXTENSIONS = { osu: 'osk', quaver: 'qs', etterna: 'zip' } as const;
+
+interface Entry {
+	info: SkinInfo;
+	skin: Skin;
+	report: Report;
+}
+
+/** The skins of the input. */
+export class Skins {
+	#painter: Painter & { check?(): Promise<void> };
+	#entries: Entry[] = [];
+	#checked = false;
+
+	constructor(painter: Painter) {
+		this.#painter = painter;
+	}
+
+	/** Finds the skins in the files of one archive, or in everything that was dropped loose. */
+	async find(sources: Source[], name: string, skipped: Skipped[]): Promise<SkinInfo[]> {
+		const found: SkinInfo[] = [];
+		const noteskins = new Map<string, { skin: Skin; root: string; report: Report }>();
+		for (const [root, game] of roots(sources)) {
+			const label = root || name;
+			try {
+				const report = new Report();
+				if (game === 'etterna') {
+					const skin = await readEtterna(sources, root, report);
+					if (typeof skin === 'string') {
+						skipped.push({ name: label, reason: skin });
+						continue;
+					}
+					// Etterna has a folder for each game type. The same name in both is one skin elsewhere.
+					const key = root.toLowerCase().replace(/(^|\/)(dance|kb7)(\/[^/]*)$/, '$1$3');
+					const twin = noteskins.get(key);
+					if (twin && !twin.skin.layouts.some(({ keys }) => keys === skin.layouts[0]?.keys)) {
+						twin.skin.layouts.push(...skin.layouts);
+						twin.skin.layouts.sort((a, b) => a.keys - b.keys);
+						for (const { level, what, why, chart } of report.items)
+							twin.report.add(level, what, why, chart);
+					} else noteskins.set(twin ? root : key, { skin, root, report });
+					continue;
+				}
+				const folder = new Folder(sources, root, report);
+				const sections = await quaverIni(folder);
+				const quaver = game === 'quaver' || [...sections.keys()].some((key) => /^\d+K$/.test(key));
+				const result = await (quaver
+					? this.#quaver(folder, report, sections)
+					: this.#osu(folder, report));
+				for (const keys of result.others)
+					skipped.push({ name: `${label}: ${keys}K`, reason: 'Watari converts 1K to 10K.' });
+				if (!result.skin) {
+					if (result.others.length === 0)
+						skipped.push({ name: label, reason: 'This skin has nothing for mania.' });
+					continue;
+				}
+				found.push(this.#add(result.skin, root, name, report));
+			} catch (error) {
+				if (!(error instanceof TooLarge)) throw error;
+				skipped.push({ name: label, reason: error.message });
+			}
+		}
+		for (const { skin, root, report } of noteskins.values())
+			found.push(this.#add(skin, root, name, report));
+		return found;
+	}
+
+	#add(skin: Skin, root: string, name: string, report: Report): SkinInfo {
+		skin.name ||= nameOf(root) || name.replace(/\.[^.]+$/, '');
+		const info: SkinInfo = {
+			id: this.#entries.length,
+			game: skin.game,
+			folder: root,
+			name: skin.name,
+			author: skin.author,
+			layouts: skin.layouts.map((layout) => ({
+				keys: layout.keys,
+				tuning: tuningOf(layout)
+			})),
+			byRhythm: skin.layouts.some(({ columns }) => columns.some(({ note }) => note.length > 1))
+		};
+		this.#entries.push({ info, skin, report });
+		return info;
+	}
+
+	async #osu(folder: Folder, report: Report): Promise<Found> {
+		const ini = await osuIni(folder);
+		// Without a section osu! uses its own layout with the images of the skin.
+		const loose = folder.paths().some((path) => /^mania-(note|key)/.test(path));
+		// They go for every key count then. The two that most maps have stand for them.
+		const [first, ...rest] = KEYS.filter(
+			(count) => ini.mania.has(count) || (loose && (count === 4 || count === 7))
+		);
+		const others = [...ini.mania.keys()].filter((count) => !KEYS.includes(count));
+		if (!first) return { others };
+		const skin = await readOsu(folder, report, ini, [first, ...rest]);
+		reportUnusedOsu(folder, report);
+		return { skin, others };
+	}
+
+	async #quaver(
+		folder: Folder,
+		report: Report,
+		ini: Awaited<ReturnType<typeof quaverIni>>
+	): Promise<Found> {
+		const paths = folder.paths();
+		// Shared pictures are for every key count that has none of its own, but not for these two.
+		const shared = paths.some((path) => path.startsWith('sharedk/'));
+		const has = (count: number) =>
+			ini.has(`${count}K`) ||
+			paths.some((path) => path.startsWith(`${count}k/`)) ||
+			(shared && count !== 4 && count !== 7);
+		const [first, ...rest] = KEYS.filter(has);
+		if (!first) return { others: [] };
+		const skin = await readQuaver(folder, report, ini, [first, ...rest]);
+		reportUnusedQuaver(folder, report);
+		return { skin, others: [] };
+	}
+
+	#entry(id: number): Entry {
+		const entry = this.#entries[id];
+		if (!entry) throw new InputError('This skin is not open.');
+		return entry;
+	}
+
+	async #ready(): Promise<Painter> {
+		if (!this.#checked) await this.#painter.check?.();
+		this.#checked = true;
+		return this.#painter;
+	}
+
+	/** Pictures and places of one key count, to draw on the page. */
+	async look(id: number, keys: number, rhythm: number): Promise<Look> {
+		const { skin } = this.#entry(id);
+		const layout = skin.layouts.find((layout) => layout.keys === keys);
+		if (!layout) throw new InputError('The skin has no such key count.');
+		return lookAt(skin, layout, rhythm, await this.#ready());
+	}
+
+	async convert(request: SkinRequest): Promise<Converted> {
+		const { files, ...rest } = await this.write(request);
+		return { ...rest, file: await writeArchive(files) };
+	}
+
+	info(id: number): SkinInfo {
+		return this.#entry(id).info;
+	}
+
+	/** `file` is the name of the archive or noteskin folder, if it must differ from others. */
+	async write(
+		request: SkinRequest,
+		file?: string
+	): Promise<Omit<Converted, 'file'> & { files: OutputFile[] }> {
+		const { skin, report: read, info } = this.#entry(request.skin);
+		const { target } = request;
+		if (target === info.game) throw new InputError('The skin is for this game already.');
+		const chosen = new Set(request.layouts.map(({ keys }) => keys));
+		const layouts = skin.layouts
+			.filter(({ keys }) => chosen.has(keys))
+			.map((layout) => {
+				const tuning = request.layouts.find(({ keys }) => keys === layout.keys)?.tuning;
+				// What the sliders change belongs to the player in Etterna, not to the noteskin.
+				if (!tuning || target === 'etterna') return layout;
+				for (const key of TUNABLE) {
+					const [least, most] = TUNING_LIMITS[key];
+					// A value of the skin itself may be outside of what the sliders offer.
+					const own = tuningOf(layout)[key];
+					if (!(tuning[key] >= Math.min(least, own) && tuning[key] <= Math.max(most, own)))
+						throw new InputError('A slider has a value that is not possible.');
+				}
+				return tune(layout, tuning);
+			});
+		if (layouts.length === 0) throw new InputError('Choose at least one key count.');
+		const report = new Report();
+		const output = new Output(await this.#ready(), report);
+		const name = plain(request.name) || 'Skin';
+		const author = plain(request.author) || 'Unknown';
+		const rhythm = Math.min(RHYTHMS.length - 1, Math.max(0, Math.trunc(request.rhythm) || 0));
+		const tuned = { ...skin, layouts };
+		if (target === 'osu') await writeOsu(tuned, name, author, rhythm, output);
+		else if (target === 'quaver') await writeQuaver(tuned, name, author, output);
+		else await writeEtterna(tuned, name, author, output, file);
+		const earlier = read.items.filter(({ chart }) => chart === null || chosen.has(chart));
+		return {
+			fileName: `${file ?? safeName(name, 'Skin')}.${EXTENSIONS[target]}`,
+			files: [...output.files].map(([path, data]) => ({ path, data })),
+			report: [...earlier, ...report.items]
+		};
+	}
+}
+
+interface Found {
+	skin?: Skin;
+	/** Key counts that are not converted. */
+	others: number[];
+}
+
+/** Folders that hold a skin, and the game it is for. */
+function roots(sources: Source[]): Map<string, Game> {
+	const found = new Map<string, Game>();
+	const paths = sources.map(({ path }) => path);
+	const add = (root: string, game: Game) => {
+		// A folder inside of a skin belongs to it.
+		for (const known of found.keys())
+			if (known === '' || root === known || root.startsWith(`${known}/`)) return;
+		found.set(root, game);
+	};
+	// Outer folders first.
+	const sorted = [...paths].sort((a, b) => a.split('/').length - b.split('/').length);
+	for (const path of sorted) {
+		const root = folderOf(path);
+		const file = nameOf(path).toLowerCase();
+		if (file === 'skin.ini') add(root, isQuaver(paths, root) ? 'quaver' : 'osu');
+		else if (
+			file === 'noteskin.lua' ||
+			// A variant may have nothing but pictures for the scripts of the skin it builds on.
+			(file === 'metrics.ini' && !isTheme(paths, root)) ||
+			/^(left|down|up|right|key\d?|fallback) (tap note|receptor)/.test(file)
+		)
+			add(root, 'etterna');
+		else if (/^mania-(note|key)[^/]*\.png$/.test(file)) add(root, 'osu');
+		else {
+			const keys = /^(.*?)\/?(\d+)k\/(hitobjects|receptors)\/[^/]+\.png$/i.exec(path);
+			if (keys) add(keys[1] ?? '', 'quaver');
+		}
+	}
+	return found;
+}
+
+/** Themes of Etterna have a metrics.ini too. */
+function isTheme(paths: string[], root: string): boolean {
+	const start = root === '' ? '' : `${root}/`;
+	return paths.some(
+		(path) =>
+			path.startsWith(start) &&
+			/^(themeinfo\.ini$|(bganimations|graphics|languages)\/)/i.test(path.slice(start.length))
+	);
+}
+
+function isQuaver(paths: string[], root: string): boolean {
+	const start = root === '' ? '' : `${root.toLowerCase()}/`;
+	return paths.some((path) => {
+		const lower = path.toLowerCase();
+		return (
+			lower.startsWith(start) &&
+			/^((\d+|shared)k\/(hitobjects|receptors|stage|lighting)|judgements\/judge-|numbers\/(combo|score)-)/.test(
+				lower.slice(start.length)
+			)
+		);
+	});
+}
+
+/** Pixels per unit of the pictures on the page. */
+const SHARP = 2;
+
+async function lookAt(skin: Skin, layout: Layout, rhythm: number, painter: Painter): Promise<Look> {
+	const show = async (art: Art, width: number, height: number): Promise<ImageBitmap | null> => {
+		const [w, h] = [width * SHARP, height * SHARP].map((side) =>
+			Math.min(2048, Math.max(1, Math.round(side)))
+		) as [number, number];
+		const layers: Layer[] = [{ art, x: 0, y: 0, width: w, height: h }];
+		// A damaged picture is missing from the preview, the report says why.
+		return painter.bitmap(w, h, layers).catch((error) => {
+			if (error instanceof InputError) return null;
+			throw error;
+		});
+	};
+	const place = async ({ art, height, bottom }: Placed, width: number) => ({
+		image: await show(art, width, height),
+		height,
+		bottom
+	});
+	const width = stageWidth(layout);
+	const edges = columnEdges(layout);
+	const ratio = (art: Art) => art.height / art.width;
+	const mean = meanWidth(layout);
+	const judgement = RANKS.map((rank) => skin.judgements.get(rank)).find(Boolean);
+	// The largest frame is the one it settles on.
+	const burst = judgement?.strip.frames.reduce((a, b) =>
+		b.height / b.density > a.height / a.density ? b : a
+	);
+	const start = judgement?.strip.frames[0];
+	const burstHeight =
+		judgement && burst && start
+			? (judgement.height * burst.height * start.density) / (burst.density * start.height)
+			: 0;
+	const { hint, light, left, right, backdrop } = layout;
+	const wide = width + 2 * layout.padding;
+	return {
+		keys: layout.keys,
+		tuning: tuningOf(layout),
+		width,
+		padding: layout.padding,
+		scroll: layout.scroll,
+		receptorsOnTop: layout.receptorsOnTop,
+		columns: await Promise.all(
+			layout.columns.map(async (column, i) => {
+				const note = (column.note[rhythm] ?? column.note[0]).frames[0];
+				const head = (column.head[rhythm] ?? column.head[0]).frames[0];
+				const body = column.body.frames[0];
+				const { tail } = column;
+				const picture = async (art: Art) => {
+					const height = ratio(art) * layout.noteBase;
+					return { image: await show(art, column.width, height), height };
+				};
+				return {
+					x: edges[i] ?? 0,
+					width: column.width,
+					note: await picture(note),
+					head: await picture(head),
+					body: await show(body, column.width, Math.min(256, ratio(body) * column.width)),
+					tail: tail && (await picture(tail)),
+					receptor: await place(column.receptor, column.width),
+					pressed: await place(column.pressed, column.width),
+					background: column.background,
+					light: column.light
+				};
+			})
+		),
+		backdrop: backdrop && {
+			image: await show(backdrop.art, wide, 256),
+			alpha: backdrop.alpha
+		},
+		lines: layout.lines,
+		left: left && { image: await show(left.art, left.width, 768), width: left.width },
+		right: right && { image: await show(right.art, right.width, 768), width: right.width },
+		hint: hint && {
+			image: await show(hint.art, wide, hint.height),
+			height: hint.height,
+			y: hint.y
+		},
+		hitLine: layout.hitLine,
+		light: light && {
+			image: await show(light.art, mean, light.height),
+			height: light.height,
+			bottom: light.bottom
+		},
+		judgement: burst
+			? {
+					image: await show(burst, burstHeight / ratio(burst), burstHeight),
+					width: burstHeight / ratio(burst),
+					height: burstHeight
+				}
+			: null,
+		combo: skin.combo && {
+			overlap: skin.combo.overlap,
+			digits: await Promise.all(
+				['1', '2', '7']
+					.map((digit) => skin.combo?.glyphs.get(digit))
+					.filter((glyph) => glyph !== undefined)
+					.map(async ({ art, height }) => {
+						const width = height / ratio(art);
+						return { image: await show(art, width, height), width, height };
+					})
+			)
+		}
+	};
+}

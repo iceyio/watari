@@ -1,0 +1,604 @@
+<script lang="ts">
+	import {
+		Client,
+		InputError,
+		MAP_DEFAULTS,
+		MAP_KEYS,
+		SKIN_KEYS,
+		type Batch,
+		type Converted,
+		type Game,
+		type InputFile,
+		type Skipped
+	} from '@watari/convert';
+	import { onDestroy, tick } from 'svelte';
+	import Backdrop from './Backdrop.svelte';
+	import BatchOptions from './BatchOptions.svelte';
+	import Failures from './Failures.svelte';
+	import GameIcon from './GameIcon.svelte';
+	import MapOptions, { type Emptied } from './MapOptions.svelte';
+	import Outcome from './Outcome.svelte';
+	import SkinOptions from './SkinOptions.svelte';
+	import SongOptions from './SongOptions.svelte';
+	import Start from './Start.svelte';
+	import Working from './Working.svelte';
+	import { filesOf } from './drop.ts';
+	import { SkinEdit, SongEdit } from './edits.svelte.ts';
+	import { games } from './games.ts';
+	import { about, nameOf, type Entry } from './text.ts';
+	import { view } from './view.svelte.ts';
+
+	interface Props {
+		heading: string;
+		intro?: string | undefined;
+		from?: Game | undefined;
+		to?: Game | undefined;
+	}
+
+	let { heading, intro, from, to }: Props = $props();
+
+	const all: Game[] = ['osu', 'quaver', 'etterna'];
+	const client = new Client();
+	onDestroy(() => {
+		client.close();
+		view.open = false;
+		if (url) URL.revokeObjectURL(url);
+	});
+
+	let status = $state<'idle' | 'opening' | 'open' | 'converting' | 'done'>('idle');
+	let problem = $state('');
+	let over = $state(false);
+	/** Everything that was found, the songs before the skins. */
+	let entries = $state.raw<Entry[]>([]);
+	let skipped = $state.raw<Skipped[]>([]);
+	/** Which of several is open to be edited. */
+	let editing = $state<number>();
+	let chosen = $state<Game>();
+	let settings = $state<Emptied>({ ...MAP_DEFAULTS });
+	let result = $state.raw<Converted>();
+	let picks = $state<boolean[]>([]);
+	let space = $state<number>();
+	let progress = $state.raw<{ done: number; total: number }>();
+	let stop = $state.raw<AbortController>();
+	let stopping = $state(false);
+	let batch = $state.raw<Batch>();
+	/** Counts up whenever what is being waited for is not wanted any more. */
+	let run = 0;
+	let url = $state('');
+	let picker = $state<HTMLInputElement>();
+	let chooser = $state<HTMLButtonElement>();
+	let options = $state<HTMLElement>();
+	let outcome = $state<HTMLElement>();
+	let cover = $state.raw<ImageBitmap | null>(null);
+
+	const several = $derived(entries.length > 1);
+	const entry = $derived(several ? entries[editing ?? -1] : entries[0]);
+	const skin = $derived(entry?.skin);
+	const kind = $derived(skin ? 'skin' : 'map');
+	const sources = $derived(new Set(entries.map(({ game }) => game)));
+	const source = $derived(
+		sources.size === 0 ? from : sources.size === 1 ? [...sources][0] : undefined
+	);
+	const targets = $derived(all.filter((game) => game !== source));
+	const target = $derived(chosen && targets.includes(chosen) ? chosen : undefined);
+	const output = $derived(target && (skin ? games[target].skin : games[target]));
+	const has = (keys: number) => !target || MAP_KEYS[target].includes(keys);
+	const chosenEntries = $derived(
+		entries.filter(({ game, edit }, i) => picks[i] && game !== target && edit.picked.length > 0)
+	);
+	const nothingPicked = $derived.by(() => {
+		if (several) return chosenEntries.length === 0;
+		if (entry?.skin)
+			return !entry.edit.picked.some(({ keys }) => !target || SKIN_KEYS[target].includes(keys));
+		return !entry?.edit.picked.some(({ chart }) => has(chart.keys));
+	});
+	const working = $derived(progress && chosenEntries[progress.done]);
+	/** What is missing before the conversion can start. */
+	const lacking = $derived.by(() => {
+		if (!target || !nothingPicked) return '';
+		if (several) return 'Choose at least one map or skin.';
+		const none = !entry?.edit.picked.length;
+		if (skin)
+			return none
+				? 'Choose at least one key count.'
+				: `Watari makes 4K and 7K skins for ${games[target].name}. Choose one of them.`;
+		if (none) return 'Choose at least one difficulty.';
+		return `${games[target].name} has no mode for the difficulties you chose.`;
+	});
+	const results = $derived(
+		(batch?.entries ?? []).flatMap((result, i) => {
+			const entry = chosenEntries[i];
+			return entry ? [{ entry, result }] : [];
+		})
+	);
+	const failed = $derived(results.filter(({ result }) => result.problem !== null));
+
+	/** The background that the map will have, behind its options and next to its name. */
+	$effect(() => {
+		// Another song can have a difficulty of the same number.
+		if (!entry?.song) {
+			cover = null;
+			return;
+		}
+		const { picked, pictures } = entry.edit;
+		const own = picked.find(({ chart }) => has(chart.keys) && chart.background)?.chart.id;
+		const source =
+			pictures.background !== 'keep'
+				? pictures.background
+				: own === undefined
+					? null
+					: { chart: own, kind: 'background' as const };
+		let current = true;
+		const show = (image: ImageBitmap | null) => {
+			if (current) cover = image;
+		};
+		if (source) client.picture(source, true).then(show, () => show(null));
+		else show(null);
+		return () => (current = false);
+	});
+
+	function explain(error: unknown): string {
+		if (error instanceof InputError) return error.message;
+		console.error(error);
+		return 'Watari ran into a fault of its own with this file. Nothing was converted. Other files may still work.';
+	}
+
+	async function open(inputs: InputFile[], lost: Skipped[] = []) {
+		if (inputs.length + lost.length === 0) return;
+		forget();
+		const mine = run;
+		problem = '';
+		// What was open stays on the screen until then. Most files take no time that is worth showing.
+		status = 'opening';
+		const began = performance.now();
+		try {
+			const found = await client.open(inputs, (done, total) => {
+				if (mine === run && performance.now() - began > 300) progress = { done, total };
+			});
+			if (mine !== run) return;
+			skipped = [...lost, ...found.skipped];
+			entries = [
+				...found.songs.map((song) => {
+					return { song, skin: undefined, game: song.game, edit: new SongEdit(song) };
+				}),
+				...found.skins.map((skin) => {
+					return { song: undefined, skin, game: skin.game, edit: new SkinEdit(skin) };
+				})
+			];
+			view.open = entries.length > 0;
+			if (entries.length === 0) {
+				problem = skipped.length
+					? 'Nothing in these files can be converted.'
+					: 'There is no map or skin in these files. Watari reads .osz, .osu, .qp, .qua, .sm, .ssc, .osk, .qs and zipped song or skin folders.';
+				status = 'idle';
+				return;
+			}
+			status = 'open';
+			picks = entries.map(() => true);
+			editing = undefined;
+			// The page of a conversion has its target. Elsewhere it is the first game that takes everything.
+			if (to && targets.includes(to)) chosen = to;
+			else if (!target)
+				chosen = targets.find((to) => entries.every(({ game }) => game !== to)) ?? targets[0];
+			client.room().then(
+				(bytes) => (space = bytes),
+				() => {}
+			);
+			await showTop();
+		} catch (error) {
+			if (mine !== run) return;
+			clear();
+			problem = explain(error);
+			status = 'idle';
+		} finally {
+			if (mine === run) progress = undefined;
+		}
+	}
+
+	async function cancelOpening() {
+		run++;
+		client.close();
+		clear();
+		progress = undefined;
+		status = 'idle';
+		await tick();
+		chooser?.focus();
+	}
+
+	function clear() {
+		entries = [];
+		skipped = [];
+		view.open = false;
+	}
+
+	/** The name of what is open is above the form. */
+	async function showTop() {
+		await tick();
+		scrollTo(0, 0);
+		options?.focus({ preventScroll: true });
+	}
+
+	function edit(index: number) {
+		editing = index;
+		return showTop();
+	}
+
+	async function leave() {
+		const index = editing;
+		editing = undefined;
+		await tick();
+		const button = document.getElementById(`edit-${index}`);
+		button?.focus({ preventScroll: true });
+		button?.scrollIntoView({ block: 'center' });
+	}
+
+	/** The result no longer fits the options, nor does one that is on its way. */
+	function forget() {
+		run++;
+		stop?.abort();
+		stop = undefined;
+		progress = undefined;
+		if (url) URL.revokeObjectURL(url);
+		url = '';
+		result = undefined;
+		batch = undefined;
+		if (status === 'done' || status === 'converting') status = 'open';
+	}
+
+	async function convert(event: SubmitEvent) {
+		event.preventDefault();
+		if (editing !== undefined) return leave();
+		if (!entry && !several) return;
+		if (!target || nothingPicked) return;
+		if (!entry) return convertAll(target);
+		forget();
+		const mine = run;
+		problem = '';
+		status = 'converting';
+		try {
+			const made = await (entry.skin
+				? client.convertSkin({ skin: entry.skin.id, target, ...entry.edit.changes() })
+				: client.convert({
+						song: entry.song.id,
+						target,
+						...entry.edit.changes(),
+						...mapSettings()
+					}));
+			if (mine !== run) return;
+			result = made;
+			url = URL.createObjectURL(made.file);
+			status = 'done';
+			await tick();
+			outcome?.focus();
+		} catch (error) {
+			if (mine !== run) return;
+			problem = explain(error);
+			status = 'open';
+		}
+	}
+
+	async function convertAll(target: Game) {
+		forget();
+		const mine = run;
+		problem = '';
+		status = 'converting';
+		stopping = false;
+		stop = new AbortController();
+		const items = chosenEntries.map(({ song, skin, edit }) =>
+			song
+				? { song: song.id, changes: edit.changed ? edit.changes() : undefined }
+				: { skin: skin.id, changes: edit.changed ? edit.changes() : undefined }
+		);
+		try {
+			const made = await client.convertAll(
+				items,
+				target,
+				mapSettings(),
+				(done, total) => {
+					if (mine === run) progress = { done, total };
+				},
+				stop.signal
+			);
+			if (mine !== run) return;
+			progress = undefined;
+			status = made ? 'done' : 'open';
+			if (made) {
+				batch = made;
+				if (made.file) url = URL.createObjectURL(made.file);
+			}
+			await tick();
+			(made ? outcome : options)?.focus();
+		} catch (error) {
+			if (mine !== run) return;
+			progress = undefined;
+			problem = explain(error);
+			status = 'open';
+		}
+	}
+
+	function mapSettings() {
+		const { od, hp, pack } = settings;
+		return {
+			od: od ?? MAP_DEFAULTS.od,
+			hp: hp ?? MAP_DEFAULTS.hp,
+			pack: pack?.trim() || MAP_DEFAULTS.pack
+		};
+	}
+
+	async function drop(event: DragEvent) {
+		event.preventDefault();
+		over = false;
+		if (!event.dataTransfer) return;
+		const { files, lost } = await filesOf(event.dataTransfer);
+		await open(files, lost);
+	}
+
+	const count = (many = 0, what: string) => many && `${many} ${what}${many === 1 ? '' : 's'}`;
+</script>
+
+<!-- Files can be dropped anywhere, also while others are open. -->
+<svelte:window
+	ondragover={(event) => {
+		event.preventDefault();
+		over = true;
+	}}
+	ondragleave={(event) => {
+		if (!event.relatedTarget) over = false;
+	}}
+	ondrop={drop}
+/>
+
+<input
+	bind:this={picker}
+	class="sr-only"
+	type="file"
+	multiple
+	accept=".osz,.osu,.qp,.qua,.sm,.ssc,.osk,.qs,.zip,.smzip,audio/*,image/*"
+	tabindex="-1"
+	aria-label="Map or skin files"
+	onchange={(event) => {
+		const files = [...(event.currentTarget.files ?? [])];
+		event.currentTarget.value = '';
+		open(files.map((file) => ({ path: file.name, file })));
+	}}
+/>
+
+{#if entries.length === 0}
+	<Start
+		{heading}
+		{intro}
+		{over}
+		opening={status === 'opening'}
+		{progress}
+		bind:chooser
+		onchoose={() => picker?.click()}
+		oncancel={cancelOpening}
+	/>
+{/if}
+
+{#if problem && entries.length === 0}
+	<p role="alert" class="column-width pt-6 font-bold text-bad">{problem}</p>
+{/if}
+{#if entries.length > 0}
+	<div class="relative isolate min-h-[calc(100svh-3.75rem)]">
+		{#if cover}<Backdrop image={cover} />{/if}
+		<div class="column-width grid grid-cols-1 gap-4 pt-6 pb-20">
+			<div class="flex flex-wrap items-center gap-x-4 gap-y-3 pb-2">
+				{#if cover}
+					<canvas
+						class="aspect-video w-32 rounded-control object-cover max-xs:w-24"
+						aria-hidden="true"
+						width={cover.width}
+						height={cover.height}
+						{@attach (canvas) => {
+							if (cover) canvas.getContext('2d')?.drawImage(cover, 0, 0);
+						}}
+					></canvas>
+				{/if}
+				<div class="min-w-0 flex-[1_1_12rem]">
+					<h1 class="text-2xl">
+						{entry
+							? nameOf(entry)
+							: [
+									count(entries.filter(({ song }) => song).length, 'map'),
+									count(entries.filter(({ skin }) => skin).length, 'skin')
+								]
+									.filter(Boolean)
+									.join(' and ')}
+					</h1>
+					{#if entry}<p class={cover ? '' : 'text-soft'}>{about(entry)}</p>{/if}
+				</div>
+				{#if editing === undefined}
+					<button
+						bind:this={chooser}
+						type="button"
+						class={['btn', over && 'border-accent text-accent-light']}
+						onclick={() => picker?.click()}
+					>
+						{over ? 'Drop to open' : 'Choose other files'}
+					</button>
+				{:else}
+					<button type="button" class="btn" onclick={leave}>Back to all {entries.length}</button>
+				{/if}
+				{#if status === 'opening' && progress}
+					<Working label="Reading maps" {...progress} oncancel={cancelOpening} />
+				{/if}
+			</div>
+
+			<!-- `contents` leaves no gap while it is empty. -->
+			<div role="alert" class="contents">
+				{#if problem}<p class="panel font-bold text-bad">{problem}</p>{/if}
+			</div>
+
+			<form
+				class="grid grid-cols-1 gap-4 outline-none inert:opacity-50 inert:transition-opacity inert:delay-300"
+				bind:this={options}
+				tabindex="-1"
+				inert={status === 'opening'}
+				onsubmit={convert}
+				aria-label="Conversion options"
+			>
+				{#if editing === undefined}
+					<fieldset
+						class="flex gap-3 max-sm:gap-2"
+						aria-label="Convert to"
+						disabled={several && status === 'converting'}
+					>
+						{#each targets as game (game)}
+							<label
+								style:--own="var(--color-{game})"
+								class="flex min-h-15 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-panel border-2 border-line bg-panel px-4 text-lg font-extrabold transition-colors hover:bg-raised has-checked:border-(--own) has-checked:bg-[color-mix(in_oklab,var(--own)_16%,var(--color-panel))] has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent-light max-sm:relative max-sm:flex-col max-sm:justify-center max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-base"
+							>
+								<!-- Three names fit on a phone without the circles, so they fill the box unseen. The border shows the choice. -->
+								<input
+									class="cursor-pointer accent-(--own) outline-none max-sm:absolute max-sm:inset-0 max-sm:size-full max-sm:opacity-0"
+									type="radio"
+									name="target"
+									value={game}
+									bind:group={chosen}
+									onchange={forget}
+								/>
+								<GameIcon {game} />
+								<span class="text-(--own)">{games[game].name}</span>
+								{#if entry}
+									<small class="ml-auto text-sm font-semibold text-soft max-sm:hidden">
+										{(skin ? games[game].skin : games[game]).output} file
+									</small>
+								{/if}
+							</label>
+						{/each}
+					</fieldset>
+
+					{#if result && target && output}
+						<Outcome
+							bind:element={outcome}
+							{target}
+							heading="Your {games[target].name} {kind} is ready"
+							file={result}
+							{url}
+						/>
+					{:else if batch?.file && target}
+						<Outcome
+							bind:element={outcome}
+							{target}
+							heading="{results.length - failed.length} of {results.length} converted for {games[
+								target
+							].name}"
+							file={{ fileName: batch.fileName, file: batch.file }}
+							{url}
+							children={failed.length > 0 ? failures : undefined}
+						/>
+					{:else}
+						<!-- Always in reach, however many difficulties there are. -->
+						<div class="sticky top-3 z-1 grid gap-2">
+							<button
+								type="submit"
+								class="btn-main min-h-15 text-xl shadow-[0_8px_24px_hsl(333_20%_4%/0.5)]"
+								disabled={!target || nothingPicked || status === 'converting'}
+							>
+								{status === 'converting'
+									? 'Converting'
+									: target
+										? `Convert ${several ? `${chosenEntries.length} ` : ''}to ${games[target].name}`
+										: 'Convert'}
+							</button>
+							{#if several && status === 'converting' && progress}
+								<div class="rounded-panel border border-line bg-raised p-4">
+									<Working
+										label={working ? `Working on ${nameOf(working)}` : 'Converting'}
+										{...progress}
+										{stopping}
+										oncancel={() => {
+											stopping = true;
+											stop?.abort();
+										}}
+									/>
+								</div>
+							{:else if lacking}
+								<p class="rounded-panel border border-line bg-raised px-4 py-3">{lacking}</p>
+							{/if}
+						</div>
+						{#if batch}
+							<section class="panel" bind:this={outcome} tabindex="-1" aria-labelledby="none">
+								<h2 id="none">None of these could be converted</h2>
+								{@render failures()}
+							</section>
+						{/if}
+					{/if}
+				{/if}
+
+				{#if !entry}
+					<div class="sheet">
+						{#if chosenEntries.some(({ song }) => song) && (target === 'osu' || target === 'etterna')}
+							<fieldset
+								class="grid cols-fit-56 gap-4"
+								oninput={forget}
+								disabled={status === 'converting'}
+							>
+								<legend class="col-span-full mb-0">For all maps</legend>
+								<MapOptions {target} bind:settings />
+							</fieldset>
+						{/if}
+						<BatchOptions
+							{entries}
+							bind:picks
+							{target}
+							{space}
+							disabled={status === 'converting'}
+							onchange={forget}
+							onedit={edit}
+						/>
+					</div>
+				{:else}
+					{#key entry}
+						{#if entry.skin}
+							<SkinOptions
+								skin={entry.skin}
+								edit={entry.edit}
+								{target}
+								{client}
+								converting={status === 'converting'}
+								onchange={forget}
+							/>
+						{:else}
+							<SongOptions
+								song={entry.song}
+								edit={entry.edit}
+								{target}
+								{client}
+								bind:settings={
+									() => (several ? undefined : settings), (next) => next && (settings = next)
+								}
+								onchange={forget}
+							/>
+						{/if}
+					{/key}
+				{/if}
+				{#if editing !== undefined}<button class="btn-main min-h-15 text-xl">Done</button>{/if}
+			</form>
+
+			{@render notConverted()}
+		</div>
+	</div>
+{:else}
+	<div class="column-width">{@render notConverted()}</div>
+{/if}
+
+{#snippet failures()}
+	<Failures {failed} />
+{/snippet}
+
+{#snippet notConverted()}
+	{#if skipped.length > 0 && editing === undefined}
+		<section class="panel">
+			<h2>Not converted</h2>
+			<ul class="mt-2">
+				{#each skipped as { name, reason }, index (index)}
+					<li class="border-t border-line py-[0.6rem]">
+						<strong>{name}</strong> <span class="block text-soft">{reason}</span>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+{/snippet}

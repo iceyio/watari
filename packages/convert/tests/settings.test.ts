@@ -1,0 +1,207 @@
+/** Every setting of the page, in every direction, read back from what was written. */
+import { describe, expect, test } from 'vitest';
+import { Converter } from '../wasm/watari_maps.js';
+import { Session } from '../src/session.ts';
+import { TUNABLE, type Tuning } from '../src/skin/model.ts';
+import {
+	SKIN_KEYS,
+	type ConvertRequest,
+	type Game,
+	type SkinInfo,
+	type SkinRequest
+} from '../src/types.ts';
+import { open, png, request, sets, unzip, zip } from './helpers.ts';
+import { NodePainter } from './raster.ts';
+import { osuSkin, quaverSkin } from './skins.ts';
+
+const games: Game[] = ['osu', 'quaver', 'etterna'];
+const directions = games.flatMap((from) =>
+	games.filter((to) => to !== from).map((to) => [from, to] as const)
+);
+
+describe.each(directions)('a map from %s to %s', (from, to) => {
+	/** The difficulties in the result, 4K first, and when their first notes come. */
+	async function convert(edits: Partial<ConvertRequest> = {}) {
+		const [session, { songs }] = await open(sets[from]);
+		const { file } = await session.convert(request(songs[0]!, to, edits));
+		const again = new Session(new Converter());
+		const opened = await again.open([{ path: `x.${to === 'etterna' ? 'zip' : 'osz'}`, file }]);
+		const charts = opened.songs.flatMap(({ charts }) => charts).sort((a, b) => a.keys - b.keys);
+		const files = await unzip(file);
+		return {
+			files,
+			source: songs[0]!.charts,
+			charts,
+			first: charts.map(({ id }) => again.notes(id)[0]!)
+		};
+	}
+
+	test('title and artist, in both scripts', async () => {
+		const edits = { title: 'New', titleOriginal: '新', artist: 'Who', artistOriginal: '誰' };
+		const { charts } = await convert(edits);
+		expect(charts.length).toBeGreaterThan(0);
+		// Quaver has one title.
+		const originals = to === 'quaver' ? { titleOriginal: 'New', artistOriginal: 'Who' } : {};
+		for (const chart of charts) expect(chart).toMatchObject({ ...edits, ...originals });
+	});
+
+	test('creator', async () => {
+		const { charts } = await convert({ creator: 'Someone' });
+		for (const { creator } of charts) expect(creator).toBe('Someone');
+	});
+
+	test('difficulties and their names', async () => {
+		const { source } = await convert();
+		for (const { id, keys } of source) {
+			const { charts } = await convert({ charts: [{ id, name: 'Renamed' }] });
+			expect(charts).toHaveLength(1);
+			expect(charts[0]).toMatchObject({ keys, name: 'Renamed' });
+		}
+	});
+
+	test('OD, HP and pack', async () => {
+		const plain = await convert();
+		const { files } = await convert({ od: 7.3, hp: 0, pack: 'My: pack' });
+		if (to === 'osu')
+			for (const text of files.values()) {
+				if (!text.startsWith('osu file')) continue;
+				expect(text).toContain('OverallDifficulty:7.3');
+				expect(text).toContain('HPDrainRate:0');
+			}
+		else if (to === 'etterna')
+			for (const path of files.keys()) expect(path).toMatch(/^My_ pack\/[^/]+\/[^/]+$/);
+		else expect(files).toEqual(plain.files);
+	});
+
+	test('background and banner', async () => {
+		const file = new Blob([png(256, 80)]);
+		const chosen = await convert({
+			// The extension is wrong, and both have the same name.
+			background: { path: 'new: one.jpg', file },
+			banner: { path: 'new: one.jpg', file }
+		});
+		for (const chart of chosen.charts)
+			expect(chart).toMatchObject({
+				background: 'new_ one.png',
+				banner: to === 'osu' ? null : 'new_ one (2).png'
+			});
+		const names = [...chosen.files.keys()].map((path) => path.split('/').at(-1));
+		expect(names).toContain('new_ one.png');
+		expect(names.includes('new_ one (2).png')).toBe(to !== 'osu');
+		// The one of the map is not needed any more.
+		expect(names).not.toContain('bg.jpg');
+
+		const removed = await convert({ background: null, banner: null });
+		for (const chart of removed.charts)
+			expect(chart).toMatchObject({ background: null, banner: null });
+		expect([...removed.files.keys()].some((path) => path.endsWith('bg.jpg'))).toBe(false);
+	});
+
+	test('offset', async () => {
+		const { first } = await convert();
+		for (const offsetMs of [100, -100]) {
+			const moved = await convert({ offsetMs });
+			expect(moved.first).toHaveLength(first.length);
+			for (const [i, time] of moved.first.entries())
+				expect(Math.abs(time - first[i]! - offsetMs)).toBeLessThanOrEqual(1);
+		}
+	});
+});
+
+describe.each(directions)('a skin from %s to %s', (from, to) => {
+	async function openSkin(name: string, file: Blob): Promise<[Session, SkinInfo]> {
+		const session = new Session(new Converter(), new NodePainter());
+		const { skins } = await session.open([{ path: name, file }]);
+		return [session, skins[0]!];
+	}
+
+	/** The noteskin is one that Watari wrote. Painting takes a while, so it is opened once. */
+	let opened: ReturnType<typeof source> | undefined;
+	async function source(): Promise<[Session, SkinInfo]> {
+		if (from === 'osu') return openSkin('a.osk', await zip(osuSkin));
+		const quaver = await openSkin('a.qs', await zip(quaverSkin));
+		if (from === 'quaver') return quaver;
+		const { file } = await quaver[0].convertSkin(all(quaver[1], 'etterna'));
+		return openSkin('a.zip', file);
+	}
+
+	const all = (skin: SkinInfo, target: Game): SkinRequest => {
+		const { id, name, author, layouts } = skin;
+		return { skin: id, target, name, author, layouts, rhythm: 0 };
+	};
+
+	let plain: ReturnType<typeof convert> | undefined;
+	const unchanged = () => (plain ??= convert(() => ({})));
+
+	async function convert(change: (skin: SkinInfo) => Partial<SkinRequest>) {
+		const [session, skin] = await (opened ??= source());
+		const { file } = await session.convertSkin({ ...all(skin, to), ...change(skin) });
+		const [, back] = await openSkin('b.zip', file);
+		return { skin, back, files: await unzip(file) };
+	}
+
+	test('name and author', async () => {
+		const { back, files } = await convert(() => ({ name: 'Renamed', author: 'Someone' }));
+		expect(back.name).toBe('Renamed');
+		// A noteskin has no place for the author but a comment.
+		if (to === 'etterna')
+			expect(files.get('NoteSkins/dance/Renamed/NoteSkin.lua')).toContain('Someone');
+		else expect(back.author).toBe('Someone');
+	});
+
+	test('key counts', async () => {
+		const { skin, back } = await unchanged();
+		const keys = skin.layouts.map(({ keys }) => keys);
+		expect(back.layouts.map(({ keys }) => keys)).toEqual(
+			keys.filter((count) => SKIN_KEYS[to].includes(count))
+		);
+		const four = await convert(({ layouts }) => ({
+			layouts: layouts.filter(({ keys }) => keys === 4)
+		}));
+		expect(four.back.layouts.map(({ keys }) => keys)).toEqual([4]);
+	});
+
+	test('note colour', async () => {
+		const { skin, files } = await unchanged();
+		const other = await convert(() => ({ rhythm: 3 }));
+		if (to === 'osu' && skin.byRhythm) expect(other.files).not.toEqual(files);
+		else expect(other.files).toEqual(files);
+	});
+
+	test('sliders', async () => {
+		const by: Tuning = { hitY: -40, columnWidth: 20, judgementY: -60, comboY: 50 };
+		const { skin, back, files } = await convert(({ layouts }) => ({
+			layouts: layouts.map(({ keys, tuning }) => {
+				const moved = { ...tuning };
+				for (const key of TUNABLE) moved[key] += by[key];
+				return { keys, tuning: moved };
+			})
+		}));
+		if (to === 'etterna') {
+			// They belong to the player there, so the page does not offer them.
+			expect(files).toEqual((await unchanged()).files);
+			return;
+		}
+		for (const { keys, tuning } of skin.layouts) {
+			const written = back.layouts.find((layout) => layout.keys === keys)!.tuning;
+			// Settings of osu! are whole numbers on a screen 480 high.
+			for (const key of TUNABLE)
+				expect(Math.abs(written[key] - tuning[key] - by[key]), `${keys}K ${key}`).toBeLessThan(1.7);
+		}
+	});
+});
+
+test('the report has the receptor size for Etterna, for every key count', async () => {
+	const session = new Session(new Converter(), new NodePainter());
+	const { skins } = await session.open([{ path: 'a.qs', file: await zip(quaverSkin) }]);
+	const { id, name, author, layouts } = skins[0]!;
+	const { report } = await session.convertSkin({
+		...{ skin: id, target: 'etterna', name, author, layouts, rhythm: 0 }
+	});
+	for (const keys of SKIN_KEYS.etterna) {
+		const line = report.find(
+			({ what, chart }) => what === 'Column width and hit position' && chart === keys
+		);
+		expect(line?.why).toMatch(/set the receptor size to [1-9]\d*%\./);
+	}
+});

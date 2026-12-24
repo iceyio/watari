@@ -1,0 +1,193 @@
+<script lang="ts">
+	import {
+		RHYTHMS,
+		SKIN_KEYS,
+		TUNABLE,
+		TUNING_LIMITS,
+		type Client,
+		type Game,
+		type Look,
+		type SkinInfo
+	} from '@watari/convert';
+	import SkinPreview from './SkinPreview.svelte';
+	import type { SkinEdit } from './edits.svelte.ts';
+	import { games } from './games.ts';
+
+	interface Props {
+		skin: SkinInfo;
+		edit: SkinEdit;
+		target: Game | undefined;
+		client: Client;
+		converting: boolean;
+		onchange: () => void;
+	}
+
+	let { skin, edit, target, client, converting, onchange }: Props = $props();
+
+	const id = $props.id();
+	let shownKeys = $state(0);
+	let look = $state.raw<Look>();
+	let reading = $state(false);
+	let problem = $state('');
+	const shown = $derived(
+		[shownKeys, 4, 7]
+			.map((count) => edit.layouts.find(({ keys }) => keys === count))
+			.find(Boolean) ?? edit.layouts[0]
+	);
+	const has = (keys: number) => !target || SKIN_KEYS[target].includes(keys);
+	const left = $derived(
+		edit.layouts.filter(({ keys }) => !has(keys)).map(({ keys }) => `${keys}K`)
+	);
+	/** Etterna leaves the places and the width to the player. */
+	const tunable = $derived(target !== 'etterna');
+	/** The other games keep the colours of all rhythms. */
+	const rhythm = $derived(target === 'osu' ? edit.rhythm : 0);
+	const own = $derived(skin.layouts.find(({ keys }) => keys === shown?.keys)?.tuning);
+	const changed = $derived(own && shown && TUNABLE.some((key) => own[key] !== shown.tuning[key]));
+
+	const sliders = [
+		{ key: 'hitY', label: 'Hit position' },
+		{ key: 'columnWidth', label: 'Column width' },
+		{ key: 'judgementY', label: 'Judgement position' },
+		{ key: 'comboY', label: 'Combo position' }
+	] as const;
+
+	$effect(() => {
+		if (!shown) return;
+		let current = true;
+		problem = '';
+		reading = true;
+		client.look(skin.id, shown.keys, rhythm).then(
+			(result) => {
+				if (!current) return;
+				look = result;
+				reading = false;
+			},
+			(error: Error) => {
+				if (!current) return;
+				problem = error.message;
+				reading = false;
+			}
+		);
+		return () => (current = false);
+	});
+</script>
+
+<div class="sheet">
+	<fieldset>
+		<legend>Key counts</legend>
+		<ul class="flex flex-wrap gap-[0.6rem]">
+			{#each edit.layouts as layout (layout.keys)}
+				<li class="flex items-center rounded-control bg-page">
+					<label
+						class="flex min-h-11 cursor-pointer items-center gap-[0.6rem] px-[0.9rem] font-extrabold"
+					>
+						<input
+							type="checkbox"
+							bind:checked={layout.picked}
+							disabled={!has(layout.keys)}
+							aria-describedby={has(layout.keys) ? undefined : `${id}-left`}
+							{onchange}
+						/>
+						{layout.keys}K
+					</label>
+					<button
+						type="button"
+						class="btn"
+						aria-pressed={shown === layout}
+						aria-label="Preview {layout.keys}K"
+						onclick={() => (shownKeys = layout.keys)}
+					>
+						Preview
+					</button>
+				</li>
+			{/each}
+		</ul>
+		{#if target && left.length > 0}
+			<p id="{id}-left" class="mt-3 text-soft">
+				Left out - {left.join(', ')}. Watari makes 4K and 7K skins for {games[target].name}.
+			</p>
+		{/if}
+	</fieldset>
+
+	{#if shown && own}
+		<div
+			class={[
+				'grid grid-cols-1 items-start gap-6',
+				tunable && 'md:grid-cols-[20rem_minmax(0,1fr)]'
+			]}
+		>
+			<section class="grid gap-3" aria-label="Preview">
+				<h2>{shown.keys}K, to scale</h2>
+				{#if look && look.keys === shown.keys}
+					<SkinPreview
+						{look}
+						tuning={tunable ? shown.tuning : own}
+						paused={converting || reading}
+					/>
+				{:else if problem}
+					<p>{problem}</p>
+				{:else}
+					<p class="grid h-130 place-items-center rounded-lg bg-page text-soft">
+						Reading the images
+					</p>
+				{/if}
+				{#if look?.scroll === 'up'}
+					<p class="text-soft">The notes of this skin go up. Here they fall down.</p>
+				{/if}
+			</section>
+
+			{#if tunable}
+				<fieldset class="grid gap-3" oninput={onchange}>
+					<legend class="mb-0">Positions in {shown.keys}K</legend>
+					{#each sliders as { key, label } (key)}
+						{const min = $derived(Math.min(TUNING_LIMITS[key][0], Math.floor(own[key])))}
+						{const max = $derived(Math.max(TUNING_LIMITS[key][1], Math.ceil(own[key])))}
+						<div class="grid grid-cols-[minmax(0,1fr)_auto]">
+							<label class="font-bold" for="{id}-{key}">{label}</label>
+							<output class="tabular-nums" for="{id}-{key}">{Math.round(shown.tuning[key])}</output>
+							<input
+								class="col-span-full w-full min-w-0"
+								id="{id}-{key}"
+								type="range"
+								{min}
+								{max}
+								style:--fill={(shown.tuning[key] - min) / (max - min)}
+								step="any"
+								bind:value={shown.tuning[key]}
+								aria-valuetext={String(Math.round(shown.tuning[key]))}
+							/>
+						</div>
+					{/each}
+					<button
+						type="button"
+						class="btn justify-self-start"
+						disabled={!changed}
+						onclick={() => {
+							Object.assign(shown.tuning, own);
+							onchange();
+						}}
+					>
+						Reset
+					</button>
+				</fieldset>
+			{/if}
+		</div>
+	{/if}
+
+	<fieldset class="grid cols-fit-56 gap-4" oninput={onchange}>
+		<legend class="col-span-full mb-0">Details</legend>
+		<label class="field">Name<input type="text" bind:value={edit.name} required /></label>
+		<label class="field">Author<input type="text" bind:value={edit.author} /></label>
+		{#if skin.byRhythm && target === 'osu'}
+			<label class="field">
+				Note colour
+				<select bind:value={edit.rhythm}>
+					{#each RHYTHMS as rhythm, index (rhythm)}
+						<option value={index}>{rhythm} notes</option>
+					{/each}
+				</select>
+			</label>
+		{/if}
+	</fieldset>
+</div>

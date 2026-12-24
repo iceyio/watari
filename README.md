@@ -1,0 +1,31 @@
+<div align="center">
+
+<img src="site/static/favicon.svg" alt="" width="96" height="96">
+
+# Watari (渡り)
+
+Convert maps and skins between osu!mania, Quaver and Etterna / StepMania
+
+## Features
+
+| Game | Reads | Writes |
+|---|---|---|
+| osu!mania | `.osz`, `.osu`, `.osk` | `.osz`, `.osk` |
+| Quaver | `.qp`, `.qua`, `.qs` | `.qp`, `.qs` |
+| Etterna | `.ssc`, `.sm`, `.zip` | `.zip`   |
+
+**Maps** can have 1 to 10 keys, in Etterna 4 to 8. You can change the title, artist, creator,
+difficulty names, offset, background and banner first, and look at the notes in a preview.
+
+**Skins** can have 1 to 10 keys, in Etterna 4 or 7. The preview shows the stage to scale. For
+osu!mania and Quaver, sliders move the hit position, the judgements and the combo, and set the width
+of the columns.
+
+**Several files**, or a whole pack, become one `.zip`. Each of them can be edited first.
+
+## Disclaimer
+
+Watari is not affiliated with osu!, Quaver or Etterna. Only convert and share maps and skins whose
+creators are fine with it.
+
+</div>

@@ -1,0 +1,146 @@
+import * as fc from 'fast-check';
+import { describe, expect, test } from 'vitest';
+import { Budget, LIMITS, listArchive } from '../src/archive.ts';
+import { Names, safeName, safePath } from '../src/paths.ts';
+import { InputError } from '../src/types.ts';
+import { open, request, sample, session, sets, zip } from './helpers.ts';
+
+/** Changes a name in the raw archive, both times it occurs. */
+async function renamed(file: Blob, from: string, to: string): Promise<Blob> {
+	expect(to).toHaveLength(from.length);
+	const text = Buffer.from(await file.arrayBuffer()).toString('latin1');
+	return new Blob([Buffer.from(text.replaceAll(from, to), 'latin1')]);
+}
+
+describe('archives', () => {
+	test('a path outside of the archive is refused alone', async () => {
+		const file = await renamed(
+			await zip({ ...sets.osu, 'xx/xx/evil.osu': sample('osu/mania_4k.osu') }),
+			'xx/xx/evil.osu',
+			'../../evil.osu'
+		);
+		const { songs, skipped } = await session().open([{ path: 'a.osz', file }]);
+		expect(songs[0]!.charts).toHaveLength(2);
+		expect(skipped).toEqual([
+			{ name: '../../evil.osu', reason: 'Its path points outside of the archive.' }
+		]);
+	});
+
+	test('a file that unpacks to more than the limit stops there', async () => {
+		const bomb = await zip({ 'a.osu': new Uint8Array(3_000_000) });
+		expect(bomb.size).toBeLessThan(10_000);
+		const { sources } = await listArchive('a.zip', bomb);
+		await expect(sources[0]!.read(1_000_000)).rejects.toThrow('too large');
+		const small = await listArchive('a.zip', bomb, new Budget(2_000_000));
+		await expect(small.sources[0]!.read()).rejects.toThrow('too large once unpacked');
+	});
+
+	test('too many files are refused', async () => {
+		const files = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`${i}`, 'x']));
+		const limits = { ...LIMITS, entries: 5 };
+		await expect(listArchive('a.zip', await zip(files), new Budget(), limits)).rejects.toThrow(
+			'more than 5 files'
+		);
+	});
+
+	test('a broken archive gives a clear error', async () => {
+		const file = await zip(sets.osu);
+		for (const broken of [file.slice(0, file.size / 2), new Blob(['no zip']), new Blob([])])
+			await expect(session().open([{ path: 'a.osz', file: broken }])).rejects.toThrow(
+				/^a\.osz is not a readable archive/
+			);
+	});
+
+	test('damaged media is reported, the rest is converted', async () => {
+		const noise = Uint8Array.from({ length: 300 }, (_, i) => (i * i * 37) % 251);
+		const file = await zip({ 'a.osu': sample('osu/mania_4k.osu'), 'audio.mp3': noise });
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		const at = Buffer.from(bytes).indexOf('audio.mp3') + 100;
+		bytes[at] = bytes[at]! ^ 0xff;
+		const one = session();
+		const { songs } = await one.open([{ path: 'a.osz', file: new Blob([bytes]) }]);
+		const { report } = await one.convert(request(songs[0]!, 'quaver'));
+		expect(report.find(({ what }) => what === 'Audio: audio.mp3')).toMatchObject({
+			level: 'dropped',
+			why: 'audio.mp3 is damaged.'
+		});
+	});
+
+	test('random damage never causes anything but a clear error', async () => {
+		const original = new Uint8Array(await (await zip(sets.quaver)).arrayBuffer());
+		await fc.assert(
+			fc.asyncProperty(
+				fc.array(fc.tuple(fc.nat(original.length - 1), fc.nat(255)), {
+					minLength: 1,
+					maxLength: 8
+				}),
+				async (changes) => {
+					const bytes = original.slice();
+					for (const [at, value] of changes) bytes[at] = value;
+					try {
+						const one = session();
+						const { songs } = await one.open([{ path: 'a.qp', file: new Blob([bytes]) }]);
+						for (const song of songs) await one.convert(request(song, 'etterna'));
+					} catch (error) {
+						expect(error).toBeInstanceOf(InputError);
+					}
+				}
+			),
+			{ numRuns: 300 }
+		);
+	});
+});
+
+describe('names', () => {
+	test.each(['/etc/passwd', '..', 'a/../../b', 'C:\\x', '..\\x', '\\\\host\\x', 'a\0b', ''])(
+		'%j is not a safe path',
+		(path) => expect(safePath(path)).toBeNull()
+	);
+
+	test('a safe path is normalised', () => {
+		expect(safePath('a\\b//./c.osu')).toBe('a/b/c.osu');
+	});
+
+	test('names are safe for every file system', () => {
+		fc.assert(
+			fc.property(fc.string({ unit: 'binary', maxLength: 300 }), (text) => {
+				const name = safeName(text, 'x');
+				expect(name).not.toBe('');
+				// eslint-disable-next-line no-control-regex
+				expect(name).not.toMatch(/[\0-\x1f<>:"/\\|?*]|^\.|[. ]$/);
+				expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(181);
+				expect(safePath(name)).toBe(name);
+			})
+		);
+		expect(safeName('CON', 'x')).toBe('_CON');
+		expect(safeName('a\u202egpj.exe', 'x')).toBe('agpj.exe');
+	});
+
+	test('names never repeat', () => {
+		const names = new Names();
+		expect(['a.mp3', 'A.mp3', 'a.mp3'].map((name) => names.take(name))).toEqual([
+			'a.mp3',
+			'A (2).mp3',
+			'a (3).mp3'
+		]);
+	});
+});
+
+test('hostile metadata stays inside the map', async () => {
+	await fc.assert(
+		fc.asyncProperty(fc.string({ unit: 'binary', maxLength: 60 }), async (title) => {
+			const [from, { songs }] = await open(sets.osu);
+			for (const target of ['quaver', 'etterna'] as const) {
+				const edits = { title, titleOriginal: title, artist: title, artistOriginal: title };
+				const { file, fileName } = await from.convert(request(songs[0]!, target, edits));
+				const read = await session().open([{ path: fileName, file }]);
+				expect(read.skipped).toEqual([]);
+				expect(read.songs).toHaveLength(1);
+				expect(read.songs[0]!.charts.map(({ notes }) => notes)).toEqual(
+					songs[0]!.charts.map(({ notes }) => notes)
+				);
+			}
+		}),
+		{ numRuns: 100 }
+	);
+});

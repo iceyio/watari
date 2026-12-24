@@ -1,0 +1,38 @@
+{
+	"name": "watari",
+	"private": true,
+	"license": "MIT OR Apache-2.0",
+	"type": "module",
+	"workspaces": [
+		"packages/*",
+		"site"
+	],
+	"engines": {
+		"node": ">=24"
+	},
+	"scripts": {
+		"build:wasm": "scripts/build-wasm.sh",
+		"build": "npm run build -w site",
+		"dev": "npm run dev -w site",
+		"deploy": "npm run deploy -w site",
+		"check": "tsc -p packages/convert && npm run check -w site",
+		"lint": "prettier --check . && eslint .",
+		"format": "prettier --write .",
+		"test": "vitest run --root packages/convert",
+		"test:e2e": "npm run test:e2e -w site"
+	},
+	"devDependencies": {
+		"@eslint/js": "^10.0.1",
+		"@types/node": "^24.19.5",
+		"eslint": "^10.17.0",
+		"eslint-plugin-svelte": "^3.24.1",
+		"fast-check": "^5.0.1",
+		"globals": "^17.15.1",
+		"prettier": "^3.10.3",
+		"prettier-plugin-svelte": "^4.2.0",
+		"prettier-plugin-tailwindcss": "^0.8.1",
+		"typescript": "^6.0.3",
+		"typescript-eslint": "^8.77.0",
+		"vitest": "^5.1.2"
+	}
+}

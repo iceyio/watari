@@ -1,0 +1,222 @@
+import { readFileSync } from 'node:fs';
+import { expect, test, type Page } from '@playwright/test';
+import { BlobReader, BlobWriter, ZipReader } from '@zip.js/zip.js';
+import { zip, type Files } from '../../packages/convert/tests/zip.ts';
+import { osuSkin, quaverSkin } from '../../packages/convert/tests/skins.ts';
+
+async function choose(page: Page, name: string, files: Files) {
+	// Without its script the page does not notice the files.
+	await page.waitForLoadState('networkidle');
+	const buffer = Buffer.from(await (await zip(files)).arrayBuffer());
+	await page.getByLabel('Map or skin files').setInputFiles({ name, mimeType: '', buffer });
+	// Safari takes a few seconds to paint the pictures of a skin.
+	await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 });
+}
+
+async function download(page: Page): Promise<{ name: string; files: Map<string, Blob> }> {
+	const waiting = page.waitForEvent('download');
+	await page.getByRole('link', { name: /^Download/ }).click();
+	const file = await waiting;
+	const archive = new Blob([readFileSync(await file.path())]);
+	const files = new Map<string, Blob>();
+	for (const entry of await new ZipReader(new BlobReader(archive)).getEntries())
+		if (!entry.directory) files.set(entry.filename, await entry.getData(new BlobWriter()));
+	return { name: file.suggestedFilename(), files };
+}
+
+/** Pixels of a PNG file, decoded by the browser. */
+async function pixels(page: Page, file: Blob | undefined, points: [number, number][]) {
+	const data = [...new Uint8Array(await file!.arrayBuffer())];
+	return page.evaluate(
+		async ([data, points]) => {
+			const image = await createImageBitmap(new Blob([new Uint8Array(data)]));
+			const canvas = new OffscreenCanvas(image.width, image.height);
+			const context = canvas.getContext('2d')!;
+			context.drawImage(image, 0, 0);
+			return {
+				size: [image.width, image.height],
+				colours: points.map(([x, y]) => [
+					...context.getImageData(Math.floor(x * image.width), Math.floor(y * image.height), 1, 1)
+						.data
+				])
+			};
+		},
+		[data, points] as const
+	);
+}
+
+const near = (seen: number[] | undefined, wanted: number[]) => {
+	for (const [i, value] of wanted.entries())
+		expect(Math.abs((seen?.[i] ?? -99) - value), `${seen} ${wanted}`).toBeLessThanOrEqual(6);
+};
+
+test('a skin goes from osu!mania to Quaver', async ({ page }) => {
+	const errors: string[] = [];
+	page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
+	page.on('pageerror', (error) => errors.push(error.message));
+	await page.goto('/osu-mania-to-quaver-skin-converter/');
+	await choose(page, 'sample.osk', osuSkin);
+	await expect(page.getByText('osu!mania, 4K 7K')).toBeVisible();
+	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeChecked();
+	await page.getByRole('textbox', { name: 'Name' }).fill('Crossed');
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	await expect(page.getByRole('heading', { name: 'Your Quaver skin is ready' })).toBeVisible();
+
+	const { name, files } = await download(page);
+	expect(name).toBe('Crossed.qs');
+	expect(await files.get('skin.ini')!.text()).toContain('HitPosOffsetY = 24');
+	// The end of a hold is turned over: red above blue becomes blue above red.
+	const end = await pixels(page, files.get('4k/HitObjects/note-holdend-1.png'), [
+		[0.5, 0.2],
+		[0.5, 0.8]
+	]);
+	near(end.colours[0], [0, 0, 255, 255]);
+	near(end.colours[1], [255, 0, 0, 255]);
+	const pressed = await pixels(page, files.get('4k/Receptors/receptor-down-1.png'), [
+		[0.5, 0.08],
+		[0.5, 0.5]
+	]);
+	expect(pressed.colours[0]![3]).toBe(0);
+	near(pressed.colours[1], [0, 255, 0, 255]);
+	expect(errors).toEqual([]);
+});
+
+test('a skin goes from Quaver to osu!mania, in the chosen note colour', async ({ page }) => {
+	await page.goto('/');
+	await choose(page, 'sample.qs', quaverSkin);
+	await page.getByRole('radio', { name: /osu!mania/ }).check();
+	await page.getByRole('combobox', { name: 'Note colour' }).selectOption('16th notes');
+	await page.getByRole('checkbox', { name: '7K' }).uncheck();
+	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
+	const { name, files } = await download(page);
+	expect(name).toBe('Sample.osk');
+	const ini = await files.get('skin.ini')!.text();
+	expect(ini).toContain('Keys: 4');
+	expect(ini).not.toContain('Keys: 7');
+	// The first arrow points left, and its tip is white.
+	const image = /NoteImage0: (.+)/.exec(ini)![1]!.trim();
+	const { colours } = await pixels(page, files.get(`${image}.png`), [
+		[0.1, 0.5],
+		[0.7, 0.5]
+	]);
+	near(colours[0], [255, 255, 255, 255]);
+	near(colours[1], [75, 180, 40, 255]);
+	// The mean of the background.
+	expect(ini).toMatch(/Colour1: 40,60,80,\d+/);
+});
+
+test('a skin goes from Quaver to Etterna', async ({ page }) => {
+	await page.goto('/');
+	await choose(page, 'sample.qs', quaverSkin);
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await page.getByRole('button', { name: 'Convert to Etterna' }).click();
+	const { name, files } = await download(page);
+	expect(name).toBe('Sample.zip');
+	for (const folder of ['dance', 'kb7'])
+		expect([...files.keys()]).toContain(`NoteSkins/${folder}/Sample/NoteSkin.lua`);
+});
+
+test('the sliders change the picture and the result, and go back', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/');
+	await choose(page, 'sample.osk', osuSkin);
+	await page.getByRole('radio', { name: /Quaver/ }).check();
+	const canvas = page.locator('canvas');
+	const picture = () => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
+	const drawn = await picture();
+	const slider = page.getByRole('slider', { name: 'Hit position' });
+	await slider.fill('700');
+	await expect.poll(picture).not.toBe(drawn);
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	const { files } = await download(page);
+	// The receptor stays where it is, 648 from the top.
+	expect((await files.get('skin.ini')!.text()).split('[7K]')[0]).toContain('HitPosOffsetY = 52');
+	await page.getByRole('slider', { name: 'Combo position' }).fill('100');
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	const moved = await download(page);
+	expect((await moved.files.get('skin.ini')!.text()).split('[7K]')[0]).toContain(
+		'ComboPosY = -284'
+	);
+	await page.getByRole('button', { name: 'Reset' }).click();
+	await expect.poll(picture).toBe(drawn);
+	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
+});
+
+test('for Etterna only 4K and 7K can be chosen, and there are no sliders', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	// Here the preview is as wide with sliders as without.
+	await page.setViewportSize({ width: 390, height: 800 });
+	await page.goto('/');
+	const five = {
+		'5k/HitObjects/note-hitobject-1.png': quaverSkin['4k/HitObjects/note-holdend-1.png']!
+	};
+	await choose(page, 'sample.qs', {
+		...quaverSkin,
+		...five,
+		'skin.ini': `${quaverSkin['skin.ini']}\n[5K]\nColumnSize = 80\n`
+	});
+	const canvas = page.locator('canvas');
+	const picture = () => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
+	const drawn = await picture();
+	await page.getByRole('radio', { name: /osu!mania/ }).check();
+	const slider = page.getByRole('slider', { name: 'Hit position' });
+	await slider.fill('500');
+	await page.getByRole('combobox', { name: 'Note colour' }).selectOption('16th notes');
+	await expect.poll(picture).not.toBe(drawn);
+
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await expect(slider).toHaveCount(0);
+	// Neither the slider nor the colour for osu! counts here.
+	await expect.poll(picture).toBe(drawn);
+	await expect(page.getByRole('checkbox', { name: /^5K/ })).toBeDisabled();
+	const convert = page.getByRole('button', { name: 'Convert to Etterna' });
+	await page.getByRole('checkbox', { name: /^4K/ }).uncheck();
+	await page.getByRole('checkbox', { name: /^7K/ }).uncheck();
+	await expect(convert).toBeDisabled();
+	await expect(
+		page.getByText('Watari makes 4K and 7K skins for Etterna. Choose one of them.')
+	).toBeVisible();
+	await page.getByRole('checkbox', { name: /^4K/ }).check();
+	await convert.click();
+	await expect(page.getByRole('heading', { name: 'Your Etterna skin is ready' })).toBeVisible();
+
+	await page.getByRole('radio', { name: /osu!mania/ }).check();
+	await expect(slider).toHaveValue('500');
+	await expect(page.getByRole('checkbox', { name: /^5K/ })).toBeEnabled();
+});
+
+test('the preview moves unless less motion is wanted', async ({ page }) => {
+	await page.goto('/');
+	await choose(page, 'sample.osk', osuSkin);
+	await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.reload();
+	await choose(page, 'sample.osk', osuSkin);
+	await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+});
+
+test('a skin with key counts that are not supported is explained', async ({ page }) => {
+	await page.goto('/');
+	const file = await zip({ 'skin.ini': '[Mania]\nKeys: 14' });
+	const buffer = Buffer.from(await file.arrayBuffer());
+	await page.waitForLoadState('networkidle');
+	await page
+		.getByLabel('Map or skin files')
+		.setInputFiles({ name: 'coop.osk', mimeType: '', buffer });
+	await expect(page.getByRole('alert')).toContainText('Nothing in these files can be converted.');
+	await expect(page.getByText('Watari converts 1K to 10K.')).toBeVisible();
+});
+
+for (const width of [320, 390, 1280])
+	test(`skins fit on a screen ${width} wide`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 800 });
+		await page.goto('/');
+		await choose(page, 'sample.qs', quaverSkin);
+		await page.getByRole('radio', { name: /osu!mania/ }).check();
+		await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
+		await expect(page.getByRole('link', { name: /^Download/ })).toBeVisible();
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+		);
+		expect(overflow).toBeLessThanOrEqual(0);
+	});

@@ -1,0 +1,14 @@
+reference/
+.toolchain/
+node_modules/
+target/
+build/
+dist/
+pkg/
+packages/convert/wasm/
+.svelte-kit/
+.wrangler/
+test-results/
+playwright-report/
+__pycache__/
+.venv/

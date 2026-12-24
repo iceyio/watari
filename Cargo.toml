@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["crates/watari-maps", "vendor/rhythm-open-exchange"]
+
+[profile.release]
+# `z` is 16 kB smaller zipped, but takes a fifth longer to convert.
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# The tests convert hundreds of charts.
+[profile.dev]
+opt-level = 1

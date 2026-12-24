@@ -1,0 +1,223 @@
+import type { Colour, Tuning } from './skin/model.ts';
+
+export type Game = 'osu' | 'quaver' | 'etterna';
+
+const UP_TO_TEN = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+/** The key counts Watari writes for a game. Etterna has no mode for the others. */
+export const MAP_KEYS: Record<Game, readonly number[]> = {
+	osu: UP_TO_TEN,
+	quaver: UP_TO_TEN,
+	etterna: [4, 5, 6, 7, 8]
+};
+/** The key counts of the skins Watari writes for a game. */
+export const SKIN_KEYS: Record<Game, readonly number[]> = {
+	osu: UP_TO_TEN,
+	quaver: UP_TO_TEN,
+	etterna: [4, 7]
+};
+
+/**
+ * One line of the report. `chart` is null when it is about the whole song or skin. For a skin it is
+ * the key count.
+ */
+export interface ReportItem {
+	level: 'converted' | 'approximated' | 'dropped';
+	what: string;
+	why: string;
+	chart: number | null;
+}
+
+/** A difficulty that can be converted. */
+export interface Chart {
+	id: number;
+	game: Game;
+	keys: number;
+	title: string;
+	titleOriginal: string;
+	artist: string;
+	artistOriginal: string;
+	creator: string;
+	name: string;
+	audio: string;
+	background: string | null;
+	banner: string | null;
+	sounds: string[];
+	notes: number;
+	holds: number;
+	rolls: number;
+	mines: number;
+	lengthMs: number;
+	bpmMin: number;
+	bpmMax: number;
+}
+
+/** Something in the input that will not be converted, and why. */
+export interface Skipped {
+	name: string;
+	reason: string;
+}
+
+/** The difficulties of one folder of the input. */
+export interface Song {
+	id: number;
+	game: Game;
+	folder: string;
+	charts: Chart[];
+	/** About how large its media is, by what the archive says. */
+	bytes: number;
+}
+
+/** A skin that can be converted. */
+export interface SkinInfo {
+	id: number;
+	game: Game;
+	folder: string;
+	name: string;
+	author: string;
+	layouts: { keys: number; tuning: Tuning }[];
+	/** Notes have a colour for each rhythm, see RHYTHMS. */
+	byRhythm: boolean;
+}
+
+export interface SkinRequest {
+	skin: number;
+	target: Game;
+	name: string;
+	author: string;
+	/** The chosen key counts, with what the sliders say. */
+	layouts: { keys: number; tuning: Tuning }[];
+	/** Which of RHYTHMS colours the notes of a game that has only one colour per column. */
+	rhythm: number;
+}
+
+type Picture = ImageBitmap | null;
+interface Box {
+	image: Picture;
+	height: number;
+	bottom: number;
+}
+interface Piece {
+	image: Picture;
+	height: number;
+}
+
+/** One key count of a skin, ready to be drawn. The numbers mean the same as in `Layout`. */
+export interface Look {
+	keys: number;
+	tuning: Tuning;
+	width: number;
+	padding: number;
+	scroll: 'down' | 'up';
+	receptorsOnTop: boolean;
+	columns: {
+		x: number;
+		width: number;
+		note: Piece;
+		head: Piece;
+		body: Picture;
+		tail: Piece | null;
+		receptor: Box;
+		pressed: Box;
+		background: Colour | null;
+		light: Colour | null;
+	}[];
+	backdrop: { image: Picture; alpha: number } | null;
+	lines: { widths: number[]; colour: Colour } | null;
+	left: { image: Picture; width: number } | null;
+	right: { image: Picture; width: number } | null;
+	hint: { image: Picture; height: number; y: number } | null;
+	hitLine: Colour | null;
+	light: Box | null;
+	judgement: { image: Picture; width: number; height: number } | null;
+	combo: {
+		overlap: number;
+		digits: { image: Picture; width: number; height: number }[];
+	} | null;
+}
+
+export interface Opened {
+	songs: Song[];
+	skins: SkinInfo[];
+	skipped: Skipped[];
+}
+
+/** What is chosen for the maps of a game because the others have nothing like it. */
+export interface MapSettings {
+	/** Judgement settings of osu!, from 0 to 10. */
+	od: number;
+	hp: number;
+	/** The pack in Etterna that the songs go into. */
+	pack: string;
+}
+export const MAP_DEFAULTS: MapSettings = { od: 8, hp: 8, pack: 'Watari' };
+
+/** A picture for all difficulties, null for none, `keep` for what each has. */
+export type PictureChoice = InputFile | 'keep' | null;
+export interface PictureChoices {
+	background: PictureChoice;
+	/** osu! has none. */
+	banner: PictureChoice;
+}
+export const OWN_PICTURES: PictureChoices = { background: 'keep', banner: 'keep' };
+
+/** A picture to show: a new one, or what a difficulty has. */
+export type PictureSource = InputFile | { chart: number; kind: keyof PictureChoices };
+
+export interface ConvertRequest extends MapSettings, PictureChoices {
+	song: number;
+	target: Game;
+	/** The chosen difficulties and their names. */
+	charts: { id: number; name: string }[];
+	title: string;
+	titleOriginal: string;
+	artist: string;
+	artistOriginal: string;
+	/** Replaces every difficulty's own creator when it is set. */
+	creator: string | null;
+	/** Positive makes the notes later. */
+	offsetMs: number;
+}
+
+export interface Converted {
+	fileName: string;
+	file: Blob;
+	report: ReportItem[];
+}
+
+/** What is chosen for one song or skin, apart from what counts for all maps. */
+export type SongChanges = Omit<ConvertRequest, 'song' | 'target' | keyof MapSettings>;
+export type SkinChanges = Omit<SkinRequest, 'skin' | 'target'>;
+
+/** A song or a skin to convert together with others, as it is unless it has changes. Both are numbers of `Opened`. */
+export type BatchItem =
+	| { song: number; changes?: SongChanges | undefined }
+	| { skin: number; changes?: SkinChanges | undefined };
+
+/** What became of one item of a batch. */
+export interface BatchEntry {
+	item: BatchItem;
+	/** Why it is not in the archive, null if it is. */
+	problem: string | null;
+	report: ReportItem[];
+}
+
+export interface Batch {
+	fileName: string;
+	/** Null if nothing could be converted. */
+	file: Blob | null;
+	entries: BatchEntry[];
+}
+
+/** How far something is that takes a while. */
+export type Progress = (done: number, total: number) => void;
+
+/** A file dropped on the page. `path` includes its folders if it came with any. */
+export interface InputFile {
+	path: string;
+	file: Blob;
+}
+
+/** An error whose message is meant for the user. */
+export class InputError extends Error {
+	override name = 'InputError';
+}
