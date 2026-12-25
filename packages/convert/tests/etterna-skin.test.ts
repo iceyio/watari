@@ -579,7 +579,43 @@ describe('reading scripts', () => {
 		expect(redirect('string.gsub(a, "%d", "")', 'Key12')).toBe('Key');
 		expect(redirect('a:find("^Hold %a+ %a+$")', 'Hold Head Active')).toBe(1);
 		expect(redirect('a:find("(")', 'a(')).toBeTypeOf('symbol');
+		expect(redirect('a:find("a++")', 'abc')).toBeTypeOf('symbol');
+		expect(redirect('a:find("a+-")', 'abc')).toBeTypeOf('symbol');
 		expect(redirect('a:gsub("(%a)", "%1")', 'x')).toBeTypeOf('symbol');
+	});
+
+	it('handles unparseable GetMetricA and consecutive Lua quantifiers without crashing', async () => {
+		const session = new Session(new Converter(), new NodePainter());
+		const { skins, skipped } = await session.open([
+			{
+				path: 'pack.zip',
+				file: await zip({
+					'dance/Quirky/metrics.ini':
+						'[NoteDisplay]\nTapNoteNoteColorTextureCoordSpacingY=0\n[ReceptorOverlay]\nInitCommand=%function(self) self:zoom(1) end\n',
+					'dance/Quirky/Down Tap Note.png': png(64, 64, RED),
+					'dance/Quirky/Down Receptor.lua': `
+local _ = ("abc"):find("a++")
+local _ = NOTESKIN:GetMetricA("ReceptorOverlay", "InitCommand")
+return Def.Sprite {
+	Texture = "Down Tap Note.png",
+	InitCommand = function(self)
+		NOTESKIN:GetMetricA("ReceptorOverlay", "InitCommand")
+	end
+}`
+				})
+			}
+		]);
+		expect(skipped).toEqual([]);
+		expect(skins).toHaveLength(1);
+		const made = await session.convertSkin({
+			skin: skins[0]!.id,
+			target: 'quaver',
+			name: skins[0]!.name,
+			author: skins[0]!.author,
+			layouts: skins[0]!.layouts,
+			rhythm: 0
+		});
+		expect(made.report.some(({ what }) => what === 'Scripts')).toBe(true);
 	});
 
 	const host: Host = {

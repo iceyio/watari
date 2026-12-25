@@ -683,7 +683,16 @@ class Reader {
 			if (method === 'LoadActor') return load(new SkinPath(a, b), true);
 			const text = this.#host.metric(a, b);
 			this.#host.spend(text?.length ?? 0);
-			if (method === 'GetMetricA') return text === undefined ? null : commandsOf(text);
+			if (method === 'GetMetricA') {
+				if (text === undefined) return null;
+				try {
+					return commandsOf(text);
+				} catch (error) {
+					if (!(error instanceof LuaError)) throw error;
+					this.#host.unsure(text);
+					return null;
+				}
+			}
 			if (text === undefined) return UNKNOWN;
 			if (method === 'GetMetric') return text;
 			if (method === 'GetMetricB') return Number(text) !== 0;
@@ -740,12 +749,20 @@ function patternOf(part: string, text: string, host: Host): RegExp | null {
 	if (part.length > 64) return null;
 	let source = '';
 	let repeats = 0;
+	let canRepeat = false;
+	let repeated = false;
 	for (let i = 0; i < part.length; i++) {
 		const letter = part[i] ?? '';
 		if ('()[]'.includes(letter)) return null;
-		if ((letter === '^' && i === 0) || (letter === '$' && i === part.length - 1) || letter === '.')
+		if ((letter === '^' && i === 0) || (letter === '$' && i === part.length - 1)) {
 			source += letter;
-		else if (letter === '%') {
+			canRepeat = false;
+			repeated = false;
+		} else if (letter === '.') {
+			source += letter;
+			canRepeat = true;
+			repeated = false;
+		} else if (letter === '%') {
 			const next = part[++i] ?? '';
 			const known = CLASSES[next.toLowerCase()];
 			if (/[a-z0-9]/i.test(next) && !known) return null;
@@ -753,10 +770,25 @@ function patternOf(part: string, text: string, host: Host): RegExp | null {
 			source += known
 				? `[${next === next.toLowerCase() ? '' : '^'}${known}]`
 				: `\\u{${next.codePointAt(0)?.toString(16)}}`;
-		} else if ('+*?-'.includes(letter) && source !== '' && source !== '^') {
-			if (++repeats > 3) return null;
-			source += letter === '-' ? '*?' : letter;
-		} else source += `\\u{${letter.codePointAt(0)?.toString(16)}}`;
+			canRepeat = true;
+			repeated = false;
+		} else if ('+*?-'.includes(letter)) {
+			if (repeated) return null;
+			if (canRepeat) {
+				if (++repeats > 3) return null;
+				source += letter === '-' ? '*?' : letter;
+				canRepeat = false;
+				repeated = true;
+			} else {
+				source += `\\u{${letter.codePointAt(0)?.toString(16)}}`;
+				canRepeat = true;
+				repeated = false;
+			}
+		} else {
+			source += `\\u{${letter.codePointAt(0)?.toString(16)}}`;
+			canRepeat = true;
+			repeated = false;
+		}
 	}
 	const steps = text.length ** (repeats + 1);
 	if (steps > 1e6) return null;
