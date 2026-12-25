@@ -368,20 +368,26 @@ const SLOTS: [&str; 5] = ["Beginner", "Easy", "Medium", "Hard", "Challenge"];
 /// A slot for every chart: the hardest (most notes per second) of a key count is Challenge, the
 /// next Hard and so on; those beyond five are Edit.
 fn slots(jobs: &[Job]) -> Vec<&'static str> {
-    let density = |job: &Job| {
-        let summary = job.map.summary();
-        summary.notes as f64 / (summary.length_ms.max(1000) as f64)
-    };
+    let densities: Vec<f64> = jobs
+        .iter()
+        .map(|job| {
+            let notes = &job.map.chart.notes;
+            let start = notes.iter().map(|note| note.time_us).min().unwrap_or(0);
+            let end = notes.iter().map(rox::Note::end_time_us).max().unwrap_or(0);
+            let length_ms = (end - start) / 1000;
+            notes.len() as f64 / length_ms.max(1000) as f64
+        })
+        .collect();
     jobs.iter()
         .enumerate()
         .map(|(index, job)| {
-            let own = density(job);
+            let own = densities[index];
             let harder = jobs
                 .iter()
                 .enumerate()
                 .filter(|(_, other)| other.chart.key_count == job.chart.key_count)
-                .filter(|(i, other)| {
-                    let other = density(other);
+                .filter(|(i, _)| {
+                    let other = densities[*i];
                     other > own || ((other - own).abs() < f64::EPSILON && *i > index)
                 })
                 .count();
