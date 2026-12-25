@@ -2,11 +2,13 @@
 import { drawn, type Layer } from './image.ts';
 import {
 	columnEdges,
+	mapSome,
 	RHYTHMS,
 	stageWidth,
 	top,
 	type Art,
 	type Colour,
+	type Column,
 	type Digits,
 	type Layout,
 	type Placed,
@@ -29,6 +31,7 @@ const GRADES: [Rank, instead: Rank][] = [
 const HEIGHT = 768;
 
 type Values = Record<string, string | number | undefined>;
+type Say = (level: 'converted' | 'approximated' | 'dropped', what: string, why?: string) => void;
 
 const round = (value: number): number => Math.round(value * 1000) / 1000;
 /** From the middle, so that the stage stays there on a screen of another shape. */
@@ -42,6 +45,26 @@ const node = (name: string, values: Values): string =>
 			value === undefined ? [] : [`\t${key}=${value}`]
 		)
 	].join('\r\n');
+
+/** `Judgements, combo and score`. */
+export function listed(names: string[]): string {
+	const all = [names.slice(0, -1).join(', '), names.at(-1)].filter(Boolean).join(' and ');
+	return all.charAt(0).toUpperCase() + all.slice(1);
+}
+
+/** osu! draws white lines if a skin says nothing, Etterna draws none. */
+export function withBarLine({ game }: Skin, layout: Layout): Layout {
+	return game === 'osu' ? { ...layout, barLine: layout.barLine ?? [255, 255, 255, 255] } : layout;
+}
+
+export function reportExtras({ extras }: Skin, { report }: Output): void {
+	if (extras.size > 0)
+		report.add(
+			'dropped',
+			'Cursor, pause screen and grades',
+			`They are not part of a skin for the Key mode: ${[...extras.keys()].join(', ')}.`
+		);
+}
 
 export async function writeMalody(
 	skin: Skin,
@@ -67,38 +90,24 @@ export async function writeMalody(
 		out.report.add('dropped', 'Other sounds', `Malody has no place for them: ${lost.join(', ')}.`);
 
 	const judgements = await judgementsOf(skin, out);
-	const combo = skin.combo && (await digits(skin.combo, 'combo', out));
-	const score = skin.score && (await digits(skin.score, 'score', out));
+	const combo = skin.combo && (await digits(skin.combo, 'combo', SIGNS, out));
+	const score = skin.score && (await digits(skin.score, 'score', SIGNS, out));
 	if (combo || score) out.report.add('converted', 'Score and combo digits', '');
 	const missing = [
 		...(judgements ? [] : ['judgements']),
 		...(combo ? [] : ['combo']),
 		...(score ? [] : ['score'])
 	];
-	if (missing.length > 0) {
-		const [last = '', ...others] = missing.reverse();
-		const all = others.length > 0 ? `${others.reverse().join(', ')} and ${last}` : last;
+	if (missing.length > 0)
 		out.report.add(
 			'dropped',
-			all.charAt(0).toUpperCase() + all.slice(1),
+			listed(missing),
 			'The skin has no pictures for them, and Malody shows only what is in a skin.'
 		);
-	}
-	if (skin.extras.size > 0)
-		out.report.add(
-			'dropped',
-			'Cursor, pause screen and grades',
-			`They are not part of a skin for the Key mode: ${[...skin.extras.keys()].join(', ')}.`
-		);
+	reportExtras(skin, out);
 
 	for (const layout of skin.layouts) {
-		const nodes = await new Writer(
-			// osu! draws white lines if a skin says nothing, Etterna draws none.
-			skin.game === 'osu' ? { ...layout, barLine: layout.barLine ?? [255, 255, 255, 255] } : layout,
-			rhythm,
-			pictures,
-			out
-		).nodes();
+		const nodes = await new Writer(withBarLine(skin, layout), rhythm, pictures, out).nodes();
 		const middle = across(layout.centre);
 		const height = (y: number) => round(layout.scroll === 'up' ? y : HEIGHT - y);
 		if (judgements)
@@ -116,22 +125,25 @@ export async function writeMalody(
 					zindex: 45,
 					anchor: 4,
 					pos: `${middle},${height(layout.comboY)}`,
-					...combo.values
+					...digitValues('combo', combo)
 				})
 			);
 		if (score) {
 			nodes.push(
-				node('score-score', { zindex: 45, anchor: 2, pos: '100%-10,758', ...score.values })
+				node('score-score', {
+					...{ zindex: 45, anchor: 2, pos: '100%-10,758' },
+					...digitValues('score', score)
+				})
 			);
 			// osu! shows the accuracy at 0.6 of the score.
-			if (score.accuracy)
+			if (score.signs)
 				nodes.push(
 					node('score-acc', {
 						zindex: 45,
 						anchor: 2,
 						pos: `100%-10,${round(748 - score.height)}`,
-						...score.values,
-						frame: score.accuracy,
+						...digitValues('score', score),
+						frame: 'score/0-11',
 						fsize: round(score.height * 0.6)
 					})
 				);
@@ -155,7 +167,7 @@ export async function writeMalody(
 }
 
 /** The notes of the first key count, for the list of skins. */
-async function cover({ layouts: [layout] }: Skin, out: Output): Promise<void> {
+export async function cover({ layouts: [layout] }: Skin, out: Output): Promise<void> {
 	if (!layout) return;
 	const side = 256;
 	const scale = (side * 0.9) / stageWidth(layout);
@@ -171,7 +183,7 @@ async function cover({ layouts: [layout] }: Skin, out: Output): Promise<void> {
 }
 
 /** Pictures that several nodes or key counts share are written once. */
-class Pictures {
+export class Pictures {
 	#out: Output;
 	#names = new Map<string, string>();
 
@@ -196,19 +208,21 @@ class Pictures {
 		return `${known}.png`;
 	}
 
-	/** Frames the way a node names them. */
-	async frames(name: string, frames: Some<Art>): Promise<string> {
-		const known = await this.#once(['frames', frames.map(look)], name, async (name) => {
+	/** The name that the files of all frames start with, before `-0.png` and so on. */
+	frames(name: string, frames: Some<Art>): Promise<string> {
+		return this.#once(['frames', frames.map(look)], name, async (name) => {
 			for (const [i, art] of frames.entries()) await this.#out.copy(`${name}-${i}.png`, art);
 		});
-		return `${known}/0-${frames.length - 1}`;
 	}
 }
+
+/** Frames the way a node names them. */
+const framesOf = (name: string, count: number): string => `${name}/0-${count - 1}`;
 
 const flipped = (art: Art): Art => ({ ...art, flip: !art.flip });
 
 /** Pictures on each other as one, in units. It has the pixels of the sharpest of them. */
-function joined(name: string, width: number, height: number, layers: Layer[]): Art {
+export function joined(name: string, width: number, height: number, layers: Layer[]): Art {
 	const [only] = layers;
 	if (
 		only &&
@@ -238,6 +252,67 @@ function joined(name: string, width: number, height: number, layers: Layer[]): A
 	}));
 	return { name, width: w, height: h, density: 1, parts: { width: w, height: h, layers: parts } };
 }
+
+/** Frames that share a box, each in the middle of one of this size. `scale` is that of the first. */
+export function boxed(
+	{ width: w, height: h, frames }: ReturnType<typeof centred>,
+	scale: number,
+	width: number,
+	height: number
+): Some<Art> {
+	const [x, y] = [(width - w * scale) / 2, (height - h * scale) / 2];
+	return mapSome(frames, (layers) =>
+		joined(
+			layers[0]?.art.name ?? 'frame',
+			width,
+			height,
+			layers.map((layer) => ({
+				...layer,
+				x: layer.x * scale + x,
+				y: layer.y * scale + y,
+				width: layer.width * scale,
+				height: layer.height * scale
+			}))
+		)
+	);
+}
+
+/** Pictures of a column that Malody draws in one colour and without motion. */
+export function stillNotes(
+	column: Column,
+	rhythm: number,
+	say: Say
+): Record<'note' | 'head' | 'body', Art> {
+	if (column.note.length > 1)
+		say(
+			'approximated',
+			'Note colours',
+			`The skin colours notes by rhythm. Malody colours them by column only, so every note gets the colour of ${RHYTHMS[rhythm]} notes.`
+		);
+	const note = column.note[rhythm] ?? column.note[0];
+	const head = column.head[rhythm] ?? column.head[0];
+	if ([note, head, column.body].some(({ frames }) => frames.length > 1))
+		say('approximated', 'Animated notes', 'Notes and holds stand still in Malody.');
+	if (!column.tail)
+		say(
+			'approximated',
+			'Ends of holds',
+			'The skin has none. Malody has a place for them that stays empty, so holds reach half a note further.'
+		);
+	return { note: first(note), head: first(head), body: first(column.body) };
+}
+
+/** The picture of a column light in the colour of its column. */
+export function lit(art: Art, [r, g, b, a]: Colour): Art {
+	if (Math.min(r, g, b, a) === 255) return art;
+	const { name, width, height } = art;
+	const layer = { art, x: 0, y: 0, width, height, tint: [r, g, b, 255] as const, alpha: a / 255 };
+	return joined(name, width, height, [layer]);
+}
+
+/** Whether an animation shows more than nothing. */
+export const shown = (strip: Strip | null): Strip | null =>
+	strip && first(strip).width * first(strip).height > 4 ? strip : null;
 
 class Writer {
 	#layout: Layout;
@@ -412,26 +487,11 @@ class Writer {
 		const { hitY, noteBase, flipNotes, flipTails, bodyRepeats, light, receptorsOnTop } =
 			this.#layout;
 		const { width } = column;
-		if (column.note.length > 1)
-			this.#say(
-				'approximated',
-				'Note colours',
-				`The skin colours notes by rhythm. Malody colours them by column only, so every note gets the colour of ${RHYTHMS[this.#rhythm]} notes.`
-			);
-		const note = column.note[this.#rhythm] ?? column.note[0];
-		const head = column.head[this.#rhythm] ?? column.head[0];
-		if ([note, head, column.body].some(({ frames }) => frames.length > 1))
-			this.#say('approximated', 'Animated notes', 'Notes and holds stand still in Malody.');
-		if (!column.tail)
-			this.#say(
-				'approximated',
-				'Ends of holds',
-				'The skin has none. Malody has a place for them that stays empty, so holds reach half a note further.'
-			);
+		const { note, head, body } = stillNotes(column, this.#rhythm, (...line) => this.#say(...line));
 		const turned = (art: Art, turns: boolean) => (this.#up && turns ? flipped(art) : art);
 		const arts = {
-			tex: turned(first(note), flipNotes),
-			tex5: turned(first(head), flipNotes),
+			tex: turned(note, flipNotes),
+			tex5: turned(head, flipNotes),
 			tex3: column.tail && turned(column.tail, flipTails)
 		};
 		const heights = Object.values(arts).flatMap((art) =>
@@ -451,7 +511,6 @@ class Writer {
 			const layer = { art, x: 0, y: this.#up ? 0 : height - own, width, height: own };
 			return joined(art.name, width, height, [layer]);
 		};
-		const body = first(column.body);
 		const [, , , alpha] = await this.#out.painter.average(body).catch(() => [0, 0, 0, 255]);
 		if (!bodyRepeats && alpha > 0 && alpha < 250)
 			this.#say(
@@ -503,20 +562,12 @@ class Writer {
 		);
 
 		if (light && column.light && column.light[3] > 0 && light.height >= 1) {
-			const [r, g, b, a] = column.light;
-			const { art } = light;
-			const coloured = Math.min(r, g, b) < 255 || a < 255;
-			const layer: Layer = { art, x: 0, y: 0, width: art.width, height: art.height };
-			const shown = coloured
-				? joined(art.name, art.width, art.height, [
-						{ ...layer, tint: [r, g, b, 255], alpha: a / 255 }
-					])
-				: art;
+			const art = this.#seen(lit(light.art, column.light));
 			this.#nodes.push(
 				node(`press-${n}`, {
 					zindex: Z.light,
 					...this.#box(x, light.bottom, width, light.height),
-					frame: await this.#pictures.frames(this.#name(`light-${n}`), [this.#seen(shown)])
+					frame: framesOf(await this.#pictures.frames(this.#name(`light-${n}`), [art]), 1)
 				})
 			);
 			this.#say('converted', 'Column lights');
@@ -526,8 +577,6 @@ class Writer {
 	/** Light of hits. One node has it for notes and for holds, so both get the same box. */
 	async #glow(edges: number[]): Promise<void> {
 		const { tap, hold, columns, glow, hitY } = this.#layout;
-		const shown = (strip: Strip | null) =>
-			strip && first(strip).width * first(strip).height > 4 ? strip : null;
 		const strips = [shown(tap), shown(hold)] as const;
 		const ms = Math.max(1, (strips[0] ?? strips[1])?.ms ?? 1);
 		if (strips[0] && strips[1] && retimed(strips[1], ms))
@@ -551,27 +600,10 @@ class Writer {
 				boxes.map(async (own, kind) => {
 					if (!own) return undefined;
 					written[kind] = true;
-					const { box, scale } = own;
-					const frames = box.frames.map((layers) =>
-						this.#seen(
-							joined(
-								layers[0]?.art.name ?? 'light',
-								width,
-								height,
-								layers.map((layer) => ({
-									...layer,
-									x: layer.x * scale + (width - own.width) / 2,
-									y: layer.y * scale + (height - own.height) / 2,
-									width: layer.width * scale,
-									height: layer.height * scale
-								}))
-							)
-						)
-					) as Some<Art>;
-					return this.#pictures.frames(
-						this.#name(`${kind === 0 ? 'hit' : 'hold'}-${i + 1}`),
-						frames
-					);
+					const arts = boxed(own.box, own.scale, width, height);
+					const frames = mapSome(arts, (art) => this.#seen(art));
+					const name = this.#name(`${kind === 0 ? 'hit' : 'hold'}-${i + 1}`);
+					return framesOf(await this.#pictures.frames(name, frames), frames.length);
 				})
 			);
 			const middle = this.#left + (edges[i] ?? 0) + column.width / 2 + glow.x;
@@ -594,9 +626,11 @@ class Writer {
 	}
 }
 
-/** The values of the node, null if the skin has none. */
-async function judgementsOf(skin: Skin, out: Output): Promise<Values | null> {
-	const { report } = out;
+/** The four judgements from best to worst, each with as many frames. Null if the skin has none. */
+export function gradesOf(
+	skin: Skin,
+	{ report }: Output
+): { grades: Some<Art>[]; width: number; height: number; ms: number } | null {
 	const found = GRADES.map(([rank, instead]) => {
 		const judgement = skin.judgements.get(rank) ?? skin.judgements.get(instead);
 		if (!judgement || judgement.height < 0.5) return null;
@@ -618,33 +652,12 @@ async function judgementsOf(skin: Skin, out: Output): Promise<Values | null> {
 			'The skin has no pictures for them, so they stay empty.'
 		);
 	const blank = drawn('blank', 'fill', [0, 0, 0, 0], 8, Math.max(1, (8 * height) / width));
-	const frames = found.map((own) =>
-		Array.from({ length: longest }, (_, i): Art => {
-			// A shorter one waits on its last frame.
-			const layers = own?.box.frames[i] ?? own?.box.frames.at(-1);
-			if (!own || !layers) return blank;
-			const [x, y] = [
-				(width - own.box.width * own.scale) / 2,
-				(height - own.box.height * own.scale) / 2
-			];
-			return joined(
-				layers[0]?.art.name ?? 'judgement',
-				width,
-				height,
-				layers.map((layer) => ({
-					...layer,
-					x: layer.x * own.scale + x,
-					y: layer.y * own.scale + y,
-					width: layer.width * own.scale,
-					height: layer.height * own.scale
-				}))
-			);
-		})
-	);
-	const moving = longest > 1;
-	for (const [grade, arts] of frames.entries())
-		for (const [i, art] of arts.entries())
-			await out.copy(moving ? `judge${grade + 1}-${i}.png` : `judge-${grade}.png`, art);
+	const grades = found.map((own) => {
+		const [start, ...rest] = own ? boxed(own.box, own.scale, width, height) : [blank];
+		// A shorter one waits on its last frame.
+		while (rest.length < longest - 1) rest.push(rest.at(-1) ?? start);
+		return [start, ...rest] as Some<Art>;
+	});
 	report.add('converted', 'Judgements', '');
 	if (skin.judgements.has('marvellous') && skin.judgements.has('perfect'))
 		report.add(
@@ -652,9 +665,21 @@ async function judgementsOf(skin: Skin, out: Output): Promise<Values | null> {
 			'Perfect and okay judgements',
 			'Malody has four judgements. They get the pictures of marvellous, great, good and miss.'
 		);
+	return { grades, width, height, ms };
+}
+
+/** The values of the node, null if the skin has none. */
+async function judgementsOf(skin: Skin, out: Output): Promise<Values | null> {
+	const found = gradesOf(skin, out);
+	if (!found) return null;
+	const { grades, width, height, ms } = found;
+	const last = Math.max(...grades.map((frames) => frames.length)) - 1;
+	const moving = last > 0;
+	for (const [grade, arts] of grades.entries())
+		for (const [i, art] of arts.entries())
+			await out.copy(moving ? `judge${grade + 1}-${i}.png` : `judge-${grade}.png`, art);
 	const size = `${round(width)},${round(height)}`;
 	if (!moving) return { type: 1, frame: 'judge/0-3', size };
-	const last = longest - 1;
 	return {
 		type: 3,
 		frame: `judge1/0-${last}`,
@@ -666,10 +691,13 @@ async function judgementsOf(skin: Skin, out: Output): Promise<Values | null> {
 	};
 }
 
-/** Digits of one height, since a node has only one. */
-async function digits(font: Digits, name: string, out: Output) {
+/** What follows the digits in a set of pictures. */
+const SIGNS = ['percent', 'dot'];
+
+/** Digits of one height, since a node has only one. `width` is that of the 0. */
+export async function digits(font: Digits, name: string, signs: string[], out: Output) {
 	const height = Math.max(...[...font.glyphs.values()].map((glyph) => glyph.height));
-	const names = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'percent', 'dot'];
+	const names = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ...signs];
 	const has = names.map((glyph) => font.glyphs.has(glyph));
 	if (has.slice(0, 10).includes(false) || height < 0.5) return null;
 	for (const [i, key] of names.entries()) {
@@ -684,14 +712,15 @@ async function digits(font: Digits, name: string, out: Output) {
 	}
 	const zero = font.glyphs.get('0') as { art: Art; height: number };
 	const width = (zero.art.width / zero.art.height) * zero.height;
-	return {
-		height,
-		accuracy: has[10] && has[11] ? `${name}/0-11` : null,
-		values: {
-			frame: `${name}/0-9`,
-			fsize: round(height),
-			// The distance to the next digit, in parts of its width.
-			pos2: `${round(1 - font.overlap / width)}px,0`
-		}
-	};
+	return { height, width, overlap: font.overlap, signs: !has.includes(false) };
 }
+
+const digitValues = (
+	name: string,
+	{ height, width, overlap }: { height: number; width: number; overlap: number }
+): Values => ({
+	frame: `${name}/0-9`,
+	fsize: round(height),
+	// The distance to the next digit, in parts of its width.
+	pos2: `${round(1 - overlap / width)}px,0`
+});

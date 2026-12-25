@@ -1,17 +1,25 @@
 import { describe, expect, test } from 'vitest';
 import { Converter } from '../wasm/watari_maps.js';
+import { listArchive } from '../src/archive.ts';
 import { Session } from '../src/session.ts';
 import { Folder, MOST_FRAMES, Report } from '../src/skin/folder.ts';
+import { drawn } from '../src/skin/image.ts';
+import { parseSkinFile } from '../src/skin/malody-v-modules.ts';
 import { readMalodyV } from '../src/skin/malody-v-read.ts';
+import { writeMalodyV } from '../src/skin/malody-v-write.ts';
 import {
 	SCREEN_WIDTH,
 	stageWidth,
 	type Art,
+	type Colour,
 	type Digits,
 	type Layout,
-	type Skin
+	type Skin,
+	type Tuning
 } from '../src/skin/model.ts';
-import { write, type Field } from '../src/skin/protobuf.ts';
+import { Output } from '../src/skin/output.ts';
+import { Message, write, type Field } from '../src/skin/protobuf.ts';
+import { InputError, type Look, type SkinInfo, type SkinRequest } from '../src/types.ts';
 import { zip, type Files } from './helpers.ts';
 import { decode, NodePainter, pixel, png } from './raster.ts';
 import {
@@ -21,6 +29,9 @@ import {
 	GREY,
 	malodySkin,
 	malodyVSkin,
+	osuIni,
+	osuSkin,
+	quaverSkin,
 	RED,
 	upright,
 	vAsm,
@@ -491,6 +502,28 @@ describe('choosing modules', () => {
 		const far = await at(-40 / UNIT);
 		expect(far.layout.columns[0]!.receptor.art.name).toBe('blank');
 		expect(far.layout.backdrop).not.toBeNull();
+	});
+
+	test('a receptor that notes do not reach counts if a pressed one lies over it', async () => {
+		const key = (dy: number, file: string, on: [number, number, number][] = []) =>
+			vModule({
+				...{ on, place: { pivot: 1, dx: -37.5, dy, dyu: 1, order: on.length } },
+				image: { file, width: 25, height: 5, hu: 1 }
+			});
+		const pressed = (dy: number) => key(dy, 'key-down.png', [[7, 0, 1]]);
+		const { layout } = await reading(key(-5, 'key.png'), pressed(-6));
+		const [column] = layout.columns;
+		expect(column!.receptor.art.name).toBe('key.png');
+		expect(column!.receptor.bottom).toBeCloseTo(LINE + 10 * UNIT, 1);
+		expect(column!.pressed.art.name).toBe('key-down.png');
+		// Not if it is somewhere else, or above the line, where it is in the way of the notes.
+		for (const modules of [
+			[key(-20, 'key.png'), pressed(-5)],
+			[key(15, 'key.png'), pressed(15)]
+		]) {
+			const other = await reading(...modules);
+			expect(other.layout.columns[0]!.receptor.art.name).toBe('blank');
+		}
 	});
 
 	test('the picture of a whole lane stays behind its receptor', async () => {
@@ -1087,5 +1120,557 @@ describe('hostile files', () => {
 		);
 		const { layout } = await read({ modules: withNotes(module) }, files);
 		expect(layout.tap!.frames).toHaveLength(MOST_FRAMES);
+	});
+});
+
+/** What the writer makes of the sample after a change, and what the reader makes of that. */
+async function written(change: (layout: Layout, skin: Skin) => void = () => {}, rhythm = 0) {
+	const { skin, layout: before } = await read();
+	// It is from another game now.
+	skin.game = 'quaver';
+	change(before, skin);
+	const report = new Report();
+	const out = new Output(new NodePainter(), report);
+	await writeMalodyV(skin, before, 'Name', 'Me', rhythm, out);
+	const files: Files = {};
+	for (const [path, data] of out.files)
+		files[path] = typeof data === 'string' ? data : new Uint8Array(await data.arrayBuffer());
+	const [back, items] = await result(files);
+	if (typeof back === 'string') throw new Error(back);
+	const asm = files['info.asm'] as Uint8Array;
+	return {
+		...{ files, before, back, asm, layout: back.layouts[0] as Layout, lost: items },
+		file: parseSkinFile(asm),
+		items: report.items,
+		why: (what: string) => report.items.find((item) => item.what === what)?.why
+	};
+}
+
+const stageOf = (asm: Uint8Array) => new Message(asm).message(1).message(7);
+
+describe('writing', () => {
+	/** Converts a skin and opens every `.msp` of the result. */
+	async function convert(
+		skin: Files | Blob,
+		name: string,
+		change: (info: SkinInfo) => Partial<SkinRequest> = () => ({})
+	) {
+		const file = skin instanceof Blob ? skin : await zip(skin);
+		const [session, { skins }] = await open(file, name);
+		const info = skins[0]!;
+		const made = await session.convertSkin({
+			...{ skin: info.id, target: 'malody', malody: 'V', name: info.name, author: info.author },
+			...{ layouts: info.layouts, rhythm: 0 },
+			...change(info)
+		});
+		return { session, info, ...made };
+	}
+
+	const only = (chosen: number | number[], tuning: Partial<Tuning> = {}) => {
+		return ({ layouts }: SkinInfo) => ({
+			layouts: layouts
+				.filter(({ keys }) => [chosen].flat().includes(keys))
+				.map((layout) => ({ ...layout, tuning: { ...layout.tuning, ...tuning } }))
+		});
+	};
+
+	const measures = (look: Look) => {
+		const [column] = look.columns;
+		return {
+			...{ ...look.tuning, width: look.width, digit: look.combo!.digits[0]!.height },
+			...{ note: column!.note.height, head: column!.head.height, tail: column!.tail!.height },
+			...{ key: column!.receptor.height, keyBottom: column!.receptor.bottom },
+			...{ down: column!.pressed.height, downBottom: column!.pressed.bottom },
+			...{ light: look.light!.height, lightBottom: look.light!.bottom },
+			...{ judgement: look.judgement!.height, left: look.left!.width, right: look.right!.width }
+		};
+	};
+
+	test('osu! there and back keeps every place and size', async () => {
+		const files = {
+			...osuSkin,
+			'skin.ini': osuIni(
+				'[Mania]\nKeys: 4\nColumnStart: 302\nHitPosition: 437\nWidthForNoteHeightScale: 30\n'
+			),
+			...Object.fromEntries(
+				['note1', 'note2', 'note1T', 'note2T'].map((name) => [
+					`mania-${name}.png`,
+					png(100, 40, GREY)
+				])
+			)
+		};
+		// 30 wide in osu!, so that the slider brings columns and notes to 100.
+		const tuning = { hitY: 700, columnWidth: 100, judgementY: 300, comboY: 200 };
+		const { session, info, file, fileName } = await convert(files, 'a.osk', only(4, tuning));
+		expect(fileName).toBe('Sample skin 4K.msp');
+		const { sources } = await listArchive(fileName, file);
+		const asm = await sources.find(({ path }) => path === 'info.asm')!.read();
+		const stage = stageOf(new Uint8Array(await asm.arrayBuffer()));
+		expect(stage.float(5)).toBeCloseTo(400 / (1680 * K), 5);
+		expect(stage.int(8)).toBe(210);
+		const { modules } = parseSkinFile(new Uint8Array(await asm.arrayBuffer()));
+		expect(modules.find(({ type }) => type === 7)!.pictures[0]!.height).toBeCloseTo(1.12, 5);
+		// osu! draws white lines if a skin says nothing.
+		expect(modules.some(({ usage }) => usage === 9)).toBe(true);
+
+		const [again, opened] = await open(file, fileName);
+		expect(opened.skins[0]).toMatchObject({
+			game: 'malody',
+			name: 'Sample skin',
+			author: 'Watari'
+		});
+		// The same sliders on the way to another game show what went into the skin.
+		const same = await session.convertSkin({
+			...{ skin: info.id, target: 'malody', name: 'x', author: 'x', rhythm: 0 },
+			...only(4, tuning)(info)
+		});
+		const [old, before] = await open(same.file, 'x.msz');
+		const a = measures(await old.look(before.skins[0]!.id, 4, 0));
+		const b = measures(await again.look(opened.skins[0]!.id, 4, 0));
+		expect(a).toMatchObject({ hitY: 700, columnWidth: 100, note: 40 });
+		for (const key of Object.keys(a) as (keyof typeof a)[])
+			expect(Math.abs(a[key] - b[key]), `${key}: ${a[key]} and ${b[key]}`).toBeLessThan(1);
+	});
+
+	test.each([
+		[10, 160, 143.36],
+		[4, 24, 29.87]
+	])('%d columns of %d become %d wide', async (keys, columnWidth, width) => {
+		const skin = await zip({
+			...osuSkin,
+			'skin.ini': osuIni(`[Mania]\nKeys: ${keys}\nHitPosition: 470\n`)
+		});
+		const { file, fileName, report } = await convert(skin, 'a.osk', only(keys, { columnWidth }));
+		const [, { skins }] = await open(file, fileName);
+		expect(skins[0]!.layouts[0]!.tuning.columnWidth).toBeCloseTo(width, 2);
+		expect(skins[0]!.layouts[0]!.tuning.hitY).toBeCloseTo(752, 0);
+		expect(report).toContainEqual({
+			level: 'approximated',
+			what: 'Stage width',
+			why: expect.stringContaining(`${Math.round(width)} wide`),
+			chart: keys
+		});
+	});
+
+	test('a layout that the format can hold changes nothing', async () => {
+		const { before, layout, back, items } = await written();
+		expect(items.filter(({ level }) => level === 'approximated')).toEqual([]);
+		expect(layout.hitY).toBeCloseTo(before.hitY, 1);
+		expect(layout.comboY).toBeCloseTo(before.comboY, 1);
+		expect(layout.judgementY).toBeCloseTo(before.judgementY, 1);
+		expect(layout.hint!.height).toBeCloseTo(before.hint!.height, 1);
+		expect(layout.hint!.y).toBeCloseTo(before.hint!.y, 1);
+		expect(layout.barLine).toEqual([255, 255, 255, 255]);
+		expect(layout.light!.height).toBeCloseTo(before.light!.height, 1);
+		expect(layout.light!.bottom).toBeCloseTo(before.light!.bottom, 0);
+		expect(layout.glow.y).toBeCloseTo(before.glow.y, 1);
+		for (const [i, { width, receptor, pressed, tail, light }] of layout.columns.entries()) {
+			const own = before.columns[i]!;
+			expect(width).toBeCloseTo(own.width, 2);
+			for (const [a, b] of [
+				[receptor, own.receptor],
+				[pressed, own.pressed]
+			] as const) {
+				expect(a.height).toBeCloseTo(b.height, 1);
+				expect(a.bottom).toBeCloseTo(b.bottom, 0);
+			}
+			expect(tail).not.toBeNull();
+			expect(light).not.toBeNull();
+		}
+		for (const kind of ['tap', 'hold'] as const) {
+			const size = ({ columns, [kind]: strip }: Layout) =>
+				strip!.frames[0].width * columns[0]![kind === 'tap' ? 'tapScale' : 'holdScale'];
+			expect(layout[kind]!.frames).toHaveLength(before[kind]!.frames.length);
+			expect(layout[kind]!.ms).toBeCloseTo(before[kind]!.ms, 1);
+			expect(size(layout)).toBeCloseTo(size(before), 0);
+		}
+		expect(back.judgements.size).toBe(6);
+		expect([...back.score!.glyphs.keys()].sort()).toEqual(
+			[...'0123456789', 'dot', 'percent'].sort()
+		);
+		expect(back.combo!.overlap).toBeCloseTo(-3 * K, 3);
+	});
+
+	test('columns of one width without gaps, in the middle, with notes that fall', async () => {
+		const { layout, before, why, items } = await written((layout) => {
+			layout.columns.forEach((column, i) => {
+				column.width = i % 2 === 0 ? 120 : 80;
+				column.gap = 6;
+			});
+			layout.centre = -150;
+			layout.scroll = 'up';
+			layout.flipNotes = true;
+		});
+		for (const { width, gap } of layout.columns) {
+			expect(width).toBeCloseTo(100, 2);
+			expect(gap).toBe(0);
+		}
+		expect(layout).toMatchObject({ centre: 0, scroll: 'down' });
+		expect(layout.hitY).toBeCloseTo(before.hitY, 0);
+		// Notes are the way up they have when they fall.
+		const note = await painted(layout.columns[0]!.note[0].frames[0]);
+		expect([note(0.5, 0.05), note(0.5, 0.95)]).toEqual([[...RED], [...BLUE]]);
+		for (const what of [
+			'Column widths',
+			'Gaps between columns',
+			'Stage position',
+			'Notes that go up'
+		])
+			expect(items).toContainEqual({
+				level: 'approximated',
+				what,
+				why: expect.stringMatching(/Malody V/),
+				chart: 4
+			});
+		expect(why('Column widths')).toContain('100');
+	});
+
+	/** Notes of a colour, that many units high. */
+	const notesOf = (heights: { note: number; tail?: number }) => (layout: Layout) => {
+		for (const column of layout.columns) {
+			const art = (name: string, height: number): Art => {
+				return { ...drawn(name, 'fill', RED, 100, height), density: 1 };
+			};
+			layout.noteBase = 100;
+			column.note = [{ frames: [art('note', heights.note)], ms: 60 }];
+			column.head = column.note;
+			column.tail = art('tail', heights.tail ?? heights.note);
+		}
+	};
+	/** Where a picture of a note starts and ends that others are as high as, in units. */
+	async function solid(art: Art, high: number) {
+		const at = await painted(art);
+		const rows = Array.from({ length: 200 }, (_, i) => at(0.5, (i + 0.5) / 200)[3] === 255);
+		return [rows.indexOf(true), rows.lastIndexOf(true) + 1].map((row) => (row * high) / 200);
+	}
+
+	test('ends that are lower than notes get empty space above', async () => {
+		const { layout, before, file, why } = await written(notesOf({ note: 80, tail: 30 }));
+		const heights = file.modules.flatMap(({ type, pictures }) =>
+			type === 7 || type === 6 ? pictures.flatMap(({ height }) => height ?? []) : []
+		);
+		// A note, a head and an end in each column.
+		expect(heights).toHaveLength(12);
+		expect(new Set(heights).size).toBe(1);
+		expect(layout.hitY).toBeCloseTo(before.hitY, 0);
+		const [from, to] = await solid(layout.columns[0]!.tail!, 80);
+		// Within a pixel.
+		expect(Math.abs(from! - 50)).toBeLessThan(1);
+		expect(to).toBe(80);
+		expect(why('Heights of notes and ends')).toContain('empty space');
+	});
+
+	test('notes that are too low or too high for the format', async () => {
+		// Half of 150 and three times it, at half the size.
+		const [least, most] = [37.5 * K, 225 * K];
+		const low = await written(notesOf({ note: 10 }));
+		expect(low.file.modules.find(({ type }) => type === 7)!.pictures[0]!.height).toBe(0.5);
+		expect(low.layout.hitY).toBeCloseTo(low.before.hitY, 0);
+		const [from, to] = await solid(low.layout.columns[0]!.note[0].frames[0], least);
+		expect(Math.abs(to! - from! - 10)).toBeLessThan(1);
+		expect(to).toBeCloseTo(least);
+		expect(low.why('Low notes')).toContain('empty space');
+
+		const high = await written((layout) => {
+			notesOf({ note: 300 })(layout);
+			// The upper half is red and the lower one blue.
+			const half = { width: 100, height: 150, x: 0 };
+			const [red, blue] = [RED, BLUE].map((colour) => drawn('half', 'fill', colour, 100, 150));
+			const layers = [
+				{ ...half, art: red!, y: 0 },
+				{ ...half, art: blue!, y: 150 }
+			];
+			const parts = { width: 100, height: 300, layers };
+			const art = { name: 'high', width: 100, height: 300, density: 1, parts };
+			layout.columns[0]!.note = [{ frames: [art], ms: 60 }];
+		});
+		expect(high.file.modules.find(({ type }) => type === 7)!.pictures[0]!.height).toBe(3);
+		expect(high.layout.hitY).toBeCloseTo(high.before.hitY, 0);
+		// 150 of the 160 that are left are blue.
+		const seen = await painted(high.layout.columns[0]!.note[0].frames[0]);
+		expect(seen(0.5, 5 / most)).toEqual([...RED]);
+		expect(seen(0.5, 15 / most)).toEqual([...BLUE]);
+		expect(high.why('High notes')).toContain('cut off');
+	});
+
+	test('a hit line that is too high for the format takes the keys along', async () => {
+		const { layout, before, why, asm } = await written((layout) => {
+			for (const column of layout.columns) column.width = 30;
+			layout.hitY = 400;
+			for (const { receptor, pressed } of layout.columns) receptor.bottom = pressed.bottom = 410;
+		});
+		expect(stageOf(asm).int(8)).toBe(1500);
+		expect(layout.hitY).toBeGreaterThan(before.hitY + 100);
+		const { receptor } = layout.columns[0]!;
+		expect(receptor.bottom - layout.hitY).toBeCloseTo(10, 0);
+		expect(why('Hit position')).toContain('Malody V');
+	});
+
+	test('receptors over the notes, and the light behind them', async () => {
+		const { layout, file } = await written((layout) => {
+			layout.receptorsOnTop = true;
+		});
+		expect(layout.receptorsOnTop).toBe(true);
+		expect(layout.light).not.toBeNull();
+		const layers = (event: number) =>
+			new Set(
+				file.modules
+					.filter(({ triggers }) => triggers[0]?.source === 7 && triggers[0].value === event)
+					.map(({ layer }) => layer)
+			);
+		expect(layers(1)).toEqual(new Set([2, 3]));
+	});
+
+	test('keys that start below the hit line come back, and an empty light is left out', async () => {
+		const change = (light: Colour) => (layout: Layout) => {
+			layout.light!.art = drawn('light', 'fill', light, 10, 10);
+			layout.light!.height = 5;
+			for (const column of layout.columns) {
+				column.receptor = { ...column.receptor, bottom: 768, height: 768 - layout.hitY - 20 };
+				column.pressed = { ...column.receptor, art: column.pressed.art };
+			}
+		};
+		const { layout, before, file } = await written(change(CLEAR));
+		const [own, back] = [before.columns[0]!, layout.columns[0]!];
+		for (const state of ['receptor', 'pressed'] as const) {
+			expect(back[state].bottom).toBeCloseTo(own[state].bottom, 0);
+			expect(back[state].height).toBeCloseTo(own[state].height, 1);
+		}
+		expect(file.modules.filter(({ name }) => name.startsWith('light'))).toEqual([]);
+		const visible = await written(change(RED));
+		expect(visible.file.modules.filter(({ name }) => name.startsWith('light'))).toHaveLength(4);
+	});
+
+	test('a normal receptor that shows through a pressed one is reported', async () => {
+		expect((await written()).why('Pressed keys')).toBeUndefined();
+		const see = await written((layout) => {
+			const faint = drawn('faint', 'fill', [255, 0, 0, 100], 100, 90);
+			for (const { pressed } of layout.columns) pressed.art = faint;
+		});
+		expect(see.why('Pressed keys')).toContain('Malody V draws');
+		const small = await written((layout) => {
+			for (const { pressed } of layout.columns) pressed.height /= 2;
+		});
+		expect(small.why('Pressed keys')).toBeDefined();
+		const nothing = await written((layout) => {
+			for (const column of layout.columns) {
+				column.pressed = { ...column.receptor, height: column.receptor.height / 2 };
+				column.receptor = { ...column.receptor, art: drawn('blank', 'fill', CLEAR, 8, 8) };
+			}
+		});
+		expect(nothing.why('Pressed keys')).toBeUndefined();
+	});
+
+	test('the backdrop, lines, borders and the line at the hit position', async () => {
+		const { layout, file } = await written((layout) => {
+			layout.padding = 10;
+			layout.left = { art: drawn('left', 'fill', RED, 20, 768), width: 20 };
+			layout.right = { art: drawn('right', 'fill', BLUE, 30, 768), width: 30 };
+			layout.lines = { widths: [2, 0, 0, 0, 2], colour: GREEN };
+			layout.backdrop = { art: drawn('mask', 'fill', GREY, 1, 1), alpha: 0.5 };
+			layout.columns[1]!.background = [0, 0, 255, 255];
+			layout.hint = null;
+			layout.hitLine = RED;
+		});
+		// The padding is part of the borders when it is read.
+		expect(layout.left!.width).toBeCloseTo(30, 1);
+		expect(layout.right!.width).toBeCloseTo(40, 1);
+		const left = await painted(layout.left!.art);
+		expect(left(0.2, 0.5)).toEqual([...RED]);
+		expect(left(0.95, 0.5)[3]).toBeCloseTo(128, -1);
+		const stage = await painted(layout.backdrop!.art);
+		expect(stage(0, 0.5)).toEqual([...GREEN]);
+		expect(stage(1, 0.5)).toEqual([...GREEN]);
+		expect(stage(0.4, 0.5)).toEqual([...BLUE]);
+		expect(stage(0.6, 0.5)[3]).toBeCloseTo(128, -1);
+		expect(layout.hint!.height).toBeCloseTo(1, 1);
+		const behindNotes = file.modules.filter(({ name }) =>
+			/^(stage|column|line|left|right)/.test(name)
+		);
+		expect(behindNotes).toHaveLength(6);
+		for (const { layer } of behindNotes) expect(layer).toBe(1);
+	});
+
+	test('what the skin lacks is left to the game, which shows its own', async () => {
+		const full = await written();
+		expect([...full.file.disabled].sort((a, b) => a - b)).toEqual([3, 4, 5, 8, 11, 12, 13]);
+		const { file, items } = await written((_, skin) => {
+			skin.judgements.clear();
+			skin.combo = null;
+		});
+		expect([...file.disabled].sort((a, b) => a - b)).toEqual([3, 5, 11, 12, 13]);
+		expect(items).toContainEqual({
+			level: 'approximated',
+			what: 'Judgements and combo',
+			why: expect.stringContaining('shows its own'),
+			chart: null
+		});
+		const plain = await written((_, skin) => {
+			skin.score!.glyphs.delete('percent');
+		});
+		expect(plain.file.disabled.has(5)).toBe(false);
+		expect(plain.file.disabled.has(3)).toBe(true);
+		expect(plain.why('Accuracy')).toContain('shows its own');
+	});
+
+	test('sounds and extras are reported as lost', async () => {
+		const { report } = await convert(osuSkin, 'a.osk');
+		const dropped = report.filter(({ level }) => level === 'dropped');
+		expect(dropped.find(({ what }) => what === 'Sounds')?.why).toContain('hit');
+		expect(dropped.find(({ what }) => what === 'Cursor, pause screen and grades')).toBeDefined();
+	});
+
+	test('notes of one colour that stand still, and stretched bodies', async () => {
+		const { layout, items } = await written((layout) => {
+			const { note } = layout.columns[0]!;
+			const frame = (colour: Colour) => drawn('n', 'fill', colour, 100, 40);
+			layout.columns[0]!.note = [note[0], { frames: [frame(GREEN), frame(BLUE)], ms: 60 }];
+			layout.bodyRepeats = true;
+			layout.columns[0]!.body = { frames: [drawn('b', 'fill', RED, 100, 100)], ms: 30 };
+			layout.columns[1]!.tail = null;
+		}, 1);
+		const note = await painted(layout.columns[0]!.note[0].frames[0]);
+		expect(note(0.5, 0.95)).toEqual([...GREEN]);
+		expect(layout.columns[1]!.tail).toBeNull();
+		expect(items.map(({ what }) => what)).toEqual(
+			expect.arrayContaining(['Note colours', 'Animated notes', 'Hold bodies', 'Ends of holds'])
+		);
+	});
+
+	test('the file has what the game wants', async () => {
+		const { files, file, asm } = await written();
+		const root = new Message(asm);
+		const meta = root.message(1);
+		expect([1, 2, 3, 4, 23].map((field) => meta.text(field))).toEqual([
+			...['Name', '4K', 'Me', 'cover.png', '']
+		]);
+		expect([5, 6, 24, 25].map((field) => meta.int(field))).toEqual([0, 393216, 328450, 1]);
+		// The angle, the tilt, the keys, and three locks.
+		const stage = meta.message(7);
+		expect([2, 3, 4, 1, 6, 7].map((field) => stage.int(field))).toEqual([0, 0, 4, 1, 1, 1]);
+
+		const modules = root.messages(3);
+		const times = modules.map((module) => module.message(3).int(5));
+		expect(times.every((time) => time > 0)).toBe(true);
+		expect(new Set(times).size).toBe(modules.length);
+		expect(new Set(file.modules.map(({ name }) => name)).size).toBe(modules.length);
+		for (const [
+			i,
+			{ type, name, pictures, usage, layer, conditions, alpha }
+		] of file.modules.entries()) {
+			expect(name).not.toBe('');
+			if (type === 7) expect(modules[i]!.message(11).messages(1)).toHaveLength(2);
+			if (type === 6) expect(modules[i]!.message(11).messages(1)).toHaveLength(5);
+			if (/^(note|hold|key|light|hit)/.test(name)) {
+				const column = Number(/\d+/.exec(name)![0]);
+				expect(conditions).toEqual([{ source: 1, flag: 0, value: column }]);
+			}
+			if (type !== 4500) expect(alpha).toBe(100);
+			if (name.startsWith('hit') || type === 4800 || type === 5003) expect(layer).toBe(4);
+			for (const { file: path, base, start, count, fps } of pictures) {
+				if (path) expect(files[path], path).toBeDefined();
+				if (type === 5002 || type === 4800) {
+					expect(fps).toBeGreaterThanOrEqual(1);
+					expect(count).toBeGreaterThanOrEqual(1);
+					expect(path).toBe(`${base}${start}.png`);
+					for (let n = start; n < start + count; n++)
+						expect(files[`${base}${n}.png`], `${base}${n}`).toBeDefined();
+				}
+			}
+			if (type === 4800) expect(pictures).toHaveLength(4);
+			if (usage === 9) expect(type).toBe(4600);
+		}
+		const touch = root.messages(3).filter((module) => module.int(1) === 10);
+		expect(touch.map((module) => module.int(2))).toEqual([4500, 4500, 4500, 4500]);
+		expect(touch.map((module) => module.message(7).int(12))).toEqual([1, 2, 3, 4]);
+		const areas = touch.map((module) => [module.message(6).float(4), module.message(7).float(6)]);
+		const [x, width] = areas[0]!;
+		// In percent of a screen that is 1920 wide. The stage is 840.
+		expect(x).toBeCloseTo((540 / 1920) * 100, 3);
+		expect(width).toBeCloseTo((210 / 1920) * 100, 3);
+
+		// Lighting of hits plays once and hides, that of holds goes on, and both add their light.
+		const lighting = (name: string) => {
+			const image = root
+				.messages(3)
+				.find((module) => module.message(3).text(3) === name)!
+				.message(7);
+			return [5, 16, 19].map((field) => image.int(field));
+		};
+		expect(lighting('hit-1')).toEqual([0, 1, 1]);
+		expect(lighting('hold-light-1')).toEqual([1, 0, 1]);
+	});
+
+	test('names cannot break the files, and there is no script', async () => {
+		const name = 'A "b"\nc\\';
+		const { file, fileName } = await convert(osuSkin, 'a.osk', (info) => ({
+			...{ name, author: name },
+			...only(4)(info)
+		}));
+		const { sources } = await listArchive(fileName, file);
+		expect(sources.filter(({ path }) => path.endsWith('.lua'))).toEqual([]);
+		for (const { path } of sources) expect(path).toMatch(/^[\w.-]+$/);
+		const about = await sources.find(({ path }) => path === 'info.json')!.read();
+		const [, { skins }] = await open(file, fileName);
+		const facts = JSON.parse(await about.text());
+		expect(Object.keys(facts)).toEqual(
+			'title desc cover creator version mode key feature special'.split(' ')
+		);
+		expect(facts).toMatchObject({
+			...{ title: skins[0]!.name, creator: skins[0]!.author, desc: '4K', cover: 'cover.png' },
+			...{ mode: 0, key: 4, feature: 1 }
+		});
+		expect(skins[0]!.name).toContain('A "b"');
+		expect(sources.map(({ path }) => path)).toContain('cover.png');
+	});
+
+	test('one key count is the .msp itself, several are a .zip of them', async () => {
+		const one = await convert(osuSkin, 'a.osk', only(7));
+		expect(one.fileName).toBe('Sample skin 7K.msp');
+		const [, opened] = await open(one.file, one.fileName);
+		expect(opened.skins[0]!.layouts.map(({ keys }) => keys)).toEqual([7]);
+
+		const two = await convert(quaverSkin, 'a.qs', only([4, 7]));
+		expect(two.fileName).toBe('Sample.zip');
+		const { sources } = await listArchive(two.fileName, two.file);
+		expect(sources.map(({ path }) => path)).toEqual(['Sample 4K.msp', 'Sample 7K.msp']);
+		for (const [i, keys] of [4, 7].entries()) {
+			const [, { skins }] = await open(await sources[i]!.read(), 'x.msp');
+			expect(skins[0]).toMatchObject({ name: 'Sample', author: 'Watari' });
+			expect(skins[0]!.layouts.map((layout) => layout.keys)).toEqual([keys]);
+		}
+		// What concerns the whole skin is said once.
+		const lines = two.report.map((line) => JSON.stringify(line));
+		expect(new Set(lines).size).toBe(lines.length);
+		expect(two.report.filter(({ what }) => what === 'Judgements')).toHaveLength(1);
+		expect(two.report.filter(({ what }) => what === 'Notes and holds')).toHaveLength(2);
+	});
+
+	test('1K to 3K are left out, and refused if nothing else is chosen', async () => {
+		const ini = [1, 3, 4].map((keys) => `[Mania]\nKeys: ${keys}\n`).join('\n');
+		const skin = { ...osuSkin, 'skin.ini': osuIni(ini) };
+		const { fileName, report } = await convert(skin, 'a.osk', only([1, 3, 4]));
+		expect(fileName).toBe('Sample skin 4K.msp');
+		for (const keys of [1, 3])
+			expect(report).toContainEqual({
+				level: 'dropped',
+				what: `${keys}K`,
+				why: expect.stringContaining('4K to 10K'),
+				chart: keys
+			});
+		const error = await convert(skin, 'a.osk', only([1, 3])).catch((error) => error);
+		expect(error).toBeInstanceOf(InputError);
+		expect(error.message).toContain('4K to 10K');
+	});
+
+	test('a noteskin of Etterna, which has no judgements or digits', async () => {
+		const [session, { skins }] = await open(await zip(quaverSkin), 'a.qs');
+		const { id, name, author, layouts } = skins[0]!;
+		const { file } = await session.convertSkin({
+			...{ skin: id, target: 'etterna', name, author, layouts, rhythm: 0 }
+		});
+		const { report, fileName } = await convert(file, 'a.zip');
+		expect(fileName).toBe('Sample.zip');
+		expect(report.map(({ what }) => what)).toContain('Judgements, combo, score and accuracy');
 	});
 });

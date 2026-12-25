@@ -310,7 +310,11 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 					`${objects}/${name}-${n}-${suffix}.png`,
 					first(strips[snap + 1] ?? strips.at(-1) ?? strips[0])
 				);
-		await strip(out, `${objects}/note-holdbody-${n}`, body(column.body, layout, report));
+		await strip(
+			out,
+			`${objects}/note-holdbody-${n}`,
+			stretchedBody(column.body, layout, report, 'Quaver')
+		);
 		if (column.tail) await out.copy(`${objects}/note-holdend-${n}.png`, column.tail);
 		for (const [state, { art, height, bottom }] of [
 			['up', column.receptor],
@@ -468,15 +472,15 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 	return ini;
 }
 
-/** Quaver stretches the body over the hold, while osu! may repeat it. */
-function body(strip: Strip, layout: Layout, report: Report): Strip {
+/** Quaver and Malody V stretch the body over the hold, while osu! may repeat it. */
+export function stretchedBody(strip: Strip, layout: Layout, report: Report, game: string): Strip {
 	if (!layout.bodyRepeats) return strip;
 	const { width, height } = first(strip);
 	if (height <= 4 || width <= 1) return strip;
 	report.add(
 		'approximated',
 		'Hold bodies',
-		'The skin repeats their picture. Quaver stretches it over the whole hold.',
+		`The skin repeats their picture. ${game} stretches it over the whole hold.`,
 		layout.keys
 	);
 	if (height <= width * 8) return strip;

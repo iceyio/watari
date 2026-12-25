@@ -27,13 +27,18 @@ import {
 import {
 	conditionsOf,
 	DIGITS,
+	FRAMES,
+	HIT_LINE,
 	HOLD,
+	IMAGE,
 	JUDGEMENT,
 	NOTE,
+	NOTE_HEIGHT,
 	onTrack,
 	parseSkinFile,
 	readScript,
 	shows,
+	TO_UNITS,
 	TRACK_UNIT,
 	TRACK_WIDTH,
 	type Module,
@@ -60,15 +65,8 @@ const INFO_BYTES = 1024 * 1024;
 const MOST_MODULES = 6000;
 /** Pictures around the notes. The samples have fewer than 20. */
 const MOST_DECORATIONS = 1000;
-/** Units of the model for one of the screen. */
-const TO_UNITS = 768 / 1080;
-/** Heights on a stage of scale 1, in units of the screen: the hit line, and a note. */
-const HIT_LINE = 160;
-const NOTE_HEIGHT = 150;
 const PLAIN: Colour = [235, 238, 242, 255];
 
-const IMAGE = 5000;
-const FRAMES = 5002;
 const FILL = 5004;
 
 /** What modules can wait for, by the source of their triggers: 7 is a key, 8 a judgement and 15 a hit. */
@@ -584,12 +582,19 @@ class Reader {
 					({ triggers, type, ...module }) =>
 						module.layer === layer && type !== FILL && triggers.length === 0
 				);
-				// What lies below the upper one becomes a part of the stage, which is behind it here too.
-				keys.push(
-					found
-						.filter((shown) => touches(shown, column))
-						.sort((a, b) => b.module.order - a.module.order)[0]
+				const reached = found.filter((shown) => touches(shown, column));
+				// One that starts below the notes is a key if it has a pressed one over it.
+				const pressed =
+					reached.length > 0
+						? []
+						: await over(i + 1, (module) => module.layer === layer && shows(module, PRESSED));
+				const beneath = found.filter(
+					({ box }) =>
+						box.y + box.height < column.y &&
+						pressed.some(({ box: { y, height } }) => y < box.y + box.height && y + height > box.y)
 				);
+				// What lies below the upper one becomes a part of the stage, which is behind it here too.
+				keys.push([...reached, ...beneath].sort((a, b) => b.module.order - a.module.order)[0]);
 			}
 			return keys;
 		};

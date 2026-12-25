@@ -2,12 +2,12 @@ import {
 	InputError,
 	type Batch,
 	type BatchItem,
+	type BatchSettings,
 	type Converted,
 	type ConvertRequest,
 	type Game,
 	type InputFile,
 	type Look,
-	type MapSettings,
 	type Opened,
 	type PictureSource,
 	type Progress,
@@ -22,7 +22,7 @@ export type Request =
 	| { method: 'look'; skin: number; keys: number; rhythm: number }
 	| { method: 'convertSkin'; request: SkinRequest }
 	| { method: 'room' }
-	| { method: 'startBatch'; target: Game; settings: MapSettings }
+	| { method: 'startBatch'; target: Game; settings: BatchSettings }
 	| { method: 'addToBatch'; item: BatchItem }
 	| { method: 'finishBatch' }
 	| { method: 'cancelBatch' };
@@ -81,7 +81,7 @@ export class Client {
 	async convertAll(
 		items: BatchItem[],
 		target: Game,
-		settings: MapSettings,
+		settings: BatchSettings,
 		progress: Progress,
 		signal: AbortSignal
 	): Promise<Batch | null> {

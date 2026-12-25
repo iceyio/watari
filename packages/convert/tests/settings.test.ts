@@ -3,10 +3,14 @@ import { describe, expect, test } from 'vitest';
 import { Converter } from '../wasm/watari_maps.js';
 import { Session } from '../src/session.ts';
 import { TUNABLE, type Tuning } from '../src/skin/model.ts';
+import { isArchive, listArchive } from '../src/archive.ts';
 import {
 	SKIN_KEYS,
+	skinKeys,
 	type ConvertRequest,
 	type Game,
+	type InputFile,
+	type MalodyVersion,
 	type SkinInfo,
 	type SkinRequest
 } from '../src/types.ts';
@@ -108,11 +112,25 @@ describe.each(directions(games))('a map from %s to %s', (from, to) => {
 	});
 });
 
-describe.each(directions(games))('a skin from %s to %s', (from, to) => {
+const skinDirections: { from: Game; to: Game; name: string; malody?: MalodyVersion }[] = directions(
+	games
+).flatMap(([from, to]) => [
+	{ from, to, name: to },
+	...(to === 'malody' ? [{ from, to, name: 'malody V', malody: 'V' as const }] : [])
+]);
+
+describe.each(skinDirections)('a skin from $from to $name', ({ from, to, malody }) => {
 	async function openSkin(name: string, file: Blob): Promise<[Session, SkinInfo]> {
 		const session = new Session(new Converter(), new NodePainter());
 		const { skins } = await session.open([{ path: name, file }]);
 		return [session, skins[0]!];
+	}
+
+	/** The archives in a result, which holds several if a skin of the target has one key count. */
+	async function packages(path: string, file: Blob): Promise<InputFile[]> {
+		if (!path.endsWith('.zip') || malody !== 'V') return [{ path, file }];
+		const { sources } = await listArchive(path, file);
+		return Promise.all(sources.map(async ({ path, read }) => ({ path, file: await read() })));
 	}
 
 	/** The noteskin is one that Watari wrote. Painting takes a while, so it is opened once. */
@@ -136,9 +154,17 @@ describe.each(directions(games))('a skin from %s to %s', (from, to) => {
 
 	async function convert(change: (skin: SkinInfo) => Partial<SkinRequest>) {
 		const [session, skin] = await (opened ??= source());
-		const { file } = await session.convertSkin({ ...all(skin, to), ...change(skin) });
-		const [, back] = await openSkin('b.zip', file);
-		return { skin, back, files: await unzip(file) };
+		const made = await session.convertSkin({ ...all(skin, to), malody, ...change(skin) });
+		const inputs = await packages(made.fileName, made.file);
+		const { skins } = await new Session(new Converter(), new NodePainter()).open(inputs);
+		const files = new Map<string, string>();
+		for (const { path, file } of inputs) {
+			expect(await isArchive({ path: '', file })).toBe(true);
+			for (const [name, data] of await unzip(file))
+				files.set(inputs.length > 1 ? `${path}/${name}` : name, data);
+		}
+		const back = { ...skins[0]!, layouts: skins.flatMap(({ layouts }) => layouts) };
+		return { skin, back, files };
 	}
 
 	test('name and author', async () => {
@@ -154,7 +180,7 @@ describe.each(directions(games))('a skin from %s to %s', (from, to) => {
 		const { skin, back } = await unchanged();
 		const keys = skin.layouts.map(({ keys }) => keys);
 		expect(back.layouts.map(({ keys }) => keys)).toEqual(
-			keys.filter((count) => SKIN_KEYS[to].includes(count))
+			keys.filter((count) => skinKeys(to, malody).includes(count))
 		);
 		const four = await convert(({ layouts }) => ({
 			layouts: layouts.filter(({ keys }) => keys === 4)
@@ -207,4 +233,24 @@ test('the report has the receptor size for Etterna, for every key count', async 
 		);
 		expect(line?.why).toMatch(/set the receptor size to [1-9]\d*%\./);
 	}
+});
+
+test('without a version a skin for Malody is an .msz for 4.3.7', async () => {
+	expect(skinKeys('malody')).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+	expect(skinKeys('malody', 'V')).toEqual([4, 5, 6, 7, 8, 9, 10]);
+	// It says nothing about the other games.
+	expect(skinKeys('etterna', 'V')).toEqual([4, 7]);
+	const session = new Session(new Converter(), new NodePainter());
+	const { skins } = await session.open([{ path: 'a.osk', file: await zip(osuSkin) }]);
+	const { id, name, author, layouts } = skins[0]!;
+	const plain = { skin: id, target: 'malody', name, author, layouts, rhythm: 0 } as const;
+	const [first, second] = [
+		await session.convertSkin(plain),
+		await session.convertSkin({ ...plain, malody: '4.3.7' })
+	];
+	expect(first.fileName).toBe('Sample skin.msz');
+	expect(second).toMatchObject({ fileName: first.fileName, report: first.report });
+	const files = await unzip(first.file);
+	expect([...files.keys()]).toContain('script-key-4K.mui');
+	expect(await unzip(second.file)).toEqual(files);
 });

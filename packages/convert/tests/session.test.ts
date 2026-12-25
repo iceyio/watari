@@ -2,7 +2,9 @@ import { BlobReader, ZipReader } from '@zip.js/zip.js';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { Budget, listArchive } from '../src/archive.ts';
 import { BatchFile, sweep } from '../src/batch.ts';
-import { MAP_DEFAULTS, OWN_PICTURES, type Game } from '../src/types.ts';
+import { Session } from '../src/session.ts';
+import { MAP_DEFAULTS, OWN_PICTURES, type Game, type MalodyVersion } from '../src/types.ts';
+import { Converter } from '../wasm/watari_maps.js';
 import {
 	audio,
 	image,
@@ -18,6 +20,8 @@ import {
 	zip,
 	type Files
 } from './helpers.ts';
+import { NodePainter } from './raster.ts';
+import { quaverSkin } from './skins.ts';
 
 const games: Game[] = ['osu', 'quaver', 'etterna', 'malody'];
 const extensions = { osu: 'osz', quaver: 'qp', etterna: 'zip', malody: 'mcz' };
@@ -486,6 +490,45 @@ describe('a batch', () => {
 		expect(fileName).toBe('Watari for Malody.zip');
 		const { sources } = await listArchive('x.zip', file!);
 		expect(sources.map(({ path }) => path.slice(-4))).toEqual(Array(4).fill('.mcz'));
+	});
+
+	/** Two skins of one name, each with 4K, 5K and 7K, and a song. */
+	async function skins(malody?: MalodyVersion) {
+		const from = new Session(new Converter(), new NodePainter());
+		const file = await zip(quaverSkin);
+		await from.open([
+			{ path: 'a.qs', file },
+			{ path: 'b.qs', file },
+			{ path: 'c.osz', file: await zip(sets.osu) }
+		]);
+		await from.startBatch('malody', { ...MAP_DEFAULTS, malody });
+		for (const item of [{ skin: 0 }, { skin: 1 }, { song: 0 }]) await from.addToBatch(item);
+		const { file: made, entries } = await from.finishBatch();
+		expect(entries.map(({ problem }) => problem)).toEqual([null, null, null]);
+		const { sources } = await listArchive('x.zip', made!);
+		return { sources, entries };
+	}
+
+	test('has a .msp of each key count for Malody V, and none replaces another', async () => {
+		const { sources, entries } = await skins('V');
+		expect(sources.map(({ path }) => path)).toEqual([
+			...['Sample 4K.msp', 'Sample 5K.msp', 'Sample 7K.msp'],
+			...['Sample (2) 4K.msp', 'Sample (2) 5K.msp', 'Sample (2) 7K.msp'],
+			expect.stringMatching(/\.mcz$/)
+		]);
+		for (const [i, name, keys] of [
+			[2, 'Sample', 7],
+			[3, 'Sample (2)', 4]
+		] as const) {
+			const again = await session().open([{ path: 'x.msp', file: await sources[i]!.read() }]);
+			expect(again.skins).toMatchObject([{ name, layouts: [{ keys }] }]);
+		}
+		expect(entries[1]!.report.map(({ what }) => what)).toContain('Name: Sample (2)');
+	});
+
+	test('has a .msz of each skin without a version', async () => {
+		const { sources } = await skins();
+		expect(sources.map(({ path }) => path).slice(0, 2)).toEqual(['Sample.msz', 'Sample (2).msz']);
 	});
 
 	test('uses what was changed about one of them, and leaves the others alone', async () => {

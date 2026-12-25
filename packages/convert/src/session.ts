@@ -22,6 +22,7 @@ import {
 	type Batch,
 	type BatchEntry,
 	type BatchItem,
+	type BatchSettings,
 	type Chart,
 	type Converted,
 	type ConvertRequest,
@@ -79,7 +80,7 @@ export class Session {
 	#batch:
 		| {
 				target: Game;
-				settings: MapSettings;
+				settings: BatchSettings;
 				file: BatchFile;
 				names: Names;
 				entries: BatchEntry[];
@@ -233,7 +234,7 @@ export class Session {
 		return { ...rest, file: await writeArchive(files) };
 	}
 
-	async startBatch(target: Game, settings: MapSettings): Promise<void> {
+	async startBatch(target: Game, settings: BatchSettings): Promise<void> {
 		await this.cancelBatch();
 		this.#batch = {
 			target,
@@ -254,7 +255,7 @@ export class Session {
 		try {
 			made = await ('song' in item
 				? this.#songOf(item, batch.target, batch.settings, batch.names)
-				: this.#skinOf(item, batch.target, batch.names));
+				: this.#skinOf(item, batch.target, batch.settings, batch.names));
 		} catch (error) {
 			if (!(error instanceof InputError)) console.error(error);
 			entry.problem =
@@ -339,6 +340,7 @@ export class Session {
 	async #skinOf(
 		{ skin: id, changes }: { skin: number; changes?: SkinChanges | undefined },
 		target: Game,
+		{ malody }: BatchSettings,
 		names: Names
 	) {
 		const { name, author, layouts } = this.#skins.info(id);
@@ -350,8 +352,8 @@ export class Session {
 				? noteskinName(skin.name).replaceAll('_', ' ')
 				: safeName(skin.name, 'Skin');
 		const free = names.take(safe, true);
-		const { fileName, files, report } = await this.#skins.write(
-			{ skin: id, target, ...skin, name: free === safe ? skin.name : free },
+		const { fileName, files, finished, report } = await this.#skins.write(
+			{ skin: id, target, malody, ...skin, name: free === safe ? skin.name : free },
 			// Made from the name again, a long one would be cut and lose its number.
 			target === 'etterna' ? free.replaceAll(' ', '_') : free
 		);
@@ -360,6 +362,8 @@ export class Session {
 				item('approximated', `Name: ${free}`, 'Another skin of this archive has the same name.')
 			);
 		if (target === 'etterna') return { files, report };
+		if (finished)
+			return { files: files.map((file) => ({ ...file, path: names.take(file.path) })), report };
 		return { files: [{ path: fileName, data: await writeArchive(files) }], report };
 	}
 

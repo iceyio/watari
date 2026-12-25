@@ -3,6 +3,7 @@ import { extensionOf, folderOf, nameOf, safeName } from '../paths.ts';
 import {
 	InputError,
 	SKIN_KEYS,
+	skinKeys,
 	type Converted,
 	type Game,
 	type Look,
@@ -32,6 +33,7 @@ import { readEtterna } from './etterna-read.ts';
 import { writeEtterna } from './etterna-write.ts';
 import { malodyScripts, readMalody, reportUnusedMalody } from './malody-read.ts';
 import { isMalodyV, readMalodyV } from './malody-v-read.ts';
+import { writeMalodyV } from './malody-v-write.ts';
 import { writeMalody } from './malody-write.ts';
 import { osuIni, readOsu, reportUnusedOsu } from './osu-read.ts';
 import { writeOsu } from './osu-write.ts';
@@ -219,19 +221,24 @@ export class Skins {
 	}
 
 	async convert(request: SkinRequest): Promise<Converted> {
-		const { files, ...rest } = await this.write(request);
-		return { ...rest, file: await writeArchive(files) };
+		const { files, finished, ...rest } = await this.write(request);
+		const [only] = files;
+		const single = finished && files.length === 1 && only?.data instanceof Blob;
+		return { ...rest, file: single ? (only.data as Blob) : await writeArchive(files) };
 	}
 
 	info(id: number): SkinInfo {
 		return this.#entry(id).info;
 	}
 
-	/** `file` is the name of the archive or noteskin folder, if it must differ from others. */
+	/**
+	 * `file` is the name of the archive or noteskin folder, if it must differ from others. The files
+	 * are those of one archive, or archives themselves if they are `finished`.
+	 */
 	async write(
 		request: SkinRequest,
 		file?: string
-	): Promise<Omit<Converted, 'file'> & { files: OutputFile[] }> {
+	): Promise<Omit<Converted, 'file'> & { files: OutputFile[]; finished: boolean }> {
 		const { skin, report: read, info } = this.#entry(request.skin);
 		const { target } = request;
 		if (target === info.game) throw new InputError('The skin is for this game already.');
@@ -258,17 +265,61 @@ export class Skins {
 		const author = plain(request.author) || 'Unknown';
 		const rhythm = Math.min(RHYTHMS.length - 1, Math.max(0, Math.trunc(request.rhythm) || 0));
 		const tuned = { ...skin, layouts };
+		const earlier = read.items.filter(({ chart }) => chart === null || chosen.has(chart));
+		if (target === 'malody' && request.malody === 'V') {
+			const stem = file ?? safeName(name, 'Skin');
+			const files = await writePackages(tuned, name, author, rhythm, stem, output);
+			const [only] = files;
+			return {
+				fileName: only && files.length === 1 ? only.path : `${stem}.zip`,
+				files,
+				finished: true,
+				report: [...earlier, ...report.items]
+			};
+		}
 		if (target === 'osu') await writeOsu(tuned, name, author, rhythm, output);
 		else if (target === 'quaver') await writeQuaver(tuned, name, author, output);
 		else if (target === 'malody') await writeMalody(tuned, name, author, rhythm, output);
 		else await writeEtterna(tuned, name, author, output, file);
-		const earlier = read.items.filter(({ chart }) => chart === null || chosen.has(chart));
 		return {
 			fileName: `${file ?? safeName(name, 'Skin')}.${EXTENSIONS[target]}`,
-			files: [...output.files].map(([path, data]) => ({ path, data })),
+			files: filesOf(output),
+			finished: false,
 			report: [...earlier, ...report.items]
 		};
 	}
+}
+
+const filesOf = ({ files }: Output): OutputFile[] =>
+	[...files].map(([path, data]) => ({ path, data }));
+
+/** A skin for Malody V has one key count, so there is a `.msp` for each. */
+async function writePackages(
+	skin: Skin,
+	name: string,
+	author: string,
+	rhythm: number,
+	stem: string,
+	{ painter, report }: Output
+): Promise<OutputFile[]> {
+	const possible = skinKeys('malody', 'V');
+	const packages: OutputFile[] = [];
+	for (const layout of skin.layouts) {
+		const { keys } = layout;
+		if (!possible.includes(keys)) {
+			report.add('dropped', `${keys}K`, 'Watari writes skins with 4K to 10K for Malody V.', keys);
+			continue;
+		}
+		// With one report for all, what concerns the whole skin is said once.
+		const output = new Output(painter, report);
+		await writeMalodyV(skin, layout, name, author, rhythm, output);
+		packages.push({ path: `${stem} ${keys}K.msp`, data: await writeArchive(filesOf(output)) });
+	}
+	if (packages.length === 0)
+		throw new InputError(
+			'Skins for Malody V can be written for 4K to 10K only. Choose one of them.'
+		);
+	return packages;
 }
 
 interface Found {

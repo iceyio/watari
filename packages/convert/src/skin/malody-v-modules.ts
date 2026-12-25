@@ -8,6 +8,11 @@ import { Message } from './protobuf.ts';
 export const TRACK_UNIT = 20000 / 1080;
 export const TRACK_WIDTH = 1680 / TRACK_UNIT;
 export const V_SCREEN = { width: 1920, height: 1080 };
+/** Units of the model for one of the screen. */
+export const TO_UNITS = 768 / V_SCREEN.height;
+/** Heights on a stage of scale 1, in units of the screen: the hit line, and a note. */
+export const HIT_LINE = 160;
+export const NOTE_HEIGHT = 150;
 /** Numbers beyond this are nonsense and would only break the arithmetic later. */
 const HUGE = 100_000;
 /** Longer names of pictures are cut, and then not found. Every frame would be looked up with all of it. */
@@ -18,6 +23,8 @@ const MOST_WORK = 1_000_000;
 export const NOTE = 7;
 export const HOLD = 6;
 export const JUDGEMENT = 4800;
+export const IMAGE = 5000;
+export const FRAMES = 5002;
 export const DIGITS = 5003;
 
 /** A comparison with something that the game knows. */

@@ -18,6 +18,15 @@ export const SKIN_KEYS: Record<Game, readonly number[]> = {
 	malody: UP_TO_TEN
 };
 
+/** Malody 4.3.7 opens `.msz` skins, the current game `.msp` skins. */
+export type MalodyVersion = '4.3.7' | 'V';
+/** Malody V has no mode with fewer keys. */
+const FROM_FOUR = UP_TO_TEN.slice(3);
+
+export function skinKeys(target: Game, malody: MalodyVersion = '4.3.7'): readonly number[] {
+	return target === 'malody' && malody === 'V' ? FROM_FOUR : SKIN_KEYS[target];
+}
+
 /**
  * One line of the report. `chart` is null when it is about the whole song or skin. For a skin it is
  * the key count.
@@ -90,6 +99,8 @@ export interface SkinRequest {
 	layouts: { keys: number; tuning: Tuning }[];
 	/** Which of RHYTHMS colours the notes of a game that has only one colour per column. */
 	rhythm: number;
+	/** For Malody only, 4.3.7 if it is left out. */
+	malody?: MalodyVersion;
 }
 
 type Picture = ImageBitmap | null;
@@ -151,6 +162,8 @@ export interface MapSettings {
 	/** The pack in Etterna that the songs go into. */
 	pack: string;
 }
+/** What counts for everything in a batch. */
+export type BatchSettings = MapSettings & Pick<SkinRequest, 'malody'>;
 export const MAP_DEFAULTS: MapSettings = { od: 8, hp: 8, pack: 'Watari' };
 
 /** A picture for all difficulties, null for none, `keep` for what each has. */
@@ -188,7 +201,7 @@ export interface Converted {
 
 /** What is chosen for one song or skin, apart from what counts for all maps. */
 export type SongChanges = Omit<ConvertRequest, 'song' | 'target' | keyof MapSettings>;
-export type SkinChanges = Omit<SkinRequest, 'skin' | 'target'>;
+export type SkinChanges = Omit<SkinRequest, 'skin' | 'target' | 'malody'>;
 
 /** A song or a skin to convert together with others, as it is unless it has changes. Both are numbers of `Opened`. */
 export type BatchItem =
