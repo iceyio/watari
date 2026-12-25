@@ -6,6 +6,7 @@ import { MAP_DEFAULTS, OWN_PICTURES, type Game } from '../src/types.ts';
 import {
 	audio,
 	image,
+	mc,
 	media,
 	open,
 	png,
@@ -18,8 +19,8 @@ import {
 	type Files
 } from './helpers.ts';
 
-const games: Game[] = ['osu', 'quaver', 'etterna'];
-const extensions = { osu: 'osz', quaver: 'qp', etterna: 'zip' };
+const games: Game[] = ['osu', 'quaver', 'etterna', 'malody'];
+const extensions = { osu: 'osz', quaver: 'qp', etterna: 'zip', malody: 'mcz' };
 const latin = (bytes: Uint8Array) => String.fromCharCode(...bytes);
 
 describe.each(games)('from %s', (source) => {
@@ -40,8 +41,9 @@ describe.each(games)('from %s', (source) => {
 		const at = (name: string) => files.get(paths.find((path) => path.endsWith(name))!);
 		expect(at('audio.mp3')).toBe(latin(audio));
 		expect(at('bg.jpg')).toBe(latin(image));
-		// Etterna installs one top folder; the others want the maps at the root.
-		for (const path of paths) expect(path.split('/')).toHaveLength(target === 'etterna' ? 3 : 1);
+		// Etterna installs one top folder, and sets of Malody have one; the others want the maps at the root.
+		const depth = { osu: 1, quaver: 1, etterna: 3, malody: 2 }[target];
+		for (const path of paths) expect(path.split('/')).toHaveLength(depth);
 
 		const again = session();
 		const read = await again.open([{ path: result.fileName, file: result.file }]);
@@ -50,7 +52,7 @@ describe.each(games)('from %s', (source) => {
 			song.charts.map(({ keys, name, notes, mines, audio, background }) => ({
 				keys,
 				name,
-				notes: notes - (target === 'osu' ? mines : 0),
+				notes: notes - (target === 'osu' || target === 'malody' ? mines : 0),
 				audio,
 				background
 			}));
@@ -146,6 +148,24 @@ test('other modes and key counts are listed with a reason', async () => {
 	expect(songs).toEqual([]);
 	expect(skipped[0]!.reason).toContain('osu!taiko');
 	expect(skipped[1]!.reason).toContain('12K');
+});
+
+test('a .mcz opens, and leaves out the other modes of Malody', async () => {
+	const [from, { songs, skipped }] = await open(
+		{ '0/key.mc': mc(4), '0/ring.mc': mc(8, 6), '0/audio.mp3': audio },
+		'set.mcz'
+	);
+	expect(songs.map(({ charts }) => charts.map(({ keys }) => keys))).toEqual([[4]]);
+	expect(skipped).toEqual([{ name: '0/ring.mc', reason: expect.stringContaining('Ring') }]);
+	const files = await unzip((await from.convert(request(songs[0]!, 'osu'))).file);
+	const map = [...files].find(([path]) => path.endsWith('.osu'))![1];
+	expect(map).toContain('AudioFilename: audio.mp3');
+	// Beat 0 is at 500 ms, a quarter of a beat is 100 ms.
+	expect(map).toMatch(/^64,192,600,1,/m);
+	await expect(open({ 'a/set.mcz': 'zip', 'readme.txt': 'x' })).resolves.toMatchObject([
+		{},
+		{ skipped: [{ name: 'a/set.mcz', reason: expect.stringContaining('inside an archive') }] }
+	]);
 });
 
 test('loose files work without an archive', async () => {
@@ -456,6 +476,18 @@ describe('a batch', () => {
 		expect(outer.sources.map(({ path }) => path.slice(-3))).toEqual(['.qp', '.qp', '.qp']);
 		const one = await session().open([{ path: 'x.qp', file: await outer.sources[0]!.read() }]);
 		expect(one.songs[0]!.charts).toHaveLength(2);
+	});
+
+	test('makes a .mcz of each map for Malody, but no skins', async () => {
+		const { from, opened } = await mixed();
+		await from.startBatch('malody', MAP_DEFAULTS);
+		for (const { id } of opened.songs) await from.addToBatch({ song: id });
+		const skin = await from.addToBatch({ skin: 0 });
+		expect(skin.problem).toContain('skins for Malody');
+		const { file, fileName } = await from.finishBatch();
+		expect(fileName).toBe('Watari for Malody.zip');
+		const { sources } = await listArchive('x.zip', file!);
+		expect(sources.map(({ path }) => path.slice(-4))).toEqual(Array(4).fill('.mcz'));
 	});
 
 	test('uses what was changed about one of them, and leaves the others alone', async () => {

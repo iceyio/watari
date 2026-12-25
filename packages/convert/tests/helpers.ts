@@ -71,10 +71,26 @@ export function request(
 
 export const media: Files = { 'audio.mp3': audio, 'bg.jpg': image };
 
-/** A map set of each game, with a 4K and a 7K difficulty, made from the samples. */
+/** A Malody map of 150 BPM. */
+export const mc = (keys: number, mode = 0): string =>
+	JSON.stringify({
+		meta: {
+			...{ mode, mode_ext: { column: keys }, creator: 'Watari', version: `${keys}K` },
+			...{ background: 'bg.jpg', preview: 1000, song: { title: 'Sample', artist: 'Watari' } }
+		},
+		time: [{ beat: [0, 0, 1], bpm: 150 }],
+		note: [
+			...Array.from({ length: keys }, (_, column) => ({ beat: [column, 1, 4], column })),
+			{ beat: [12, 0, 1], endbeat: [13, 1, 2], column: 0 },
+			{ beat: [0, 0, 1], type: 1, sound: 'audio.mp3', vol: 100, offset: -500 }
+		]
+	});
+
+/** A map set of each game, with a 4K and a 7K difficulty, made from the samples or by hand. */
 export const sets: Record<Game, Files> = {
 	osu: { '4.osu': sample('osu/mania_4k.osu'), '7.osu': sample('osu/mania_7k.osu'), ...media },
 	quaver: { '4.qua': sample('quaver/4K.qua'), '7.qua': sample('quaver/7K.qua'), ...media },
+	malody: { '0/4.mc': mc(4), '0/7.mc': mc(7), '0/audio.mp3': audio, '0/bg.jpg': image },
 	etterna: {
 		'Pack/Song/a.ssc': `#VERSION:0.83;#TITLE:Sample;#ARTIST:Watari;#CREDIT:Watari;#MUSIC:audio.mp3;#BACKGROUND:bg.jpg;#OFFSET:-0.5;#BPMS:0=150,8=175;
 #NOTEDATA:;#CHARTNAME:Four;#STEPSTYPE:dance-single;#DIFFICULTY:Hard;#METER:8;#NOTES:

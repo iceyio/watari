@@ -58,6 +58,7 @@ test('a skin goes from osu!mania to Quaver', async ({ page }) => {
 	await choose(page, 'sample.osk', osuSkin);
 	await expect(page.getByText('osu!mania, 4K 7K')).toBeVisible();
 	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeChecked();
+	await expect(page.getByRole('radio', { name: /Malody/ })).toHaveCount(0);
 	await page.getByRole('textbox', { name: 'Name' }).fill('Crossed');
 	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
 	await expect(page.getByRole('heading', { name: 'Your Quaver skin is ready' })).toBeVisible();

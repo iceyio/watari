@@ -34,6 +34,12 @@
 		it matches the original. It can differ between 4K and 7K.
 	</p>
 
+	<h2>A chart from Malody is left out</h2>
+	<p>
+		Watari only converts the Key mode. A .mcz file can also hold charts for Catch, Pad, Ring and
+		other modes, which the other games do not have.
+	</p>
+
 	<h2>The notes come too early or too late</h2>
 	<p>
 		If it is one map, change “Offset in ms” before you convert it. A positive number makes the notes
@@ -72,8 +78,8 @@
 
 	<h2>About Watari</h2>
 	<p>
-		Watari is not affiliated with osu!, Quaver or Etterna. Their logos belong to them. Only convert
-		and share maps and skins whose creators are fine with it.
+		Watari is not affiliated with osu!, Quaver, Etterna or Malody. Their logos belong to them. Only
+		convert and share maps and skins whose creators are fine with it.
 	</p>
 	<p><a href="/third-party-notices.txt">Open-source, MIT or Apache 2.0</a></p>
 

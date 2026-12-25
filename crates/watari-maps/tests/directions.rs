@@ -16,6 +16,7 @@ fn six_directions_in_every_key_count() {
                 Game::Osu => osu(keys, &song),
                 Game::Quaver => qua(keys, &song),
                 Game::Etterna => ssc(keys, &song),
+                Game::Malody => unreachable!("has tests of its own"),
             };
             let map = one(extension(source), &text);
             assert_same(&notes(&map), &expected(&song, source), 0.51);

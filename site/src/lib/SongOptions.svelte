@@ -135,7 +135,7 @@
 
 	<div class="grid cols-fit-56 gap-4">
 		{#each [{ kind: 'background', label: 'Background' }, { kind: 'banner', label: 'Banner' }] as const as { kind, label } (kind)}
-			{#if kind === 'background' || target !== 'osu'}
+			{#if kind === 'background' || (target !== 'osu' && target !== 'malody')}
 				<PictureField
 					{label}
 					{kind}

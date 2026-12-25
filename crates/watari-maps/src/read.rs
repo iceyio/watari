@@ -5,6 +5,7 @@ use rox::formats::{osu, qua, sm};
 use rox::model::{NoteType, RoxChart, TimingPoint};
 use serde::Serialize;
 
+use crate::malody::read_mc;
 use crate::model::{Game, Item, Level, Map, count};
 
 /// A chart that can not be converted, and why.
@@ -39,7 +40,8 @@ pub fn read(name: &str, data: &[u8]) -> ReadResult {
         "ssc" => sm::ssc_parser::parse(data)
             .map_err(|e| e.to_string())
             .map(|f| read_sm(&f, &mut skip)),
-        _ => Err("not a .osu, .qua, .sm or .ssc file".to_string()),
+        "mc" => read_mc(data).map(|map| vec![map]),
+        _ => Err("not a .osu, .qua, .sm, .ssc or .mc file".to_string()),
     };
     match charts {
         Err(reason) => skip(name, reason),
@@ -64,7 +66,7 @@ pub fn read(name: &str, data: &[u8]) -> ReadResult {
     result
 }
 
-fn dropped(what: impl Into<String>, why: &str) -> Item {
+pub(crate) fn dropped(what: impl Into<String>, why: &str) -> Item {
     Item::new(Level::Dropped, what, why)
 }
 
@@ -145,7 +147,7 @@ fn clean(map: &mut Map) {
     }
 }
 
-fn some(text: &str) -> Option<String> {
+pub(crate) fn some(text: &str) -> Option<String> {
     (!text.trim().is_empty()).then(|| text.to_string())
 }
 

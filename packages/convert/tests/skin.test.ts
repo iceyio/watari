@@ -9,7 +9,7 @@ import { TUNABLE } from '../src/skin/model.ts';
 import {
 	MAP_DEFAULTS,
 	type Converted,
-	type Game,
+	type SkinGame,
 	type Look,
 	type Opened,
 	type SkinInfo,
@@ -40,7 +40,11 @@ const only = ({ skins }: Opened): SkinInfo => {
 	return skins[0]!;
 };
 
-const request = (info: SkinInfo, target: Game, edits: Partial<SkinRequest> = {}): SkinRequest => ({
+const request = (
+	info: SkinInfo,
+	target: SkinGame,
+	edits: Partial<SkinRequest> = {}
+): SkinRequest => ({
 	skin: info.id,
 	target,
 	name: info.name,
@@ -53,14 +57,14 @@ const request = (info: SkinInfo, target: Game, edits: Partial<SkinRequest> = {})
 /** Conversions without edits are the same every time, and painting them takes a while. */
 const done = new Map<Files, ReturnType<typeof run>>();
 
-function convert(files: Files, target: Game, edits?: Partial<SkinRequest>) {
+function convert(files: Files, target: SkinGame, edits?: Partial<SkinRequest>) {
 	if (edits) return run(files, target, edits);
 	const known = done.get(files) ?? run(files, target, {});
 	done.set(files, known);
 	return known;
 }
 
-async function run(files: Files, target: Game, edits: Partial<SkinRequest>) {
+async function run(files: Files, target: SkinGame, edits: Partial<SkinRequest>) {
 	const [session, opened] = await open(files);
 	const info = only(opened);
 	const result = await session.convertSkin(request(info, target, edits));
@@ -666,7 +670,7 @@ describe('missing and damaged files', () => {
 		for (const [files, target] of [
 			[{ 'skin.ini': osuIni('[Mania]\nKeys: 4') }, 'quaver'],
 			[{ 'skin.ini': '[4K]\nDefaultSkin = Circle' }, 'osu']
-		] as [Files, Game][]) {
+		] as [Files, SkinGame][]) {
 			const { result, out } = await convert(files, target);
 			expect(found(result, 'approximated')).toEqual(
 				expect.arrayContaining(['Notes', 'Receptors', 'Hold bodies'])

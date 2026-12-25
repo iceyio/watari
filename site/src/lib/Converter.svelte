@@ -8,6 +8,7 @@
 		type Batch,
 		type Converted,
 		type Game,
+		type SkinGame,
 		type InputFile,
 		type Skipped
 	} from '@watari/convert';
@@ -25,7 +26,7 @@
 	import { filesOf } from './drop.ts';
 	import { SkinEdit, SongEdit } from './edits.svelte.ts';
 	import { games } from './games.ts';
-	import { about, nameOf, type Entry } from './text.ts';
+	import { about, nameOf, refuses, type Entry } from './text.ts';
 	import { view } from './view.svelte.ts';
 
 	interface Props {
@@ -37,7 +38,7 @@
 
 	let { heading, intro, from, to }: Props = $props();
 
-	const all: Game[] = ['osu', 'quaver', 'etterna'];
+	const all: Game[] = ['osu', 'quaver', 'etterna', 'malody'];
 	const client = new Client();
 	onDestroy(() => {
 		client.close();
@@ -88,17 +89,29 @@
 	const source = $derived(
 		sources.size === 0 ? from : sources.size === 1 ? [...sources][0] : undefined
 	);
-	const targets = $derived(all.filter((game) => game !== source));
+	/** Malody only gets maps. */
+	const targets = $derived(
+		all.filter(
+			(game) =>
+				game !== source &&
+				(game !== 'malody' || entries.length === 0 || entries.some(({ song }) => song))
+		)
+	);
 	const target = $derived(chosen && targets.includes(chosen) ? chosen : undefined);
+	const skinTarget = $derived(target === 'malody' ? undefined : target);
 	const output = $derived(target && (skin ? games[target].skin : games[target]));
 	const has = (keys: number) => !target || MAP_KEYS[target].includes(keys);
 	const chosenEntries = $derived(
-		entries.filter(({ game, edit }, i) => picks[i] && game !== target && edit.picked.length > 0)
+		entries.filter(
+			(entry, i) => picks[i] && !(target && refuses(entry, target)) && entry.edit.picked.length > 0
+		)
 	);
 	const nothingPicked = $derived.by(() => {
 		if (several) return chosenEntries.length === 0;
 		if (entry?.skin)
-			return !entry.edit.picked.some(({ keys }) => !target || SKIN_KEYS[target].includes(keys));
+			return !entry.edit.picked.some(
+				({ keys }) => !skinTarget || SKIN_KEYS[skinTarget].includes(keys)
+			);
 		return !entry?.edit.picked.some(({ chart }) => has(chart.keys));
 	});
 	const working = $derived(progress && chosenEntries[progress.done]);
@@ -191,7 +204,7 @@
 			// The page of a conversion has its target. Elsewhere it is the first game that takes everything.
 			if (to && targets.includes(to)) chosen = to;
 			else if (!target)
-				chosen = targets.find((to) => entries.every(({ game }) => game !== to)) ?? targets[0];
+				chosen = targets.find((to) => entries.every((entry) => !refuses(entry, to))) ?? targets[0];
 			client.room().then(
 				(bytes) => (space = bytes),
 				() => {}
@@ -268,8 +281,13 @@
 		problem = '';
 		status = 'converting';
 		try {
+			// Malody is no choice for a skin.
 			const made = await (entry.skin
-				? client.convertSkin({ skin: entry.skin.id, target, ...entry.edit.changes() })
+				? client.convertSkin({
+						skin: entry.skin.id,
+						target: target as SkinGame,
+						...entry.edit.changes()
+					})
 				: client.convert({
 						song: entry.song.id,
 						target,
@@ -365,7 +383,7 @@
 	class="sr-only"
 	type="file"
 	multiple
-	accept=".osz,.osu,.qp,.qua,.sm,.ssc,.osk,.qs,.zip,.smzip,audio/*,image/*"
+	accept=".osz,.osu,.qp,.qua,.sm,.ssc,.mcz,.mc,.osk,.qs,.zip,.smzip,audio/*,image/*"
 	tabindex="-1"
 	aria-label="Map or skin files"
 	onchange={(event) => {
@@ -452,7 +470,10 @@
 			>
 				{#if editing === undefined}
 					<fieldset
-						class="flex gap-3 max-sm:gap-2"
+						class={[
+							'flex gap-3 max-sm:gap-2',
+							targets.length > 3 && 'max-sm:grid max-sm:grid-cols-2'
+						]}
 						aria-label="Convert to"
 						disabled={several && status === 'converting'}
 					>
@@ -461,7 +482,7 @@
 								style:--own="var(--color-{game})"
 								class="flex min-h-15 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-panel border-2 border-line bg-panel px-4 text-lg font-extrabold transition-colors hover:bg-raised has-checked:border-(--own) has-checked:bg-[color-mix(in_oklab,var(--own)_16%,var(--color-panel))] has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent-light max-sm:relative max-sm:flex-col max-sm:justify-center max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-base"
 							>
-								<!-- Three names fit on a phone without the circles, so they fill the box unseen. The border shows the choice. -->
+								<!-- Three names in a row fit on a phone without the circles, so they fill the box unseen. The border shows the choice. -->
 								<input
 									class="cursor-pointer accent-(--own) outline-none max-sm:absolute max-sm:inset-0 max-sm:size-full max-sm:opacity-0"
 									type="radio"
@@ -474,7 +495,7 @@
 								<span class="text-(--own)">{games[game].name}</span>
 								{#if entry}
 									<small class="ml-auto text-sm font-semibold text-soft max-sm:hidden">
-										{(skin ? games[game].skin : games[game]).output} file
+										{(skin ? games[game].skin : games[game])?.output} file
 									</small>
 								{/if}
 							</label>
@@ -567,7 +588,7 @@
 							<SkinOptions
 								skin={entry.skin}
 								edit={entry.edit}
-								{target}
+								target={skinTarget}
 								{client}
 								converting={status === 'converting'}
 								onchange={forget}

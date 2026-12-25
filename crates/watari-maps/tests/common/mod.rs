@@ -165,6 +165,7 @@ pub fn extension(game: Game) -> &'static str {
         Game::Osu => "x.osu",
         Game::Quaver => "x.qua",
         Game::Etterna => "x.ssc",
+        Game::Malody => "x.mc",
     }
 }
 
@@ -203,7 +204,7 @@ pub fn notes(map: &Map) -> Vec<(f64, f64, u8, char)> {
 pub fn expected(song: &[N], target: Game) -> Vec<(f64, f64, u8, char)> {
     let mut notes: Vec<_> = song
         .iter()
-        .filter(|(_, _, _, kind)| *kind != 'm' || target != Game::Osu)
+        .filter(|(_, _, _, kind)| *kind != 'm' || !matches!(target, Game::Osu | Game::Malody))
         .map(|(time, length, column, kind)| {
             let kind = match kind {
                 'r' if target == Game::Etterna => 'r',

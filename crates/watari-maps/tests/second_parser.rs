@@ -1,6 +1,7 @@
 //! The output as the games' own code reads it: Etterna's C++ parser and Quaver's map library.
 //! Needs `tools/etterna-check` and `tools/quaver-check` built, their paths in `ETTERNA_CHECK` and
-//! `QUAVER_CHECK`, and `--include-ignored`.
+//! `QUAVER_CHECK`, and `--include-ignored`. The maps of Malody are real ones that may not be in this
+//! repository: `MALODY_SAMPLES` is a folder with `.mc` files.
 mod common;
 
 use std::path::PathBuf;
@@ -265,4 +266,131 @@ fn awkward_text_reaches_the_games_unchanged() {
     assert_eq!(quaver[0]["title"], text);
     assert_eq!(quaver[0]["artist"], "- no");
     assert_eq!(quaver[0]["name"], "yes");
+}
+
+/// Real maps of the mode Key, as they are and as Watari reads them.
+fn malody_samples() -> Vec<(String, Map)> {
+    let folder = std::env::var("MALODY_SAMPLES").expect("MALODY_SAMPLES is not set");
+    let mut samples = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|extension| extension == "mc") {
+            let text = std::fs::read_to_string(path).unwrap();
+            let maps = watari_maps::read("x.mc", text.as_bytes()).maps;
+            samples.extend(maps.into_iter().map(|map| (text.clone(), map)));
+        }
+    }
+    assert!(!samples.is_empty());
+    samples
+}
+
+/// Quaver has an importer for Malody of its own. It cuts each BPM change and each note to whole
+/// milliseconds, and counts beats in 32-bit floats.
+#[test]
+#[ignore = "needs tools/quaver-check and samples"]
+fn malody_maps_are_read_as_quaver_does() {
+    let samples = malody_samples();
+    let files: Vec<_> = samples
+        .iter()
+        .enumerate()
+        .map(|(i, (text, _))| (format!("{i}.mc"), text.clone()))
+        .collect();
+    let charts = check("QUAVER_CHECK", "malody", &files);
+    assert_eq!(charts.len(), samples.len());
+    for (chart, (_, map)) in charts.iter().zip(&samples) {
+        let song = map.summary();
+        assert_eq!(chart["keys"], song.keys);
+        assert_eq!(chart["audio"], song.audio);
+        assert_eq!(chart["title"], song.title);
+        assert_eq!(chart["creator"], song.creator);
+        assert_eq!(chart["name"], song.name);
+        let bpms = map.chart.timing_points.iter().filter(|tp| tp.is_bpm());
+        let bpms = bpms.count();
+        println!(
+            "{} {}: {} notes, {bpms} BPM points, {} ms apart",
+            song.title,
+            song.name,
+            song.notes,
+            worst(&seen(chart), &notes(map))
+        );
+        assert_same(&seen(chart), &notes(map), bpms as f64 + 1.1);
+        let svs: Vec<_> = map
+            .chart
+            .timing_points
+            .iter()
+            .filter_map(rox::TimingPoint::scroll_speed)
+            .collect();
+        let theirs = chart["svs"].as_array().unwrap();
+        assert_eq!(theirs.len(), svs.len());
+        for (theirs, sv) in theirs.iter().zip(svs) {
+            assert!((theirs[1].as_f64().unwrap() - f64::from(sv)).abs() < 1e-3);
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs tools/etterna-check and samples"]
+fn etterna_reads_malody_maps_within_the_limit() {
+    let samples = malody_samples();
+    let files: Vec<_> = samples
+        .iter()
+        .enumerate()
+        .map(|(i, (_, map))| {
+            let text = convert(map, Game::Etterna).1.files[0].text.clone();
+            (format!("{i}.ssc"), text)
+        })
+        .collect();
+    let charts = check("ETTERNA_CHECK", "malody", &files);
+    assert_eq!(charts.len(), samples.len());
+    for (chart, (_, map)) in charts.iter().zip(&samples) {
+        let slowest = f64::from(map.summary().bpm_min).max(60.0);
+        assert_same(&seen(chart), &notes(map), 1.05 * 625.0 / slowest + 0.6);
+        println!("{} ms", worst(&seen(chart), &notes(map)));
+    }
+}
+
+/// What Watari writes for Malody, read by Quaver's importer: made-up maps of every game, and real ones
+/// that went through osu! and back.
+#[test]
+#[ignore = "needs tools/quaver-check and samples"]
+fn quaver_reads_what_is_written_for_malody() {
+    let real = malody_samples();
+    let real = real.iter().map(|(_, map)| convert(map, Game::Osu).0);
+    let maps: Vec<Map> = sources()
+        .into_iter()
+        .map(|source| source.2)
+        .chain(real)
+        .collect();
+    let files: Vec<_> = maps
+        .iter()
+        .enumerate()
+        .map(|(i, map)| {
+            let text = convert(map, Game::Malody).1.files[0].text.clone();
+            (format!("{i}.mc"), text)
+        })
+        .collect();
+    let charts = check("QUAVER_CHECK", "to-malody", &files);
+    assert_eq!(charts.len(), maps.len());
+    let mut most = 0.0_f64;
+    for (chart, map) in charts.iter().zip(&maps) {
+        assert_eq!(chart["errors"].as_array().unwrap().len(), 0);
+        assert_eq!(chart["keys"], map.summary().keys);
+        let wanted: Vec<_> = notes(map)
+            .into_iter()
+            .filter(|note| note.3 != 'm')
+            .map(|note| {
+                (
+                    note.0,
+                    note.1,
+                    note.2,
+                    if note.3 == 'r' { 'h' } else { note.3 },
+                )
+            })
+            .collect();
+        let bpms = map.chart.timing_points.iter().filter(|tp| tp.is_bpm());
+        // Its importer loses up to 1 ms at each BPM change and note.
+        assert_same(&seen(chart), &wanted, bpms.count() as f64 + 2.6);
+        most = most.max(worst(&seen(chart), &wanted));
+    }
+    println!("worst error: {most:.3} ms");
 }

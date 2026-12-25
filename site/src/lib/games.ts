@@ -5,7 +5,7 @@ interface Output {
 	steps: string[];
 }
 
-export const games: Record<Game, Output & { name: string; skin: Output }> = {
+export const games: Record<Game, Output & { name: string; skin?: Output }> = {
 	osu: {
 		name: 'osu!mania',
 		output: '.osz',
@@ -59,6 +59,15 @@ export const games: Record<Game, Output & { name: string; skin: Output }> = {
 				'Set the receptor size there too.'
 			]
 		}
+	},
+	malody: {
+		name: 'Malody',
+		output: '.mcz',
+		steps: [
+			'Import the .mcz file in Malody, the same way as a chart from someone else.',
+			'Go to the song list and choose the Key mode.',
+			'Search for the title. The song has every difficulty you picked.'
+		]
 	}
 };
 
@@ -203,6 +212,132 @@ export const pairs: Pair[] = [
 			'Rolls become holds, and lifts become normal notes.',
 			'Fakes and #SPEEDS.',
 			'The title in its original script, if the file has a romanised one.'
+		]
+	},
+	{
+		slug: 'malody-to-osu-mania-map-converter',
+		kind: 'map',
+		from: 'malody',
+		to: 'osu',
+		kept: [
+			both,
+			'Every note and hold, worked out from the beats of the chart and rounded once, to the millisecond.',
+			'Scroll velocity, time signatures at BPM changes, and keysounds with their volume.'
+		],
+		lost: [
+			'Everything but the Key mode. Step, DJ, Catch, Pad, Taiko, Ring, Slide, Live and Cube charts are left out.',
+			'Effects other than scroll velocity and time signatures, and sounds that no note plays.',
+			'Scroll velocity below 0.01 or above 10 is limited to that range. OD and HP, which start at 8 and which you can change.'
+		],
+		more: [
+			{
+				heading: 'What is a .mcz file?',
+				text: 'The charts of a song, packed with its audio and background. If you only have the .mc files, choose them together with the audio and the background, or drop the folder they are in.'
+			}
+		]
+	},
+	{
+		slug: 'malody-to-quaver-map-converter',
+		kind: 'map',
+		from: 'malody',
+		to: 'quaver',
+		kept: [
+			both,
+			'Notes, holds and BPM changes from 1K to 10K.',
+			'Scroll velocity, and keysounds with their volume.'
+		],
+		lost: [
+			'Charts of the other modes, such as Catch, Pad, Ring and Slide. Quaver only has keys.',
+			'The title in its original script, if the chart has a romanised one. Quaver has one title.',
+			'Sounds that no note plays, and effects other than scroll velocity and time signatures.'
+		],
+		more: [
+			{
+				heading: 'Quaver can import .mcz files. Why convert?',
+				text: 'Its importer cuts the time of every BPM change to a whole millisecond, and the next one counts from there. In a chart with seven of them, notes were up to 3 ms off. Watari rounds each note once.'
+			}
+		]
+	},
+	{
+		slug: 'malody-to-etterna-map-converter',
+		kind: 'map',
+		from: 'malody',
+		to: 'etterna',
+		kept: [
+			'Charts with 4 to 8 keys, all in one song folder and each with its own name.',
+			'The snap of the notes. Malody and Etterna both count in beats, so usual snaps stay exactly on the grid.',
+			'Scroll velocity (#SCROLLS), which does not show with CMod.',
+			'Audio, background, preview point, and title and artist in both scripts.'
+		],
+		lost: [
+			'Keysounds, and all other sounds but the song.',
+			'Charts with fewer than 4 or more than 8 keys, and all modes but Key.',
+			'Notes on snaps that 48 rows per beat have no place for, such as 1/5 and 1/7. They go to the nearest row.'
+		],
+		more: [
+			{
+				heading: 'Why does a chart not show up?',
+				text: 'Etterna lists 5K, 6K and 7K charts only under their own game type. Choose pump, solo or kb7 in the options, under Select Game.'
+			}
+		]
+	},
+	{
+		slug: 'osu-mania-to-malody-map-converter',
+		kind: 'map',
+		from: 'osu',
+		to: 'malody',
+		kept: [
+			'The whole set in one .mcz file, with audio, background, preview point and both titles.',
+			'Every note and hold, placed on the beats that Malody counts in.',
+			'BPM changes, green lines as scroll effects, time signatures and keysounds.'
+		],
+		lost: [
+			'The exact millisecond. Notes next to a common snap go onto it, which moves them by about 1 ms, and by 2.5 ms at most.',
+			'Whistles, finishes and claps. Malody only plays sounds from files.',
+			'Storyboards, videos, breaks, kiai time, OD and HP.'
+		],
+		more: [
+			{
+				heading: 'Malody can read .osu files. Why convert?',
+				text: 'A .mcz file holds a chart in the format of Malody itself, with real beats and snaps, so it can be edited there. To only play a map, the .osu file may be enough.'
+			}
+		]
+	},
+	{
+		slug: 'quaver-to-malody-map-converter',
+		kind: 'map',
+		from: 'quaver',
+		to: 'malody',
+		kept: [
+			'All difficulties from 1K to 10K, with audio, background and preview point.',
+			'Scroll velocity, also in maps that Quaver has normalised.',
+			'Keysounds, with their volume.'
+		],
+		lost: [
+			'Mines, because the Key mode has none, and the banner.',
+			'Timing groups and scroll speed factors. The notes follow the main scroll velocity.',
+			'Hit sounds, and sound effects that belong to no note.'
+		],
+		more: [
+			{
+				heading: 'Do the notes stay in time?',
+				text: 'Quaver stores milliseconds and Malody beats. Notes within 1 ms of a snap from 1/1 to 1/48 are put onto it, and others go to a finer grid. In all, a note moves by 2.5 ms at most.'
+			}
+		]
+	},
+	{
+		slug: 'etterna-to-malody-map-converter',
+		kind: 'map',
+		from: 'etterna',
+		to: 'malody',
+		kept: [
+			'Snaps. Both games count in beats, so 4ths to 192nds stay what they are.',
+			'Scroll velocity from #SCROLLS, and stops, delays and warps worked out into times.',
+			'Title and artist in both scripts, audio, background and preview point.'
+		],
+		lost: [
+			'Mines. Rolls become holds, and lifts become normal notes.',
+			'Fakes, #SPEEDS and the banner.'
 		]
 	},
 	{

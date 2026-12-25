@@ -1,7 +1,6 @@
 <script lang="ts">
 	import type { Game } from '@watari/convert';
-	import { games } from './games.ts';
-	import { about, bytes, nameOf, type Entry } from './text.ts';
+	import { about, bytes, nameOf, refuses, type Entry } from './text.ts';
 
 	interface Props {
 		entries: Entry[];
@@ -19,10 +18,10 @@
 
 	/** Why an entry cannot be converted now. */
 	const against = $derived(
-		entries.map(({ game, song, edit }) => {
-			if (game === target) return `Is for ${games[game].name} already`;
-			if (edit.picked.length > 0) return '';
-			return song ? 'No difficulty is chosen' : 'No key count is chosen';
+		entries.map((entry) => {
+			const refusal = target && refuses(entry, target);
+			if (refusal || entry.edit.picked.length > 0) return refusal ?? '';
+			return entry.song ? 'No difficulty is chosen' : 'No key count is chosen';
 		})
 	);
 	const count = $derived(picks.filter((pick, i) => pick && !against[i]).length);
@@ -78,7 +77,7 @@
 						</small>
 					</span>
 				</label>
-				{#if entry.game !== target}
+				{#if !target || !refuses(entry, target)}
 					<button id="edit-{i}" type="button" class="btn" onclick={() => onedit(i)}>
 						Edit<span class="sr-only"> {nameOf(entry)}</span>
 					</button>

@@ -4,7 +4,7 @@ import {
 	InputError,
 	SKIN_KEYS,
 	type Converted,
-	type Game,
+	type SkinGame,
 	type Look,
 	type SkinInfo,
 	type SkinRequest,
@@ -239,10 +239,10 @@ interface Found {
 }
 
 /** Folders that hold a skin, and the game it is for. */
-function roots(sources: Source[]): Map<string, Game> {
-	const found = new Map<string, Game>();
+function roots(sources: Source[]): Map<string, SkinGame> {
+	const found = new Map<string, SkinGame>();
 	const paths = sources.map(({ path }) => path);
-	const add = (root: string, game: Game) => {
+	const add = (root: string, game: SkinGame) => {
 		// A folder inside of a skin belongs to it.
 		for (const known of found.keys())
 			if (known === '' || root === known || root.startsWith(`${known}/`)) return;

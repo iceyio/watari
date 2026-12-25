@@ -3,7 +3,7 @@ name = "watari-maps"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Map conversion for Watari: osu!mania, Quaver and Etterna through one model"
+description = "Map conversion for Watari: osu!mania, Quaver, Etterna and Malody through one model"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -5,7 +5,7 @@
 		TUNABLE,
 		TUNING_LIMITS,
 		type Client,
-		type Game,
+		type SkinGame,
 		type Look,
 		type SkinInfo
 	} from '@watari/convert';
@@ -17,7 +17,7 @@
 	interface Props {
 		skin: SkinInfo;
 		edit: SkinEdit;
-		target: Game | undefined;
+		target: SkinGame | undefined;
 		client: Client;
 		converting: boolean;
 		onchange: () => void;

@@ -8,6 +8,7 @@ use rox::formats::sm::writer::{Song, Steps, write_ssc};
 use rox::model::{Hitsound, NoteType, RoxChart, TimingPoint};
 use serde::{Deserialize, Serialize};
 
+use crate::malody::{Details, write_mc};
 use crate::model::{Game, Item, Level, Map, count};
 
 /// Charts of one song to write for a game, with the edits of the user.
@@ -110,6 +111,10 @@ pub fn write(maps: &[Map], request: &Request) -> Result<WriteResult, String> {
             .map(write_quaver)
             .collect::<Result<Vec<_>, _>>(),
         Game::Etterna => write_etterna(&mut jobs, request, &mut song_items).map(|file| vec![file]),
+        Game::Malody => jobs
+            .iter_mut()
+            .map(|job| write_malody(job, request))
+            .collect::<Result<Vec<_>, _>>(),
     }?;
     if request.target == Game::Quaver
         && (request.title != request.title_original || request.artist != request.artist_original)
@@ -361,6 +366,65 @@ fn write_quaver(job: &mut Job) -> Result<Written, String> {
     })
 }
 
+fn write_malody(job: &mut Job, request: &Request) -> Result<Written, String> {
+    report_rolls(job);
+    let mines = job.map.mines();
+    if mines > 0 {
+        job.say(
+            Level::Dropped,
+            count(mines, "mine"),
+            "Malody has no mines in its mode Key.",
+        );
+        job.chart.notes.retain(|note| !note.is_mine());
+    }
+    report_hit_sounds(job, "Malody only has sounds from files.");
+    let output = write_mc(
+        &job.chart,
+        &Details {
+            title_original: &request.title_original,
+            artist_original: &request.artist_original,
+            preview_us: job.preview_us(),
+        },
+    )?;
+    if output.moved {
+        job.say(
+            Level::Converted,
+            "First BPM point",
+            "Moved back by whole measures, because the beats of Malody start with the music. They stay where they were.",
+        );
+    }
+    if output.error_ms >= 0.05 {
+        job.say(
+            Level::Approximated,
+            format!("Note times, by up to {:.1} ms", output.error_ms),
+            "Malody counts in beats. Notes next to a common snap are put onto it.",
+        );
+    }
+    if output.short > 0 {
+        job.say(
+            Level::Approximated,
+            count(output.short, "hold"),
+            "Shorter than a millisecond, so written as a normal note.",
+        );
+    }
+    Ok(Written {
+        text: output.text,
+        name: job.name.clone(),
+        creator: job.request.creator.clone(),
+    })
+}
+
+fn report_hit_sounds(job: &mut Job, why: &str) {
+    let sounds = job.map.hit_sounds.len();
+    if sounds > 0 {
+        job.say(
+            Level::Dropped,
+            format!("Hit sounds of {}", count(sounds, "note")),
+            why,
+        );
+    }
+}
+
 /// Difficulty slots, hardest last. Etterna moves charts that share a slot to Edit by itself, but
 /// in the order of the file.
 const SLOTS: [&str; 5] = ["Beginner", "Easy", "Medium", "Hard", "Challenge"];
@@ -421,13 +485,7 @@ fn write_etterna(
                 "Etterna can not play a sound per note from a map like this.",
             );
         }
-        if !job.map.hit_sounds.is_empty() {
-            job.say(
-                Level::Dropped,
-                format!("Hit sounds of {}", count(job.map.hit_sounds.len(), "note")),
-                "Etterna has no hit sounds in maps.",
-            );
-        }
+        report_hit_sounds(job, "Etterna has no hit sounds in maps.");
         if job.request.background.is_some() && job.request.background != background {
             job.say(
                 Level::Dropped,

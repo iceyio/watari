@@ -60,7 +60,14 @@ interface Written {
 type Group = { sources: Source[]; byPath: Map<string, Source> };
 
 const MAP_BYTES = 64 * 1024 * 1024;
-const NAMES: Record<Game, string> = { osu: 'osu!mania', quaver: 'Quaver', etterna: 'Etterna' };
+const NAMES: Record<Game, string> = {
+	osu: 'osu!mania',
+	quaver: 'Quaver',
+	etterna: 'Etterna',
+	malody: 'Malody'
+};
+/** The games whose maps can have a banner. */
+const BANNERS: readonly Game[] = ['quaver', 'etterna'];
 const AUDIO = ['mp3', 'ogg', 'oga', 'wav', 'flac'];
 
 /** An opened input: what is in it, and the conversion of its songs and skins. */
@@ -70,7 +77,13 @@ export class Session {
 	#skins: Skins;
 	#budget = new Budget();
 	#batch:
-		| { target: Game; settings: MapSettings; file: BatchFile; names: Names; entries: BatchEntry[] }
+		| {
+				target: Game;
+				settings: MapSettings;
+				file: BatchFile;
+				names: Names;
+				entries: BatchEntry[];
+		  }
 		| undefined;
 
 	constructor(converter: MapConverter, painter: Painter = new CanvasPainter()) {
@@ -197,7 +210,7 @@ export class Session {
 			}
 		}
 		if (maps.length === 0)
-			for (const { path } of sources.filter(({ path }) => /\.(osz|qp|osk|qs|zip)$/i.test(path)))
+			for (const { path } of sources.filter(({ path }) => /\.(osz|qp|mcz|osk|qs|zip)$/i.test(path)))
 				skipped.push({
 					name: path,
 					reason:
@@ -326,6 +339,7 @@ export class Session {
 		target: Game,
 		names: Names
 	) {
+		if (target === 'malody') throw new InputError('Watari does not make skins for Malody.');
 		const { name, author, layouts } = this.#skins.info(id);
 		const skin: SkinChanges = changes ?? { name, author, layouts, rhythm: 0 };
 		// Games keep one skin of a name.
@@ -364,7 +378,7 @@ export class Session {
 		const { target } = request;
 		// The same for every difficulty. Undefined if each keeps its own.
 		const background = await media.chosen(request.background, 'Background');
-		const banner = target === 'osu' ? null : await media.chosen(request.banner, 'Banner');
+		const banner = !BANNERS.includes(target) ? null : await media.chosen(request.banner, 'Banner');
 		let firstBg: string | null = background ?? null;
 		let firstBanner: string | null = banner ?? null;
 		const charts = [];
@@ -420,8 +434,8 @@ export class Session {
 			const keys = [...new Set(media.report.items.map(({ why }) => why))].join(' ');
 			throw new InputError(`No difficulty is left. ${keys}`);
 		}
-		if (target === 'osu' && song.charts.some((chart) => chart.banner))
-			media.report.add('dropped', 'Banner', 'osu! maps have none.');
+		if (!BANNERS.includes(target) && song.charts.some((chart) => chart.banner))
+			media.report.add('dropped', 'Banner', `Maps for ${NAMES[target]} have none.`);
 		const { title, titleOriginal, artist, artistOriginal, offsetMs, od, hp } = request;
 		const result: { files: Written[]; report: ReportItem[]; error?: string } = JSON.parse(
 			this.#converter.write(
@@ -434,20 +448,24 @@ export class Session {
 		if (result.error !== undefined) throw new InputError(result.error);
 
 		const full = safeName(`${artist} - ${title}`, 'Song');
-		// Etterna installs exactly one top folder, the pack, with the songs in it.
-		const folder = target === 'etterna' ? `${packOf(request)}/${full}/` : '';
+		// Etterna installs exactly one top folder, the pack, with the songs in it. Sets of Malody have
+		// their files in a folder named 0.
+		const folder = { osu: '', quaver: '', etterna: `${packOf(request)}/${full}/`, malody: '0/' }[
+			target
+		];
 		const names = media.names;
 		const files = result.files.map(({ text, name, creator }) => {
 			const fileName = {
 				osu: `${full} (${safeName(creator, 'unknown')}) [${safeName(name, 'Normal')}].osu`,
 				quaver: `${full} [${safeName(name, 'Normal')}].qua`,
-				etterna: `${full}.ssc`
+				etterna: `${full}.ssc`,
+				malody: `${full} [${safeName(name, 'Normal')}].mc`
 			}[target];
 			return { path: folder + names.take(shorten(fileName)), data: text } as OutputFile;
 		});
 		for (const [path, data] of media.files) files.push({ path: folder + path, data });
 		return {
-			fileName: `${full}.${{ osu: 'osz', quaver: 'qp', etterna: 'zip' }[target]}`,
+			fileName: `${full}.${{ osu: 'osz', quaver: 'qp', etterna: 'zip', malody: 'mcz' }[target]}`,
 			files,
 			report: [...media.report.items, ...result.report]
 		};
@@ -457,7 +475,7 @@ export class Session {
 const packOf = ({ pack }: MapSettings): string => safeName(pack, MAP_DEFAULTS.pack);
 
 function isMap({ path }: Source): boolean {
-	return /\.(osu|qua|ssc|sm)$/i.test(path);
+	return /\.(osu|qua|ssc|sm|mc)$/i.test(path);
 }
 
 function isSm({ path }: Source): boolean {
@@ -488,7 +506,7 @@ function item(
 const mediaName = (name: string, fallback: string): string =>
 	safeName(name, fallback).replaceAll(',', '_');
 
-/** A picture of a kind that all three games show, and that is not too large to decode. */
+/** A picture of a kind that all games show, and that is not too large to decode. */
 async function readPicture(input: InputFile) {
 	const name = nameOf(input.path);
 	const data = await looseFile(input).read();

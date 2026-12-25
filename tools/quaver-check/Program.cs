@@ -1,13 +1,16 @@
-// Prints what Quaver's own code reads from .qua and .osu files, one line of JSON per file.
+// Prints what Quaver's own code reads from .qua, .osu and .mc files, one line of JSON per file.
 using System.Text.Json;
 using Quaver.API.Maps;
 using Quaver.API.Maps.Parsers;
+using Quaver.API.Maps.Parsers.Malody;
 
 foreach (var path in args)
 {
     var osu = path.EndsWith(".osu");
     var beatmap = osu ? new OsuBeatmap(path) : null;
-    var qua = osu ? beatmap!.ToQua() : Qua.Parse(path, false);
+    var qua = osu ? beatmap!.ToQua()
+        : path.EndsWith(".mc") ? MalodyFile.Parse(path).ToQua()
+        : Qua.Parse(path, false);
     Console.WriteLine(JsonSerializer.Serialize(new
     {
         errors = qua.Validate(),

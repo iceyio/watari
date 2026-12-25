@@ -1,6 +1,7 @@
-//! Maps of osu!mania, Quaver and Etterna, read into one model and written from it.
+//! Maps of osu!mania, Quaver, Etterna and Malody, read into one model and written from it.
 //!
 //! [`Converter`] is what JavaScript sees: it keeps the maps it has read and answers in JSON.
+mod malody;
 mod model;
 mod read;
 mod write;

@@ -31,11 +31,12 @@
 	const formats: { game: Game; files: string }[] = [
 		{ game: 'osu', files: '.osz .osu .osk' },
 		{ game: 'quaver', files: '.qp .qua .qs' },
-		{ game: 'etterna', files: '.ssc .sm .zip' }
+		{ game: 'etterna', files: '.ssc .sm .zip' },
+		{ game: 'malody', files: '.mcz .mc' }
 	];
 	/** The heading in parts, so that each game in it gets its logo. */
 	const parts = $derived(
-		heading.split(/(osu!mania|Quaver|Etterna)/).map((text) => ({
+		heading.split(/(osu!mania|Quaver|Etterna|Malody)/).map((text) => ({
 			text,
 			game: formats.find(({ game }) => games[game].name === text)?.game
 		}))

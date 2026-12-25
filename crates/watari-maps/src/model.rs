@@ -9,6 +9,7 @@ pub enum Game {
     Osu,
     Quaver,
     Etterna,
+    Malody,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, PartialOrd, Ord)]

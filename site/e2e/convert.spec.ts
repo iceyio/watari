@@ -85,6 +85,52 @@ test('a map set goes from osu!mania to Etterna', async ({ page }) => {
 	expect(errors).toEqual([]);
 });
 
+test('a map set goes from Malody to osu!mania', async ({ page }) => {
+	const mc = JSON.stringify({
+		meta: {
+			...{ mode: 0, mode_ext: { column: 4 }, creator: 'Watari', version: '4K Easy' },
+			song: { title: 'Crossing', titleorg: '渡り', artist: 'Someone' }
+		},
+		time: [{ beat: [0, 0, 1], bpm: 150 }],
+		note: [
+			{ beat: [2, 0, 1], column: 3 },
+			{ beat: [0, 0, 1], type: 1, sound: 'song.mp3', offset: -500 }
+		]
+	});
+	await page.goto('/malody-to-osu-mania-map-converter/');
+	await choose(page, 'set.mcz', await zip({ '0/4.mc': mc, '0/song.mp3': 'audio' }));
+	await expect(page.getByRole('radio', { name: /osu!mania/ })).toBeChecked();
+	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeVisible();
+	await expect(page.getByRole('radio', { name: /Malody/ })).toHaveCount(0);
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
+	const file = await download;
+	expect(file.suggestedFilename()).toBe('Someone - Crossing.osz');
+	const files = await new ZipReader(
+		new BlobReader(new Blob([new Uint8Array(readFileSync(await file.path()))]))
+	).getEntries();
+	const map = files.find(({ filename }) => filename.endsWith('.osu'));
+	if (!map || map.directory) throw new Error('no map');
+	const text = await map.getData(new TextWriter());
+	expect(text).toContain('TitleUnicode:渡り');
+	expect(text).toMatch(/^448,192,1300,1,/m);
+});
+
+test('a map set goes from osu!mania to Malody', async ({ page }) => {
+	await page.goto('/osu-mania-to-malody-map-converter/');
+	await choose(page, 'set.osz', await osz());
+	await expect(page.getByRole('radio', { name: /Malody/ })).toBeChecked();
+	// Its maps have none.
+	await expect(page.getByText('Banner')).toHaveCount(0);
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to Malody' }).click();
+	const file = await download;
+	expect(file.suggestedFilename()).toMatch(/\.mcz$/);
+	const paths = await names(file);
+	expect(paths.filter((path) => /^0\/.*\.mc$/.test(path))).toHaveLength(2);
+	expect(paths).toContain('0/audio.mp3');
+});
+
 test('changing an option removes the old result', async ({ page }) => {
 	await page.goto('/osu-mania-to-quaver-map-converter/');
 	await choose(page, 'set.osz', await osz());

@@ -13,7 +13,7 @@ import {
 } from '../src/skin/lua.ts';
 import { noteskinName } from '../src/skin/etterna-write.ts';
 import { RHYTHMS, type Colour } from '../src/skin/model.ts';
-import type { Game, SkinInfo, SkinRequest } from '../src/types.ts';
+import type { SkinGame, SkinInfo, SkinRequest } from '../src/types.ts';
 import { zip, type Files } from './helpers.ts';
 import { decode, NodePainter, pixel, png, type Pixels } from './raster.ts';
 import { BLUE, CLEAR, GREEN, GREY, osuSkin, quaverSkin, RED, snapColour } from './skins.ts';
@@ -82,7 +82,7 @@ return t`,
 	'Arrows/Down Roll Body Active.png': png(64, 64, RED)
 };
 
-async function convert(files: Files, target: Game, edits: Partial<SkinRequest> = {}) {
+async function convert(files: Files, target: SkinGame, edits: Partial<SkinRequest> = {}) {
 	const session = new Session(new Converter(), new NodePainter());
 	const opened = await session.open([{ path: 'skin.zip', file: await zip(files) }]);
 	const info = opened.skins[0] as SkinInfo;

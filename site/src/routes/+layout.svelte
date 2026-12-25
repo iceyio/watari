@@ -10,7 +10,7 @@
 
 	let { children }: LayoutProps = $props();
 	const path = $derived(page.url.pathname);
-	const sources: Game[] = ['osu', 'quaver', 'etterna'];
+	const sources: Game[] = ['osu', 'quaver', 'etterna', 'malody'];
 </script>
 
 <header class="flex h-15 items-center justify-between gap-4 px-[clamp(1rem,3vw,1.5rem)]">
@@ -65,7 +65,7 @@
 
 {#if !view.open}
 	<footer class="page-width border-t border-line pt-8 pb-12">
-		<nav class="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-3" aria-label="All converters">
+		<nav class="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4" aria-label="All converters">
 			{#each sources as source (source)}
 				<div>
 					<h2 class="text-md">

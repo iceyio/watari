@@ -7,7 +7,7 @@
 	const pair = $derived(data.pair);
 	const from = $derived(games[pair.from]);
 	const to = $derived(games[pair.to]);
-	const output = $derived(pair.kind === 'skin' ? to.skin : to);
+	const output = $derived((pair.kind === 'skin' && to.skin) || to);
 	const keys = $derived(
 		![pair.from, pair.to].includes('etterna')
 			? 'from 1K to 10K'
@@ -15,14 +15,17 @@
 				? 'in 4K and 7K'
 				: 'from 4K to 8K'
 	);
-	const third = $derived(
-		Object.values(games).find((game) => game !== from && game !== to)?.name ?? ''
+	const others = $derived(
+		[games.osu, games.quaver, games.etterna]
+			.filter((game) => game !== from && game !== to)
+			.map(({ name }) => name)
+			.join(' and ')
 	);
 </script>
 
 <Page
 	title="{from.name} to {to.name} {pair.kind} converter | Watari"
-	description="Convert {from.name} {pair.kind}s {keys} to {to.name} in your browser, one or many at once, without uploading them. Watari also converts maps to and from {third}."
+	description="Convert {from.name} {pair.kind}s {keys} to {to.name} in your browser, one or many at once, without uploading them. Watari also converts maps to and from {others}."
 	path="/{pair.slug}/"
 	heading="{from.name} to {to.name}{pair.kind === 'skin' ? ' skins' : ''}"
 	intro="Convert {from.name} {pair.kind}s {keys} into {output.output} files for {to.name}."

@@ -6,7 +6,8 @@
 	const files: Record<Game, string> = {
 		osu: 'osu-mania.png',
 		quaver: 'quaver.png',
-		etterna: 'etterna.svg'
+		etterna: 'etterna.svg',
+		malody: 'malody.svg'
 	};
 </script>
 

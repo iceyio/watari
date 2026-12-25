@@ -7,6 +7,7 @@ import {
 	SKIN_KEYS,
 	type ConvertRequest,
 	type Game,
+	type SkinGame,
 	type SkinInfo,
 	type SkinRequest
 } from '../src/types.ts';
@@ -14,12 +15,11 @@ import { open, png, request, sets, unzip, zip } from './helpers.ts';
 import { NodePainter } from './raster.ts';
 import { osuSkin, quaverSkin } from './skins.ts';
 
-const games: Game[] = ['osu', 'quaver', 'etterna'];
-const directions = games.flatMap((from) =>
-	games.filter((to) => to !== from).map((to) => [from, to] as const)
-);
+const skinGames: SkinGame[] = ['osu', 'quaver', 'etterna'];
+const directions = <G extends Game>(games: G[]) =>
+	games.flatMap((from) => games.filter((to) => to !== from).map((to) => [from, to] as const));
 
-describe.each(directions)('a map from %s to %s', (from, to) => {
+describe.each(directions<Game>([...skinGames, 'malody']))('a map from %s to %s', (from, to) => {
 	/** The difficulties in the result, 4K first, and when their first notes come. */
 	async function convert(edits: Partial<ConvertRequest> = {}) {
 		const [session, { songs }] = await open(sets[from]);
@@ -74,6 +74,7 @@ describe.each(directions)('a map from %s to %s', (from, to) => {
 	});
 
 	test('background and banner', async () => {
+		const banners = to === 'quaver' || to === 'etterna';
 		const file = new Blob([png(256, 80)]);
 		const chosen = await convert({
 			// The extension is wrong, and both have the same name.
@@ -83,11 +84,11 @@ describe.each(directions)('a map from %s to %s', (from, to) => {
 		for (const chart of chosen.charts)
 			expect(chart).toMatchObject({
 				background: 'new_ one.png',
-				banner: to === 'osu' ? null : 'new_ one (2).png'
+				banner: banners ? 'new_ one (2).png' : null
 			});
 		const names = [...chosen.files.keys()].map((path) => path.split('/').at(-1));
 		expect(names).toContain('new_ one.png');
-		expect(names.includes('new_ one (2).png')).toBe(to !== 'osu');
+		expect(names.includes('new_ one (2).png')).toBe(banners);
 		// The one of the map is not needed any more.
 		expect(names).not.toContain('bg.jpg');
 
@@ -108,7 +109,7 @@ describe.each(directions)('a map from %s to %s', (from, to) => {
 	});
 });
 
-describe.each(directions)('a skin from %s to %s', (from, to) => {
+describe.each(directions(skinGames))('a skin from %s to %s', (from, to) => {
 	async function openSkin(name: string, file: Blob): Promise<[Session, SkinInfo]> {
 		const session = new Session(new Converter(), new NodePainter());
 		const { skins } = await session.open([{ path: name, file }]);
@@ -125,7 +126,7 @@ describe.each(directions)('a skin from %s to %s', (from, to) => {
 		return openSkin('a.zip', file);
 	}
 
-	const all = (skin: SkinInfo, target: Game): SkinRequest => {
+	const all = (skin: SkinInfo, target: SkinGame): SkinRequest => {
 		const { id, name, author, layouts } = skin;
 		return { skin: id, target, name, author, layouts, rhythm: 0 };
 	};

@@ -1,16 +1,19 @@
 import type { Colour, Tuning } from './skin/model.ts';
 
-export type Game = 'osu' | 'quaver' | 'etterna';
+export type Game = 'osu' | 'quaver' | 'etterna' | 'malody';
+/** The games with skins that Watari reads and writes. Of Malody it only converts maps. */
+export type SkinGame = Exclude<Game, 'malody'>;
 
 const UP_TO_TEN = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 /** The key counts Watari writes for a game. Etterna has no mode for the others. */
 export const MAP_KEYS: Record<Game, readonly number[]> = {
 	osu: UP_TO_TEN,
 	quaver: UP_TO_TEN,
-	etterna: [4, 5, 6, 7, 8]
+	etterna: [4, 5, 6, 7, 8],
+	malody: UP_TO_TEN
 };
 /** The key counts of the skins Watari writes for a game. */
-export const SKIN_KEYS: Record<Game, readonly number[]> = {
+export const SKIN_KEYS: Record<SkinGame, readonly number[]> = {
 	osu: UP_TO_TEN,
 	quaver: UP_TO_TEN,
 	etterna: [4, 7]
@@ -70,7 +73,7 @@ export interface Song {
 /** A skin that can be converted. */
 export interface SkinInfo {
 	id: number;
-	game: Game;
+	game: SkinGame;
 	folder: string;
 	name: string;
 	author: string;
@@ -81,7 +84,7 @@ export interface SkinInfo {
 
 export interface SkinRequest {
 	skin: number;
-	target: Game;
+	target: SkinGame;
 	name: string;
 	author: string;
 	/** The chosen key counts, with what the sliders say. */

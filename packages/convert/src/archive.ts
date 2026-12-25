@@ -38,7 +38,7 @@ export interface Listing {
 	skipped: Skipped[];
 }
 
-const ARCHIVES = new Set(['osz', 'qp', 'osk', 'qs', 'zip', 'smzip']);
+const ARCHIVES = new Set(['osz', 'qp', 'mcz', 'osk', 'qs', 'zip', 'smzip']);
 
 export async function isArchive(input: InputFile): Promise<boolean> {
 	if (ARCHIVES.has(extensionOf(input.path))) return true;
