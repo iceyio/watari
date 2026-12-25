@@ -10,6 +10,7 @@ import {
 } from './archive.ts';
 import { BatchFile } from './batch.ts';
 import { Names, extensionOf, folderOf, nameOf, safeName, safePath } from './paths.ts';
+import { Report } from './skin/folder.ts';
 import { CanvasPainter, checkSize, imageSize, type Painter } from './skin/image.ts';
 import { noteskinName } from './skin/etterna-write.ts';
 import { Skins } from './skin/index.ts';
@@ -371,8 +372,11 @@ export class Session {
 			const chart = song.charts.find((chart) => chart.id === id);
 			if (!chart) throw new InputError('This difficulty is not open.');
 			if (!MAP_KEYS[request.target].includes(chart.keys)) {
-				media.report.push(
-					item('dropped', name, `${NAMES[request.target]} has no mode with ${chart.keys} keys.`, id)
+				media.report.add(
+					'dropped',
+					name,
+					`${NAMES[request.target]} has no mode with ${chart.keys} keys.`,
+					id
 				);
 				continue;
 			}
@@ -413,11 +417,11 @@ export class Session {
 			});
 		}
 		if (charts.length === 0 && request.charts.length > 0) {
-			const keys = [...new Set(media.report.map(({ why }) => why))].join(' ');
+			const keys = [...new Set(media.report.items.map(({ why }) => why))].join(' ');
 			throw new InputError(`No difficulty is left. ${keys}`);
 		}
 		if (target === 'osu' && song.charts.some((chart) => chart.banner))
-			media.report.push(item('dropped', 'Banner', 'osu! maps have none.'));
+			media.report.add('dropped', 'Banner', 'osu! maps have none.');
 		const { title, titleOriginal, artist, artistOriginal, offsetMs, od, hp } = request;
 		const result: { files: Written[]; report: ReportItem[]; error?: string } = JSON.parse(
 			this.#converter.write(
@@ -445,7 +449,7 @@ export class Session {
 		return {
 			fileName: `${full}.${{ osu: 'osz', quaver: 'qp', etterna: 'zip' }[target]}`,
 			files,
-			report: [...media.report, ...result.report]
+			report: [...media.report.items, ...result.report]
 		};
 	}
 }
@@ -500,13 +504,12 @@ async function readPicture(input: InputFile) {
 class Media {
 	readonly files = new Map<string, Blob>();
 	readonly names = new Names();
-	readonly report: ReportItem[] = [];
+	readonly report = new Report();
 	#song: Song;
 	#folder: string;
 	#group: Group;
 	#game: Game;
 	#taken = new Map<Source, string | null>();
-	#said = new Set<string>();
 
 	constructor(song: Song, group: Group) {
 		this.#song = song;
@@ -539,12 +542,6 @@ class Media {
 			.sort((a, b) => (a.path.toLowerCase() < b.path.toLowerCase() ? -1 : 1));
 	}
 
-	#say(level: ReportItem['level'], what: string, why: string, chart: number | null = null): void {
-		const key = `${what}\0${why}\0${chart}`;
-		if (!this.#said.has(key)) this.report.push(item(level, what, why, chart));
-		this.#said.add(key);
-	}
-
 	/** Unpacks a file into the output and returns its name there, null if it is damaged. */
 	async #take(source: Source, what: string): Promise<string | null> {
 		const known = this.#taken.get(source);
@@ -556,7 +553,7 @@ class Media {
 			this.files.set(name, data);
 		} catch (error) {
 			if (!(error instanceof InputError)) throw error;
-			this.#say('dropped', `${what}: ${source.path}`, error.message);
+			this.report.add('dropped', `${what}: ${source.path}`, error.message);
 		}
 		this.#taken.set(source, name);
 		return name;
@@ -569,7 +566,7 @@ class Media {
 			// Etterna plays the first audio file of the folder. Elsewhere only a single one is sure.
 			if (this.#game === 'etterna' || files.length === 1) source = files[0];
 			if (source)
-				this.#say(
+				this.report.add(
 					'approximated',
 					`Audio: ${nameOf(source.path)}`,
 					chart.audio === ''
@@ -579,7 +576,7 @@ class Media {
 				);
 		}
 		if (!source) {
-			this.#say(
+			this.report.add(
 				'dropped',
 				'Audio',
 				chart.audio === ''
@@ -592,12 +589,12 @@ class Media {
 		const name = await this.#take(source, 'Audio');
 		if (name !== null) {
 			if (!['mp3', 'ogg'].includes(extensionOf(name)))
-				this.#say(
+				this.report.add(
 					'approximated',
 					`Audio: ${name}`,
 					'Copied as it is. Only MP3 and OGG are sure to play in every game.'
 				);
-			else this.#say('converted', `Audio: ${name}`, 'Copied unchanged.');
+			else this.report.add('converted', `Audio: ${name}`, 'Copied unchanged.');
 		}
 		return name;
 	}
@@ -612,7 +609,7 @@ class Media {
 		const source = this.#find(reference);
 		if (!source) {
 			if (!copy) return `${reference}\0`;
-			this.#say('dropped', what, `${reference} is missing from the files.`, chart);
+			this.report.add('dropped', what, `${reference} is missing from the files.`, chart);
 			return null;
 		}
 		if (!copy) {
@@ -620,7 +617,7 @@ class Media {
 			return known !== undefined ? known : `${source.path}\0`;
 		}
 		const name = await this.#take(source, what);
-		if (name !== null) this.#say('converted', `${what}: ${name}`, 'Copied unchanged.');
+		if (name !== null) this.report.add('converted', `${what}: ${name}`, 'Copied unchanged.');
 		return name;
 	}
 
@@ -633,13 +630,13 @@ class Media {
 		if (choice === null) {
 			const kind = what === 'Background' ? 'background' : 'banner';
 			if (this.#song.charts.some((chart) => chart[kind]))
-				this.#say('dropped', what, 'You removed it.');
+				this.report.add('dropped', what, 'You removed it.');
 			return null;
 		}
 		const { data, name } = await readPicture(choice);
 		const free = this.names.take(name);
 		this.files.set(free, data);
-		this.#say('converted', `${what}: ${free}`, 'You chose it for all difficulties.');
+		this.report.add('converted', `${what}: ${free}`, 'You chose it for all difficulties.');
 		return free;
 	}
 
