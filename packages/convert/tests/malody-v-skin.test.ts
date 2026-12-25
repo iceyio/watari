@@ -547,6 +547,25 @@ describe('choosing modules', () => {
 			expect([receptor.art.name, pressed.art.name]).toEqual(['key.png', 'key-down.png']);
 	});
 
+	test.each([2, 3])('keys on layer %d count where notes reach only some', async (layer) => {
+		// The second and the fourth start below the notes.
+		const keys = [-37.5, -12.5, 12.5, 37.5].flatMap((dx, i) =>
+			['key.png', 'key-down.png'].map((file, order) =>
+				vModule({
+					...{ on: order === 1 ? [[7, 0, 1]] : [] },
+					place: { pivot: 1, layer, dx, dy: i % 2 === 0 ? 2 : -5, dyu: 1, order },
+					image: { file, width: 25, height: 5, hu: 1 }
+				})
+			)
+		);
+		const { layout } = await reading(...keys);
+		expect(layout.receptorsOnTop).toBe(layer === 3);
+		for (const [i, { receptor, pressed }] of layout.columns.entries()) {
+			expect([receptor.art.name, pressed.art.name]).toEqual(['key.png', 'key-down.png']);
+			expect(receptor.bottom).toBeCloseTo(LINE + (i % 2 === 0 ? 3 : 10) * UNIT, 1);
+		}
+	});
+
 	test('the picture of a whole lane stays behind its receptor', async () => {
 		const lane = vModule({
 			place: { dx: -37.5, pivot: 7, dy: -30, dyu: 1 },

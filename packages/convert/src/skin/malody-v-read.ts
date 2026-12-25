@@ -574,8 +574,10 @@ class Reader {
 		// What notes touch when they should be hit. Many keys end below the line itself.
 		const touches = ({ box }: Shown, { y }: Box) =>
 			box.y <= y + noteHeight / 2 + 1 && box.y + box.height >= y - noteHeight / 2 - 1;
-		const keysOn = async (layer: number, reached: boolean) => {
-			const keys: (Shown | undefined)[] = [];
+		// What lies below the upper one becomes a part of the stage, which is behind it here too.
+		const upper = (found: Shown[]) => found.sort((a, b) => b.module.order - a.module.order)[0];
+		const keysOn = async (layer: number) => {
+			const keys: { reached: Shown | undefined; beneath: Shown | undefined }[] = [];
 			for (const [i, column] of this.#columns.entries()) {
 				const found = await over(
 					i + 1,
@@ -583,36 +585,31 @@ class Reader {
 						module.layer === layer && type !== FILL && triggers.length === 0
 				);
 				// One that starts below the notes is a key if it has a pressed one over it.
-				const pressed = reached
-					? []
-					: await over(i + 1, (module) => module.layer === layer && shows(module, PRESSED));
-				const fitting = found.filter((shown) => {
-					if (reached) return touches(shown, column);
-					const end = shown.box.y + shown.box.height;
-					const isCovered = pressed.some(
-						({ box }) => box.y < end && box.y + box.height > shown.box.y
+				const pressed = await over(
+					i + 1,
+					(module) => module.layer === layer && shows(module, PRESSED)
+				);
+				const beneath = found.filter(({ box }) => {
+					const end = box.y + box.height;
+					return (
+						end < column.y &&
+						pressed.some((on) => on.box.y < end && on.box.y + on.box.height > box.y)
 					);
-					return end < column.y && isCovered;
 				});
-				// What lies below the upper one becomes a part of the stage, which is behind it here too.
-				keys.push(fitting.sort((a, b) => b.module.order - a.module.order)[0]);
+				keys.push({
+					reached: upper(found.filter((shown) => touches(shown, column))),
+					beneath: upper(beneath)
+				});
 			}
-			return keys;
+			return { layer, keys };
 		};
-		let layer = 2;
-		let keys: (Shown | undefined)[] = [];
-		// Those that notes reach come first, on either layer.
-		for (const [on, reached] of [
-			[2, true],
-			[3, true],
-			[2, false],
-			[3, false]
-		] as const) {
-			keys = await keysOn(on, reached);
-			if (!keys.some(Boolean)) continue;
-			layer = on;
-			break;
-		}
+		// One layer for all columns. That of keys that notes reach comes first.
+		const layers = [await keysOn(2), await keysOn(3)] as const;
+		const { layer, keys: found } =
+			layers.find(({ keys }) => keys.some(({ reached }) => reached)) ??
+			layers.find(({ keys }) => keys.some(({ beneath }) => beneath)) ??
+			layers[0];
+		const keys = found.map(({ reached, beneath }) => reached ?? beneath);
 		layout.receptorsOnTop = layer === 3;
 
 		const lights = new Set<string>();
