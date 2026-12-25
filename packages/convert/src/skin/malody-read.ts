@@ -4,8 +4,26 @@ import { nameOf } from '../paths.ts';
 import { InputError } from '../types.ts';
 import { parsePlist, type Frame } from './atlas.ts';
 import { MOST_FRAMES, reportUnused, type Folder, type Report } from './folder.ts';
-import { checkSize, drawn, shrink, stretched, type Layer } from './image.ts';
+import { checkSize, drawn, stretched, type Layer } from './image.ts';
 import { plain } from './ini.ts';
+import {
+	COMBO,
+	decorate,
+	fromTop,
+	GRADES,
+	hexColour,
+	JUDGEMENTS,
+	lightAll,
+	NOTHING,
+	onColumn,
+	posed,
+	sliced,
+	stack,
+	WHITE,
+	withSigns,
+	type Box,
+	type Decoration
+} from './malody-stage.ts';
 import {
 	mapSome,
 	SCREEN_WIDTH,
@@ -16,7 +34,6 @@ import {
 	type Digits,
 	type Layout,
 	type Placed,
-	type Rank,
 	type Skin,
 	type Some,
 	type Strip
@@ -26,33 +43,6 @@ import { parseMui, TO_UNITS, type Mui, type MuiNode, type Point } from './mui.ts
 const SCRIPT = /^script-key-(\d+)k\.mui$/;
 /** Notes are drawn at this level. */
 const NOTES = 10;
-/** Pictures made of several nodes have the pixels of a screen this high. */
-const SHARP = 1080 / 768;
-/** A picture across the stage that is no higher than this, and as near to the hit line, belongs to it. */
-const THIN = 64;
-const WHITE: Colour = [255, 255, 255, 255];
-const NOTHING: Colour = [0, 0, 0, 0];
-/** Places of the combo and the judgements in osu!, for a skin that has none. */
-const COMBO = 178;
-const JUDGEMENTS = 480;
-/** Malody has four judgements: Best, Cool, Good and Miss. */
-const GRADES: [Rank, grade: number][] = [
-	['marvellous', 0],
-	['perfect', 0],
-	['great', 1],
-	['good', 2],
-	['okay', 2],
-	['miss', 3]
-];
-
-/** In units, from the left and from the bottom of the screen. */
-interface Box {
-	x: number;
-	y: number;
-	width: number;
-	height: number;
-}
-
 /** The box of a node, and the point that it is placed by and turns around. */
 interface Pivoted extends Box {
 	pivot: Point;
@@ -270,10 +260,7 @@ function visible(node: MuiNode): number {
 }
 
 function colourOf(node: MuiNode): Colour | null {
-	const hex = /^#?([\da-f]{6})$/i.exec(node.get('color') ?? '')?.[1];
-	if (hex === undefined) return null;
-	const value = parseInt(hex, 16);
-	return [value >> 16, (value >> 8) & 255, value & 255, 255];
+	return hexColour(node.get('color') ?? '');
 }
 
 /** Whether a node shows its picture in another way than it is. */
@@ -304,14 +291,6 @@ function middleOf(node: MuiNode, art: Art): Art {
 	const height = Math.max(1, Math.round(end - start));
 	const layers = [{ art, x: 0, y: -start, width, height: art.height }];
 	return { name, width, height, density: 1, parts: { width, height, layers } };
-}
-
-/** Lies on its place in a picture of the whole screen or of a part of it. */
-interface Decoration {
-	node: MuiNode;
-	box: Box;
-	z: number;
-	art: Art;
 }
 
 class Reader {
@@ -359,50 +338,20 @@ class Reader {
 
 	/** The picture as the node shows it: turned over, turned around its anchor, coloured and see-through. */
 	#posed(node: MuiNode, art: Art, own: Pivoted): { art: Art; box: Box } {
-		const degrees = Math.trunc(node.number('rotate', 0)) % 360;
-		const flip = node.number('flip', -1);
-		const alpha = visible(node);
-		// A colour of its own has it already, and white changes nothing.
-		const colour = art.shape ? null : colourOf(node);
-		const tint = colour?.some((part) => part !== 255) ? colour : null;
 		if (node.number('blend', 0) !== 0 && !node.name.startsWith('hit-'))
 			this.#say(
 				'approximated',
 				'Pictures that glow',
 				'Malody adds their light to what is behind them. Here they cover it.'
 			);
-		if (!degrees && flip !== 0 && flip !== 1 && alpha === 1 && !tint) return { art, box: own };
-		const { pivot } = own;
-		const angle = (degrees * Math.PI) / 180;
-		const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
-		const [dx, dy] = [own.x + own.width / 2 - pivot.x, own.y + own.height / 2 - pivot.y];
-		const width = Math.abs(own.width * cos) + Math.abs(own.height * sin);
-		const height = Math.abs(own.width * sin) + Math.abs(own.height * cos);
-		const box = {
-			x: pivot.x + dx * cos + dy * sin - width / 2,
-			y: pivot.y + dy * cos - dx * sin - height / 2,
-			width,
-			height
-		};
-		const fine = Math.min(8, Math.max(art.width / own.width, SHARP));
-		const scale = fine * shrink(width * fine, height * fine);
-		const [w, h] = [width, height].map((side) => Math.max(1, Math.round(side * scale))) as [
-			number,
-			number
-		];
-		// Art is turned over after its turn, a node before.
-		const turn = flip === 0 ? 180 - degrees : flip === 1 ? -degrees : degrees;
-		const layer: Layer = {
-			art: { ...art, turn: (turn + 360) % 360, flip: flip === 0 || flip === 1 },
-			x: (w - own.width * scale) / 2,
-			y: (h - own.height * scale) / 2,
-			width: own.width * scale,
-			height: own.height * scale,
-			alpha,
-			...(tint ? { tint } : {})
-		};
-		const parts = { width: w, height: h, layers: [layer] };
-		return { art: { name: art.name, width: w, height: h, density: 1, parts }, box };
+		const flip = node.number('flip', -1);
+		return posed(art, own, own.pivot, {
+			degrees: Math.trunc(node.number('rotate', 0)) % 360,
+			flipX: flip === 0,
+			flipY: flip === 1,
+			alpha: visible(node),
+			tint: colourOf(node)
+		});
 	}
 
 	/** Malody tilts its notes, and what has a level from 1 to 98. */
@@ -435,15 +384,9 @@ class Reader {
 		return scale > 0.2 && scale < 5 && Math.abs(seen) < 2000 ? { y: seen, scale } : { y, scale: 1 };
 	}
 
-	/** Heights from the top, as if notes fell down. */
-	#place(box: Box): { bottom: number; middle: number } {
-		const bottom = this.#up ? box.y + box.height : 768 - box.y;
-		return { bottom, middle: bottom - box.height / 2 };
-	}
-
 	/** The middle of something that is no part of the columns. */
 	#middle(node: MuiNode, box: Box): { y: number; scale: number } {
-		if (!this.#tilted(node)) return { y: this.#place(box).middle, scale: 1 };
+		if (!this.#tilted(node)) return { y: fromTop(box, this.#up).middle, scale: 1 };
 		const { y, scale } = this.#seen(box.y + box.height / 2);
 		return { y: this.#up ? y : 768 - y, scale };
 	}
@@ -568,16 +511,7 @@ class Reader {
 		if (combo) {
 			const box = this.#box(combo, null, 0, 'pos', 'fsize');
 			layout.comboY = this.#middle(combo, box).y;
-			const apart = burst ? (burst.height + box.height) / 2 : 0;
-			const beside = burst && Math.abs(middle(burst) - middle(box)) > apart;
-			if (beside && Math.abs(layout.comboY - layout.judgementY) < apart) {
-				layout.comboY = layout.judgementY - apart;
-				this.#say(
-					'approximated',
-					'Combo position',
-					'The skin has it beside the judgement. The other games have both in the middle, so it is above.'
-				);
-			}
+			if (burst) stack(layout, burst, box, this.#report);
 		}
 		this.#leftOver();
 		return layout;
@@ -645,33 +579,6 @@ class Reader {
 		};
 	}
 
-	/** A picture on the column, cut to its width. */
-	#onColumn(art: Art, box: Box, column: Box): Placed {
-		const { bottom } = this.#place(box);
-		const same = Math.abs(box.x - column.x) < 0.5 && Math.abs(box.width - column.width) < 0.5;
-		const turned = this.#up ? { flip: true } : {};
-		if (same) return { art: { ...art, ...turned }, height: box.height, bottom };
-		const wish = Math.min(8, art.width / box.width);
-		const scale = wish * shrink(column.width * wish, box.height * wish);
-		const [width, height] = [column.width * scale, box.height * scale].map((side) =>
-			Math.max(1, Math.round(side))
-		) as [number, number];
-		const layer = { art, x: (box.x - column.x) * scale, y: 0, width: box.width * scale, height };
-		const { name } = art;
-		return {
-			art: {
-				name,
-				width,
-				height,
-				density: 1,
-				parts: { width, height, layers: [layer] },
-				...turned
-			},
-			height: box.height,
-			bottom
-		};
-	}
-
 	async #receptor(
 		n: number,
 		column: Box,
@@ -705,7 +612,7 @@ class Reader {
 				'Receptors',
 				'Some are wider than their column. The other games keep them inside, so their sides are cut off.'
 			);
-		const place = (art: Art) => this.#onColumn(this.#posed(node, art, own).art, box, column);
+		const place = (art: Art) => onColumn(this.#posed(node, art, own).art, box, column, this.#up);
 		const receptor = up ? place(up) : { ...place(art), art: none().art };
 		return { receptor, pressed: down ? place(down) : receptor };
 	}
@@ -725,7 +632,7 @@ class Reader {
 			own.light = WHITE;
 			const { art, box: posed } = this.#posed(node, frames[0], this.#box(node, frames[0]));
 			const box = this.#tilted(node) ? this.#straight(posed) : posed;
-			layout.light ??= this.#onColumn(art, box, column);
+			layout.light ??= onColumn(art, box, column, this.#up);
 		}
 		if (names.size > 1)
 			this.#say(
@@ -765,7 +672,7 @@ class Reader {
 				layout[kind] = { frames, ms };
 				layout.glow = {
 					x: box.x + box.width / 2 - (column.x + column.width / 2),
-					y: this.#place(box).middle - layout.hitY
+					y: fromTop(box, this.#up).middle - layout.hitY
 				};
 			}
 			if (node.get('frame3'))
@@ -775,18 +682,7 @@ class Reader {
 					'The other games have no picture for it.'
 				);
 		}
-		for (const scale of ['tapScale', 'holdScale'] as const) {
-			const some = layout.columns.find((column) => column[scale] > 0)?.[scale];
-			for (const column of layout.columns)
-				if (some !== undefined && column[scale] === 0) {
-					column[scale] = some;
-					this.#say(
-						'approximated',
-						'Hit lighting of some columns',
-						'The skin has none there. The other games have one picture for all columns, so all light up.'
-					);
-				}
-		}
+		lightAll(layout, this.#report);
 		if (differ.size > 2)
 			this.#say(
 				'approximated',
@@ -816,104 +712,25 @@ class Reader {
 		const own = this.#box(node, art, type === 2 ? 0 : 4);
 		const posed = this.#posed(node, type === 4 ? this.#sliced(node, art, own) : art, own);
 		const box = this.#tilted(node) ? this.#straight(posed.box) : posed.box;
-		return { node, box, z: node.number('zindex', 0), art: posed.art };
+		const z = node.number('zindex', 0);
+		return { box, z, art: posed.art, inFront: z >= NOTES };
 	}
 
 	/** A picture whose middle is stretched while its sides keep their size. */
 	#sliced(node: MuiNode, art: Art, box: Box): Art {
 		const [start = NaN, end = NaN] = partOf(node);
-		if (!art.file || !(start >= 0 && start < end && end <= art.width)) return art;
-		if (node.number('type2', 0) !== 0 || box.width <= 0 || box.height <= 0) return art;
-		const scale = SHARP * shrink(box.width * SHARP, box.height * SHARP);
-		const [width, height] = [box.width, box.height].map((side) =>
-			Math.max(1, Math.round(side * scale))
-		) as [number, number];
-		const side = (pixels: number) => Math.min(width / 2, pixels * TO_UNITS * scale);
-		const [left, right] = [side(start), side(art.width - end)];
-		const piece = (from: number, to: number, x: number, across: number): Layer[] => {
-			if (to - from < 1 || across <= 0) return [];
-			const crop = { x: (art.crop?.x ?? 0) + from, y: art.crop?.y ?? 0 };
-			return [{ art: { ...art, width: to - from, crop }, x, y: 0, width: across, height }];
-		};
-		const layers = [
-			...piece(0, start, 0, left),
-			...piece(start, end, left, width - left - right),
-			...piece(end, art.width, width - right, right)
-		];
-		return { name: art.name, width, height, density: 1, parts: { width, height, layers } };
+		if (node.number('type2', 0) !== 0) return art;
+		return sliced(art, box, [start, 0, art.width - end, 0], TO_UNITS);
 	}
 
-	/** Everything the skin draws around the notes, as one picture for each place the other games have. */
+	/** Everything the skin draws around the notes. */
 	async #stage(layout: Layout, left: number): Promise<void> {
-		const right = left + stageWidth(layout);
 		const all: Decoration[] = [];
 		for (const node of this.#mui.nodes.values()) {
-			if (!node.name.startsWith('_')) continue;
-			const found = await this.#decoration(node);
-			if (found && found.box.width > 0 && found.box.height > 0) all.push(found);
+			const found = node.name.startsWith('_') && (await this.#decoration(node));
+			if (found) all.push(found);
 		}
-		all.sort((a, b) => a.z - b.z);
-
-		const behind: Decoration[] = [];
-		const line: Decoration[] = [];
-		for (const item of all) {
-			const { box, z } = item;
-			const covered = Math.min(right, box.x + box.width) - Math.max(left, box.x);
-			if (covered <= 0.5) continue;
-			const { bottom, middle } = this.#place(box);
-			const thin = box.height <= THIN && Math.abs(middle - layout.hitY) <= THIN;
-			if (thin && covered >= (right - left) * 0.8) line.push(item);
-			else {
-				behind.push(item);
-				// Below the hit line there are no notes that it could cover.
-				if (z >= NOTES && bottom - box.height < layout.hitY - 2)
-					this.#say(
-						'approximated',
-						'Pictures in front of the notes',
-						'The other games have no place for them, so they are behind the notes.'
-					);
-			}
-		}
-		const paint = (what: string, area: Box, items: Decoration[]): Art | null => {
-			const sharp = SHARP * shrink(area.width * SHARP, area.height * SHARP);
-			const layers = items
-				.filter(({ box }) => box.x < area.x + area.width - 0.5 && box.x + box.width > area.x + 0.5)
-				.map(({ box, art }) => ({
-					art,
-					x: (box.x - area.x) * sharp,
-					y: (area.y + area.height - box.y - box.height) * sharp,
-					width: box.width * sharp,
-					height: box.height * sharp
-				}));
-			if (layers.length === 0) return null;
-			const [width, height] = [area.width * sharp, area.height * sharp].map((side) =>
-				Math.max(1, Math.round(side))
-			) as [number, number];
-			const name = `${this.#keys}K ${what}`;
-			return { name, width, height, density: 1, parts: { width, height, layers } };
-		};
-		const art = paint('stage', { x: left, y: 0, width: right - left, height: 768 }, behind);
-		if (art) layout.backdrop = { art, alpha: 1 };
-		for (const [side, reaches] of [
-			['left', (box: Box) => left - Math.max(0, box.x)],
-			['right', (box: Box) => Math.min(SCREEN_WIDTH, box.x + box.width) - right]
-		] as const) {
-			const width = Math.max(0, ...all.map(({ box }) => reaches(box)));
-			if (width < 1) continue;
-			const x = side === 'left' ? left - width : right;
-			const border = paint(side, { x, y: 0, width, height: 768 }, all);
-			if (border) layout[side] = { art: border, width };
-		}
-		if (line.length > 0) {
-			const y = Math.min(...line.map(({ box }) => box.y));
-			const height = Math.max(...line.map(({ box }) => box.y + box.height)) - y;
-			const area = { x: left, y, width: right - left, height };
-			const hint = paint('hit line', area, line);
-			if (hint) {
-				const turned = this.#up ? { ...hint, flip: true } : hint;
-				layout.hint = { art: turned, height, y: this.#place(area).middle - layout.hitY };
-			}
-		}
+		decorate(layout, left, all, this.#report);
 	}
 
 	#motion(): void {
@@ -1009,14 +826,7 @@ class Reader {
 		}
 		const combo = await this.#digits(nodes.get('score-combo'));
 		const accuracy = await this.#digits(nodes.get('score-acc'));
-		const score = (await this.#digits(nodes.get('score-score'))) ?? accuracy;
-		if (score && accuracy && score !== accuracy) {
-			const factor = (score.glyphs.get('0')?.height ?? 1) / (accuracy.glyphs.get('0')?.height ?? 1);
-			for (const name of ['percent', 'dot']) {
-				const glyph = accuracy.glyphs.get(name);
-				if (glyph) score.glyphs.set(name, { ...glyph, height: glyph.height * factor });
-			}
-		}
+		const score = withSigns(await this.#digits(nodes.get('score-score')), accuracy);
 		return { judgements, combo, score };
 	}
 
