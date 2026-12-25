@@ -486,10 +486,10 @@ export const pairs: Pair[] = [
 		kept: [
 			'Notes, holds, keys, column lights, hit lighting, judgements and digits of the Key mode, 1K to 10K.',
 			'Hit position, column widths and spacing, judgement and combo position, worked out from the layout.',
-			'Upscroll, and pictures packed into an atlas (.plist).'
+			'From .msz files also upscroll, and pictures packed into an atlas (.plist).'
 		],
 		lost: [
-			'Tilted and fanned stages. They stand straight, as wide as they are at the hit line.',
+			'Tilted and fanned stages. They stand straight, as wide as they are at the hit line. Pictures behind a tilted stage of a .msp file are left out.',
 			'Moving pictures of the stage, videos, texts and the health bar.',
 			'The picture behind the notes. osu! takes a colour there, so it gets the mean colour.',
 			'Two of six judgements. Malody has four, so Best and Good are each used twice.',
@@ -514,7 +514,7 @@ export const pairs: Pair[] = [
 		],
 		lost: [
 			'Columns of different widths. Quaver has one width for all, so they get the mean.',
-			'Tilted and fanned stages. They stand straight, as wide as they are at the hit line.',
+			'Tilted and fanned stages. They stand straight, as wide as they are at the hit line. Pictures behind a tilted stage of a .msp file are left out.',
 			'Upscroll, which is a setting of the player in Quaver.',
 			'Motion, videos, texts and the health bar. Pictures in front of the notes go behind them.',
 			'What a skin for Malody V does by a script. Only sizes and places that it sets at the start are read from its text, if they can be worked out.'
@@ -522,7 +522,7 @@ export const pairs: Pair[] = [
 		more: [
 			{
 				heading: 'Why does a key count say that it is left out?',
-				text: 'Malody can send notes from any side of the screen. Quaver has straight columns only, so layouts with notes from several directions are not converted. The other key counts of the skin still are.'
+				text: 'A skin for Malody 4.3.7 can send notes from any side of the screen. Quaver has straight columns only, so layouts with notes from several directions are not converted. The other key counts of the skin still are.'
 			},
 			{
 				heading: 'Can I convert several .msp files at once?',
@@ -553,21 +553,21 @@ export const pairs: Pair[] = [
 		from: 'osu',
 		to: 'malody',
 		kept: [
-			'Notes, holds, keys, stage, column lights, hit lighting and digits, for every key count of the skin.',
-			'Hit position, column widths and spacing, judgement and combo position, worked out from what osu! shows.',
-			'Animated judgements and lighting. For 4.3.7 also upscroll, and the hit and miss sounds.'
+			'Notes, holds, keys, stage, column lights, hit lighting and digits for 1K to 10K, in Malody V from 4K.',
+			'Hit position, column width, judgement and combo position, worked out from what osu! shows.',
+			'Animated judgements and lighting. For 4.3.7 also upscroll, the spacing of columns, and the hit and miss sounds.'
 		],
 		lost: [
 			'The judgements 300 and 50. Malody has four, which get the pictures of 300g, 200, 100 and miss.',
 			'Animated notes and holds stand still.',
 			'Cursor, pause screen, health bar, grades, menus and the other osu! modes.',
 			'Pictures the skin does not have. osu! fills them in with its own, which may not be copied.',
-			'For Malody V also 1K to 3K, the space between columns, and different widths of columns, which all get the average.'
+			'For Malody V also 1K to 3K, the sounds, and the space between columns, which all get the average width. A stage at the side moves to the middle, and notes always fall down.'
 		],
 		more: [
 			{
-				heading: 'Does it work in Malody V?',
-				text: 'Choose V as the Malody version, and you get a .msp file for each key count. Nobody has tried one in the game yet, so some sizes and places may be off. The .msz file is only for 4.3.7.'
+				heading: 'Is there a file for Malody V?',
+				text: 'Yes, if you choose V as the Malody version. You get a .msp file for each key count. The .msz file is only for 4.3.7.'
 			}
 		]
 	},
@@ -577,7 +577,7 @@ export const pairs: Pair[] = [
 		from: 'quaver',
 		to: 'malody',
 		kept: [
-			'Notes, holds, receptors, stage, hit lighting, judgements and digits for 1K to 10K.',
+			'Notes, holds, receptors, stage, hit lighting, judgements and digits for 1K to 10K, in Malody V from 4K.',
 			'The colours of the column lights, painted into their pictures.',
 			'Arrows turned by column, note sheets and images shared between key counts.'
 		],
@@ -591,7 +591,7 @@ export const pairs: Pair[] = [
 		more: [
 			{
 				heading: 'Is there a file for Malody V?',
-				text: 'Yes, if you choose V as the Malody version. A skin for it has one key count, so 4K and 7K become two .msp files in one .zip. Nobody has tried them in the game yet.'
+				text: 'Yes, if you choose V as the Malody version. A skin for it has one key count, so 4K and 7K become two .msp files in one .zip.'
 			}
 		]
 	},
@@ -613,8 +613,8 @@ export const pairs: Pair[] = [
 		],
 		more: [
 			{
-				heading: 'Which Malody version do I choose?',
-				text: 'The one you play. A skin for V has one key count, so a noteskin for 4K and 7K becomes two .msp files, and one .msz file for 4.3.7. Nobody has tried the .msp files in the game yet.'
+				heading: 'Is there a file for Malody V?',
+				text: 'Yes, if you choose V as the Malody version. A noteskin for 4K and 7K becomes two .msp files then, and one .msz file for 4.3.7.'
 			}
 		]
 	}
