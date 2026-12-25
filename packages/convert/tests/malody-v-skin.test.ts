@@ -288,7 +288,7 @@ describe('choosing modules', () => {
 		});
 		expect(names(layout)).toEqual(['head.png', 'note.png', 'note.png', 'note.png']);
 		// Pictures of modules that are not used are not missed.
-		expect(said).not.toContain('Picture none.png');
+		expect(said).not.toContain('Missing pictures');
 	});
 
 	test.each<[string, [number, number, number], boolean]>([
@@ -409,6 +409,53 @@ describe('choosing modules', () => {
 			expect(said).toContain(what);
 	});
 
+	test('hold bodies that are named as frames', async () => {
+		const files = { 'b-0.png': png(20, 10, RED), 'b-1.png': png(20, 10, BLUE) };
+		const hold = (base: string) =>
+			vModule({ usage: 1, type: 6, notes: [{ file: 'head.png' }, { filebase: base, frames: 2 }] });
+		const { layout, said } = await read({ modules: withNotes(hold('b-')) }, files);
+		expect(layout.columns[0]!.body.frames.map(({ name }) => name)).toEqual(['b-0.png', 'b-1.png']);
+		expect(said).not.toContain('Hold bodies');
+		expect((await reading(hold('none-'))).said).toContain('Hold bodies');
+	});
+
+	test('pictures of the game itself are reported, with what stands in for them', async () => {
+		const res = { res: 3 };
+		const own = await read({
+			modules: [
+				vNote(1, res),
+				vModule({ usage: 1, type: 6, notes: [{ file: 'head.png' }, res, res] }),
+				...[2, 3, 4].map((n) => vNote(n, { file: 'note.png' }))
+			]
+		});
+		expect(own.layout.columns[0]!.note[0].frames[0].shape).toBe('bar');
+		expect(own.why('Notes')).toContain('plain one');
+		expect(own.why('Hold bodies')).toContain('stay empty');
+		expect(own.why('Hold ends')).toContain('without one');
+		const head = await reading(vModule({ usage: 1, type: 6, notes: [res] }));
+		expect(head.layout.columns[0]!.head[0].frames[0].name).toBe('note.png');
+		expect(head.why('Hold heads')).toContain('note');
+		const judge = await reading(vModule({ type: 4800, items: [{ file: 'judge-0.png' }, res] }));
+		expect([...judge.skin.judgements.keys()]).toEqual(['marvellous', 'perfect']);
+		expect(judge.why('Judgements of Malody')).toContain('their own');
+		const digits = await reading(vModule({ type: 5003, number: { text: '{combo}' } }));
+		expect(digits.skin.combo).toBeNull();
+		expect(digits.why('Digits of Malody')).toContain('their own');
+		expect(digits.said).not.toContain('Missing pictures');
+		for (const module of [
+			{ image: { ...res, height: 6 } },
+			{ type: 5002, on: [[7, 0, 1]], image: res },
+			{ type: 5002, on: [[15, 0, 1]], image: res }
+		] as Parameters<typeof vModule>[0][]) {
+			const { said, why } = await reading(vModule(module));
+			expect(said).not.toContain('Missing pictures');
+			expect(why('Pictures of Malody')).toContain('stay empty');
+		}
+		// Nobody sees these.
+		const hidden = await reading(vModule({ place: { alpha: 0 }, image: res }));
+		expect(hidden.said).not.toContain('Pictures of Malody');
+	});
+
 	test('receptors on layer 3 lie over the notes, if there are none on layer 2', async () => {
 		const over = await reading(key(1, 'key', 3, 14), key(1, 'key-down', 3, 14, true));
 		expect(over.layout.receptorsOnTop).toBe(true);
@@ -471,7 +518,7 @@ describe('choosing modules', () => {
 			})
 		);
 		expect(said).toContain('Other pictures of pressed keys');
-		expect(said).not.toContain('Picture none.png');
+		expect(said).not.toContain('Missing pictures');
 	});
 
 	test('keys that fade after they are let go are reported', async () => {
@@ -675,7 +722,7 @@ describe('choosing modules', () => {
 		expect(layout.backdrop).toBeNull();
 		expect(layout.left).toBeNull();
 		expect(said).toContain('Pictures behind the tilted stage');
-		expect(said).not.toContain('Picture none.png');
+		expect(said).not.toContain('Missing pictures');
 	});
 
 	test.each<[string, Parameters<typeof vModule>[0]]>([
@@ -699,9 +746,9 @@ describe('choosing modules', () => {
 		],
 		// Wider than a column.
 		['Receptors', { place: { dx: -37.5 }, image: { file: 'key.png', width: 30, height: 9 } }],
-		['Picture none.png', { image: { file: 'none.png' } }],
+		['Missing pictures', { image: { file: 'none.png' } }],
 		[
-			'Picture none-0.png',
+			'Missing pictures',
 			{ type: 5002, on: [[15, 0, 1]], image: { filebase: 'none-', frames: 9, file: 'none-0.png' } }
 		]
 	])('%s: %j is reported with the key count', async (what, module) => {
@@ -729,6 +776,8 @@ describe('choosing modules', () => {
 	test('what the skin leaves to the game is reported', async () => {
 		const { why } = await read({ modules: withNotes(), disabled: [1, 2, 3, 5, 11, 12, 13] });
 		expect(why('Parts that Malody draws')).toContain('(judgements, combo)');
+		const accuracy = await read({ modules: withNotes(), disabled: [3, 4, 8, 11, 12, 13] });
+		expect(accuracy.why('Parts that Malody draws')).toContain('(accuracy)');
 		// It has pictures of its own for all of them.
 		expect((await read({ disabled: [] })).said).not.toContain('Parts that Malody draws');
 	});
@@ -863,7 +912,7 @@ describe('finding', () => {
 			const { file, report } = await session.convertSkin({
 				...{ skin: id, target, name, author, layouts, rhythm: 0 }
 			});
-			expect(report.filter(({ what }) => what.startsWith('Picture '))).toEqual([]);
+			expect(report.filter(({ what }) => what === 'Missing pictures')).toEqual([]);
 			const [, again] = await open(file, 'x.zip');
 			expect(again.skins.map(({ game }) => game)).toEqual([target]);
 		}
@@ -908,10 +957,10 @@ describe('finding', () => {
 			vNote(1, { file: 'none.png' }),
 			vModule({ place: { layer: 1 }, image: { file: '背景.PNG' } })
 		];
-		const { layout, said } = await read({ modules }, { '背景.png': png(10, 10, RED) });
+		const { layout, said, why } = await read({ modules }, { '背景.png': png(10, 10, RED) });
 		expect(layout.columns[0]!.note[0].frames[0].shape).toBe('bar');
-		expect(said).toEqual(expect.arrayContaining(['Picture none.png', 'Notes']));
-		expect(said).not.toContain('Picture 背景.PNG');
+		expect(said).toEqual(expect.arrayContaining(['Missing pictures', 'Notes']));
+		expect(why('Missing pictures')).toContain('(none.png)');
 		expect(layout.backdrop!.art.parts!.layers[0]!.art.name).toBe('背景.png');
 	});
 });
@@ -960,8 +1009,72 @@ describe('hostile files', () => {
 		const { report } = await session.convertSkin({
 			...{ skin: id, target: 'osu', name, author, layouts, rhythm: 0 }
 		});
-		expect(report.map(({ what }) => what)).toContain('Picture ../secret.png');
+		expect(report.find(({ what }) => what === 'Missing pictures')?.why).toContain('../secret.png');
 		expect(report.find(({ what }) => what === 'Script')?.why).toContain('does not have it');
+	});
+
+	const ten = Array.from({ length: 10 }, (_, i) => vNote(i + 1, { file: 'note.png' }));
+
+	test.each([
+		['with different names', (i: number) => `x${i}-`],
+		['with one name', () => 'x-']
+	])('thousands of animations without pictures, %s, cost little', async (_, base) => {
+		let lookups = 0;
+		class Counted extends Folder {
+			override has(path: string) {
+				lookups++;
+				return super.has(path);
+			}
+			override art(path: string) {
+				lookups++;
+				return super.art(path);
+			}
+		}
+		// As few fields as possible, for as many modules as possible.
+		const modules = Array.from({ length: 5900 }, (_, i) =>
+			write.message(3, [
+				write.int(2, 5002),
+				// Any kind of hit.
+				write.message(5, [write.int(1, 15), write.int(2, 2)]),
+				write.message(6, [write.int(7, 3), write.int(15, 1)]),
+				write.message(7, [write.int(3, 1e9), write.text(11, base(i))])
+			])
+		);
+		const asm = new Blob([vAsm({ keys: 10, modules: [...ten, ...modules] })]);
+		const report = new Report();
+		const source = { path: 'info.asm', size: asm.size, read: async () => asm };
+		expect(await readMalodyV(new Counted([source], '', report), report)).toBeTypeOf('object');
+		expect(lookups).toBeLessThan(25_000);
+		expect(report.items.length).toBeLessThan(20);
+		const missing = report.items.find(({ what }) => what === 'Missing pictures');
+		expect(missing?.why).toContain('note.png');
+	});
+
+	test('a name of a megabyte is not looked up in full for every frame', async () => {
+		let longest = 0;
+		class Measured extends Folder {
+			override has(path: string) {
+				longest = Math.max(longest, path.length);
+				return super.has(path);
+			}
+		}
+		const image = { filebase: 'x/'.repeat(500_000), frames: 240 };
+		const module = vModule({ type: 5002, on: [[15, 0, 1]], place: { anchorNote: 1 }, image });
+		const asm = new Blob([vAsm({ modules: withNotes(module) })]);
+		const report = new Report();
+		const source = { path: 'info.asm', size: asm.size, read: async () => asm };
+		expect(await readMalodyV(new Measured([source], '', report), report)).toBeTypeOf('object');
+		expect(longest).toBeLessThan(1100);
+		expect(report.items.map(({ what }) => what)).toContain('Missing pictures');
+	});
+
+	test('thousands of pictures in every column do not all get into the stage', async () => {
+		const place = { layer: 4, anchorNote: 1 };
+		const module = vModule({ place, image: { file: 'key.png' } });
+		const many = Array<Field>(3000).fill(module);
+		const { layout, why } = await read({ keys: 10, modules: [...ten, ...many] });
+		expect(layout.backdrop!.art.parts!.layers).toHaveLength(1000);
+		expect(why('Other pictures of the stage')).toContain('1000');
 	});
 
 	test('a billion frames are cut', async () => {

@@ -333,7 +333,7 @@ const FIELDS = {
 		...{ dx: 11, dy: 12, dxu: 13, dyu: 14, anchorNote: 15 }
 	},
 	image: {
-		...{ file: 1, frames: 3, fps: 4, width: 6, height: 7, flipx: 8, flipy: 9, slice: 10 },
+		...{ file: 1, res: 2, frames: 3, fps: 4, width: 6, height: 7, flipx: 8, flipy: 9, slice: 10 },
 		...{ filebase: 11, filestart: 12, color: 15, wu: 17, hu: 18, blend: 19 }
 	},
 	number: { file: 1, text: 2, height: 3, padding: 4, filebase: 5, filestart: 6 },

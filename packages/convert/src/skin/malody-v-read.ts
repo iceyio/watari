@@ -2,8 +2,7 @@
  * Skins for the Key mode of Malody V, one key count each. Their layout is a list of modules in
  * `info.asm`. Lengths here are in units of the model unless they say otherwise, and y goes up.
  */
-import { extensionOf } from '../paths.ts';
-import { MOST_FRAMES, reportUnused, type Folder, type Report } from './folder.ts';
+import { reportUnused, type Folder, type Report } from './folder.ts';
 import { drawn, shrink, stretched } from './image.ts';
 import { plain } from './ini.ts';
 import { LuaError } from './lua.ts';
@@ -41,6 +40,7 @@ import {
 	type Picture,
 	type SkinFile
 } from './malody-v-modules.ts';
+import { frameOf, Pictures } from './malody-v-pictures.ts';
 import {
 	mapSome,
 	SCREEN_WIDTH,
@@ -58,6 +58,8 @@ import { ProtoError } from './protobuf.ts';
 const INFO = 'info.asm';
 const INFO_BYTES = 1024 * 1024;
 const MOST_MODULES = 6000;
+/** Pictures around the notes. The samples have fewer than 20. */
+const MOST_DECORATIONS = 1000;
 /** Units of the model for one of the screen. */
 const TO_UNITS = 768 / 1080;
 /** Heights on a stage of scale 1, in units of the screen: the hit line, and a note. */
@@ -77,10 +79,11 @@ const HELD = { 8: 5, 15: 2 };
 const LET_GO = { 8: 1, 15: 4 };
 
 /** What the game draws itself unless its number is in the file. */
-const OWN_PARTS: [number, string, (skin: Skin, layout: Layout) => boolean][] = [
+const OWN_PARTS: [number, string, (skin: Skin, layout: Layout, modules: Module[]) => boolean][] = [
 	[8, 'judgements', ({ judgements }) => judgements.size > 0],
 	[4, 'combo', ({ combo }) => combo !== null],
 	[3, 'score', ({ score }) => score !== null],
+	[5, 'accuracy', (_, __, modules) => counterOf(modules, '{acc}') !== undefined],
 	[11, 'stage', (_, { backdrop }) => backdrop !== null],
 	[12, 'hit lighting', (_, { tap }) => tap !== null],
 	[13, 'column lights', (_, { light }) => light !== null]
@@ -128,7 +131,9 @@ export async function readMalodyV(folder: Folder, report: Report): Promise<Skin 
 		sounds: new Map(),
 		cursorCentred: true
 	};
-	const own = OWN_PARTS.filter(([id, , has]) => !file.disabled.has(id) && !has(skin, layout));
+	const own = OWN_PARTS.filter(
+		([id, , has]) => !file.disabled.has(id) && !has(skin, layout, modules)
+	);
 	if (own.length > 0)
 		report.add(
 			'dropped',
@@ -192,8 +197,11 @@ function hitLine({ angle, tilted, scale, judgePos }: SkinFile): { y: number; nea
 	return { y: (y * 768) / 720, near };
 }
 
-const frameOf = (file: string, base: string, n: number) =>
-	`${base}${n}.${extensionOf(file) || 'png'}`;
+/** The digits for one of the texts that the game fills in. */
+const counterOf = (modules: Module[], text: string): Module | undefined =>
+	modules.find(
+		(module) => module.type === DIGITS && module.alpha > 0 && module.text.includes(text)
+	);
 
 /** A picture that has the shape of its box, about as wide as another one. */
 function fitted(art: Art, like: Art, box: Box): Art {
@@ -252,7 +260,7 @@ class Reader {
 	/** Those whose conditions are met for at least one column. */
 	#modules: Module[];
 	#fits: (module: Module, column: number) => boolean;
-	#folder: Folder;
+	#pictures: Pictures;
 	#report: Report;
 	/** Those that something was made of. */
 	#used = new Set<Module>();
@@ -272,7 +280,7 @@ class Reader {
 		this.#keys = file.keys;
 		this.#modules = modules;
 		this.#fits = fits;
-		this.#folder = folder;
+		this.#pictures = new Pictures(folder, report, file.keys);
 		this.#report = report;
 		const { y, near } = hitLine(file);
 		this.#track = file.scale * near * TO_UNITS;
@@ -285,34 +293,6 @@ class Reader {
 
 	#say(level: 'approximated' | 'dropped', what: string, why: string): void {
 		this.#report.add(level, what, why, this.#keys);
-	}
-
-	#missing(file: string): void {
-		const why = 'The skin names it but does not have it, or it is damaged.';
-		this.#say('dropped', `Picture ${file.slice(0, 200)}`, why);
-	}
-
-	/** The frames of a picture, or the picture itself. */
-	async #strip({ file, base, start, count, fps }: Picture): Promise<Strip | null> {
-		const moving = base !== '' && (count > 1 || file === '');
-		const last = moving ? Math.min(MOST_FRAMES, Math.max(1, count)) : 1;
-		const names = Array.from({ length: last }, (_, i) =>
-			moving ? frameOf(file, base, start + i) : file
-		);
-		const frames: Art[] = [];
-		let missing: string | undefined;
-		for (const name of names) {
-			const art = await this.#folder.art(name);
-			if (art) frames.push(art);
-			else missing ??= name;
-		}
-		// One line stands for the whole animation.
-		if (missing) this.#missing(missing);
-		const [first, ...rest] = frames;
-		// Without a time of its own a frame stays as long as in most animations.
-		return first
-			? { frames: [first, ...rest], ms: Math.max(1, 1000 / (fps > 0 ? fps : 60)) }
-			: null;
 	}
 
 	/** The size of a unit and of a pixel of a picture, and where x and y of a module start. */
@@ -369,9 +349,7 @@ class Reader {
 		const art =
 			module.type === FILL
 				? drawn('fill', 'fill', picture.colour ?? WHITE, 1, 1)
-				: picture.file || picture.base
-					? (await this.#strip({ ...picture, count: 1 }))?.frames[0]
-					: null;
+				: (await this.#pictures.strip({ ...picture, count: 1 }))?.frames[0];
 		if (!art) return null;
 		const box = this.#sized(module, column, picture, art);
 		return box.width > 0 && box.height > 0 ? this.#posed(module, column, picture, art, box) : null;
@@ -469,7 +447,7 @@ class Reader {
 		const burst = judge && (await this.#grade(judge, 0))?.box;
 		if (burst) layout.judgementY = fromTop(burst, false).middle;
 		for (const text of ['{combo}', '{score}', '{acc}']) {
-			const counter = this.#counter(text);
+			const counter = counterOf(this.#modules, text);
 			if (!counter) continue;
 			this.#use(counter);
 			if (text !== '{combo}')
@@ -485,7 +463,7 @@ class Reader {
 					'In the other games they look like their pictures.'
 				);
 		}
-		const combo = this.#counter('{combo}');
+		const combo = counterOf(this.#modules, '{combo}');
 		if (combo) {
 			const size = (combo.pictures[0]?.height ?? 0) * TO_UNITS;
 			const box = this.#box(combo, 1, 0, size);
@@ -519,8 +497,8 @@ class Reader {
 		};
 		const read = async (picture: Picture | undefined): Promise<Strip | null> => {
 			// An empty slot means that there is none.
-			const strip = picture && (picture.file || picture.base) ? await this.#strip(picture) : null;
-			if (!picture || !strip) return null;
+			const strip = picture && (await this.#pictures.strip(picture));
+			if (!strip) return null;
 			const height = heightOf(picture);
 			// In the other games the picture itself has these proportions.
 			const size = (art: Art) => stretched(shown(picture, art, height), height / width);
@@ -536,8 +514,20 @@ class Reader {
 			const art = drawn('Notes', 'bar', PLAIN, 256, (256 * heightOf(tap ?? start)) / width);
 			note = { frames: [art], ms: 60 };
 		}
-		const body = middle?.file ? await this.#strip(middle) : null;
-		if (!body && (!hold || middle?.file))
+		if (start?.builtIn)
+			this.#say(
+				'approximated',
+				'Hold heads',
+				'Some are pictures of Malody itself, so they look like the notes.'
+			);
+		if (end?.builtIn)
+			this.#say(
+				'dropped',
+				'Hold ends',
+				'Some are pictures of Malody itself, so those holds end without one.'
+			);
+		const body = middle && (await this.#pictures.strip(middle));
+		if (!body && (!hold || middle?.file || middle?.base || middle?.builtIn))
 			this.#say(
 				'approximated',
 				'Hold bodies',
@@ -672,7 +662,7 @@ class Reader {
 					const [picture] = module.pictures;
 					const near = Math.abs(this.#pivot(module, i + 1).x - middleOf(column)) < column.width / 2;
 					if (own[scale] > 0 || !picture || !near || !this.#fits(module, i + 1)) continue;
-					const strip = await this.#strip(picture);
+					const strip = await this.#pictures.strip(picture);
 					if (!strip) continue;
 					const box = this.#sized(module, i + 1, picture, strip.frames[0]);
 					if (!(box.width > 0 && box.height > 0)) continue;
@@ -721,6 +711,17 @@ class Reader {
 					'dropped',
 					'Progress, buttons and other parts of the screen',
 					'The other games have them in a place of their own.'
+				);
+			} else if (
+				isPicture(module) &&
+				type !== FILL &&
+				alphaOf(module) > 0 &&
+				module.pictures[0]?.builtIn
+			) {
+				this.#say(
+					'dropped',
+					'Pictures of Malody',
+					'They belong to the game. Keys and lights that use them stay empty, and pressed keys look like the normal ones.'
 				);
 			} else if (shows(module, PRESSED)) {
 				this.#say(
@@ -775,6 +776,14 @@ class Reader {
 			} else {
 				const all = this.#columns.map((_, i) => i + 1).filter((n) => this.#fits(module, n));
 				for (const n of module.anchored ? all : all.slice(0, 1)) {
+					if (found.length === MOST_DECORATIONS) {
+						this.#say(
+							'dropped',
+							'Other pictures of the stage',
+							`The skin has too many. The first ${MOST_DECORATIONS} are converted.`
+						);
+						break;
+					}
 					const shown = await this.#still(module, n);
 					if (!shown) continue;
 					this.#use(module);
@@ -799,19 +808,12 @@ class Reader {
 		return this.#modules.find(({ type, alpha }) => type === JUDGEMENT && alpha > 0);
 	}
 
-	/** The digits for one of the texts that the game fills in. */
-	#counter(text: string): Module | undefined {
-		return this.#modules.find(
-			(module) => module.type === DIGITS && module.alpha > 0 && module.text.includes(text)
-		);
-	}
-
 	/** One of the four judgements. */
 	async #grade(judge: Module, grade: number): Promise<{ strip: Strip; box: Box } | null> {
 		const [first] = judge.pictures;
 		const picture = judge.pictures[grade];
-		if (!first || !picture || !(picture.file || picture.base)) return null;
-		const strip = await this.#strip(picture);
+		if (!first || !picture) return null;
+		const strip = await this.#pictures.strip(picture);
 		if (!strip) return null;
 		// What a judgement does not say is that of the first.
 		const sides = { width: picture.width ?? first.width, height: picture.height ?? first.height };
@@ -831,6 +833,12 @@ class Reader {
 			const found = judge && (await this.#grade(judge, grade));
 			if (found) judgements.set(rank, { strip: found.strip, height: found.box.height });
 		}
+		if (judge?.pictures.some(({ builtIn }) => builtIn))
+			this.#say(
+				'dropped',
+				'Judgements of Malody',
+				'Some are pictures of Malody itself. The other games show their own instead.'
+			);
 		if (judgements.size > 0)
 			this.#say(
 				'approximated',
@@ -840,22 +848,31 @@ class Reader {
 		const combo = await this.#digits('{combo}');
 		const accuracy = await this.#digits('{acc}');
 		const score = withSigns(await this.#digits('{score}'), accuracy);
+		this.#pictures.reportMissing();
 		return { judgements, combo, score };
 	}
 
 	async #digits(text: string): Promise<Digits | null> {
-		const module = this.#counter(text);
+		const module = counterOf(this.#modules, text);
 		const [picture] = module?.pictures ?? [];
 		if (!module || !picture) return null;
 		const { file, base, start, height } = picture;
+		if (file === '' && base === '') {
+			this.#say(
+				'dropped',
+				'Digits of Malody',
+				'Some have no picture in the skin. The other games show their own instead.'
+			);
+			return null;
+		}
 		const names = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'dot', 'percent'];
 		const arts: Art[] = [];
 		for (const i of names.keys()) {
 			const name = frameOf(file, base, start + i);
-			const art = await this.#folder.art(name);
+			const art = await this.#pictures.art(name);
 			if (art) arts.push(art);
 			else if (i < 10) {
-				this.#missing(name);
+				this.#pictures.missing.add(name);
 				return null;
 			} else break;
 		}

@@ -10,6 +10,8 @@ export const TRACK_WIDTH = 1680 / TRACK_UNIT;
 export const V_SCREEN = { width: 1920, height: 1080 };
 /** Numbers beyond this are nonsense and would only break the arithmetic later. */
 const HUGE = 100_000;
+/** Longer names of pictures are cut, and then not found. Every frame would be looked up with all of it. */
+const LONGEST_NAME = 1000;
 /** What the script may cost. Real ones take under 25,000. */
 const MOST_WORK = 1_000_000;
 
@@ -42,11 +44,13 @@ export interface Picture {
 	slice: number[];
 	colour: Colour | null;
 	glows: boolean;
+	/** One of the pictures of the game itself, which are in no file. */
+	builtIn: boolean;
 }
 
 const NO_PICTURE: Picture = {
 	...{ file: '', base: '', start: 0, count: 0, fps: 0, width: null, height: null },
-	...{ flipX: false, flipY: false, slice: [], colour: null, glows: false }
+	...{ flipX: false, flipY: false, slice: [], colour: null, glows: false, builtIn: false }
 };
 
 /** Lengths are in units, and y goes up. */
@@ -146,9 +150,10 @@ function readModule(module: Message): Module {
 			flag: rule.int(2),
 			value: rule.has(5) ? NaN : rule.has(4) ? rule.float(4) : rule.int(3)
 		}));
+	const fileName = (of: Message, field: number) => of.text(field).slice(0, LONGEST_NAME);
 	const picture = (image: Message): Picture => ({
-		file: image.text(1),
-		base: image.text(11),
+		file: fileName(image, 1),
+		base: fileName(image, 11),
 		start: image.int(12),
 		count: image.int(3),
 		fps: image.int(4),
@@ -159,7 +164,9 @@ function readModule(module: Message): Module {
 		flipY: image.int(9) !== 0,
 		slice: image.ints(10).slice(0, 4),
 		colour: hexColour(image.text(15)),
-		glows: image.int(19) === 1
+		glows: image.int(19) === 1,
+		// A file of its own goes first.
+		builtIn: image.int(2) !== 0 && image.text(1) === '' && image.text(11) === ''
 	});
 	const number = module.message(10);
 	const value = module.message(12);
@@ -168,7 +175,7 @@ function readModule(module: Message): Module {
 		if (type === JUDGEMENT) return module.message(9).messages(1).map(picture);
 		if (type !== DIGITS) return [picture(module.message(7))];
 		const height = sane((number.float(3) * V_SCREEN.height) / 100) || null;
-		const names = { file: number.text(1), base: number.text(5), start: number.int(6) };
+		const names = { file: fileName(number, 1), base: fileName(number, 5), start: number.int(6) };
 		return [{ ...NO_PICTURE, ...names, height }];
 	};
 	return {
