@@ -32,7 +32,6 @@ import {
 } from './malody-v-modules.ts';
 import {
 	meanWidth,
-	SCREEN_WIDTH,
 	top,
 	tune,
 	tuningOf,
@@ -253,17 +252,22 @@ class Writer {
 		const tallest = Math.max(...heights);
 		const one = NOTE_HEIGHT * this.#scale * TO_UNITS;
 		const height = clamp(tallest / one, FACTOR) * one;
+		const isLow = height - tallest > 0.5;
+		const gap = this.#layout.columns.some(
+			(column) => height / 2 - this.#tall(this.#still(column).head) > 0.5
+		);
+		const holds = `Holds start and end in the middle of that height${gap ? ', so heads lower than half of it leave a gap before the body' : ''}.`;
 		if (heights.some((other) => tallest - other > 0.5))
 			this.#say(
 				'approximated',
 				'Heights of notes and ends',
-				'All get that of the highest, since Malody V has their middle on the hit line. The lower ones get empty space, and holds end in the middle of that.'
+				`All get that of the highest, since Malody V has their middle on the hit line. The lower ones get empty space.${isLow ? '' : ` ${holds}`}`
 			);
-		if (height - tallest > 0.5)
+		if (isLow)
 			this.#say(
 				'approximated',
 				'Low notes',
-				`Malody V has notes from ${Math.round(height)} high on a stage this wide, so these get empty space above.`
+				`Malody V has notes from ${Math.round(height)} high on a stage this wide, so these get empty space above. ${holds}`
 			);
 		if (tallest - height > 0.5)
 			this.#say(
@@ -551,16 +555,24 @@ class Writer {
 		return alpha;
 	}
 
-	/** Where a touch counts for a column. Nothing is drawn there. */
+	/**
+	 * Where a touch counts for a column. Nothing is drawn there. The stage grows with the height of the
+	 * screen, so percent of the width would miss the columns on another shape.
+	 */
 	#touch(i: number): void {
-		const wide = 100 / SCREEN_WIDTH;
-		const width = (this.#stage / this.#layout.keys) * wide;
-		const x = 50 + this.#middle(i) * wide - width / 2;
+		const width = this.#stage / this.#layout.keys / TO_UNITS;
+		const left = this.#middle(i) / TO_UNITS - width / 2;
 		this.#module(
 			`touch-${i + 1}`,
 			TOUCH,
-			[write.int(2, PIVOT.leftBottom), write.float(4, x), write.int(7, LAYER.front)],
-			write.message(7, [write.float(6, width), write.float(7, 100), write.int(12, i + 1)]),
+			[
+				...[write.int(2, PIVOT.leftBottom), write.float(4, 50), write.int(7, LAYER.front)],
+				...[write.float(11, left), write.int(13, 1)]
+			],
+			write.message(7, [
+				...[write.float(6, width), write.float(7, 100), write.int(12, i + 1)],
+				write.int(17, 1)
+			]),
 			{ usage: 10 }
 		);
 	}

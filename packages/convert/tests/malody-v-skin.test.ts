@@ -526,6 +526,27 @@ describe('choosing modules', () => {
 		}
 	});
 
+	test('receptors over the notes win over a picture that notes do not reach', async () => {
+		const row = (file: string, layer: number, dy: number, height: number, pressed = false) =>
+			[-37.5, -12.5, 12.5, 37.5].map((dx) =>
+				vModule({
+					...{ on: pressed ? [[7, 0, 1]] : [], place: { pivot: 1, layer, dx, dy, dyu: 1 } },
+					image: { file, width: 25, height, hu: 1 }
+				})
+			);
+		const { layout } = await reading(
+			// Under the notes, with the light over it.
+			...row('line.png', 2, -5, 2),
+			...row('light.png', 2, 30, 40, true),
+			...row('key.png', 3, 3, 12),
+			...row('key-down.png', 3, 3, 12, true)
+		);
+		expect(layout.receptorsOnTop).toBe(true);
+		expect(layout.light!.art.name).toBe('light.png');
+		for (const { receptor, pressed } of layout.columns)
+			expect([receptor.art.name, pressed.art.name]).toEqual(['key.png', 'key-down.png']);
+	});
+
 	test('the picture of a whole lane stays behind its receptor', async () => {
 		const lane = vModule({
 			place: { dx: -37.5, pivot: 7, dy: -30, dyu: 1 },
@@ -1124,8 +1145,12 @@ describe('hostile files', () => {
 });
 
 /** What the writer makes of the sample after a change, and what the reader makes of that. */
-async function written(change: (layout: Layout, skin: Skin) => void = () => {}, rhythm = 0) {
-	const { skin, layout: before } = await read();
+async function written(
+	change: (layout: Layout, skin: Skin) => void = () => {},
+	rhythm = 0,
+	keys = 4
+) {
+	const { skin, layout: before } = await read({ keys });
 	// It is from another game now.
 	skin.game = 'quaver';
 	change(before, skin);
@@ -1358,6 +1383,27 @@ describe('writing', () => {
 		expect(Math.abs(from! - 50)).toBeLessThan(1);
 		expect(to).toBe(80);
 		expect(why('Heights of notes and ends')).toContain('empty space');
+		expect(why('Heights of notes and ends')).toContain('start and end in the middle');
+	});
+
+	test('heads that end below the middle, where bodies start, are reported', async () => {
+		const gap = 'gap before the body';
+		const heads = (note: number, head: number) =>
+			written((layout) => {
+				notesOf({ note })(layout);
+				const art = { ...drawn('head', 'fill', RED, 100, head), density: 1 };
+				layout.columns[2]!.head = [{ frames: [art], ms: 60 }];
+			});
+		expect((await heads(80, 30)).why('Heights of notes and ends')).toContain(gap);
+		expect((await heads(80, 60)).why('Heights of notes and ends')).not.toContain(gap);
+		// All are 10 high, and the format wants 26.7.
+		const low = await heads(10, 10);
+		expect(low.why('Heights of notes and ends')).toBeUndefined();
+		expect(low.why('Low notes')).toContain(gap);
+		// It is said once.
+		const both = await heads(20, 5);
+		expect(both.why('Heights of notes and ends')).not.toContain(gap);
+		expect(both.why('Low notes')).toContain(gap);
 	});
 
 	test('notes that are too low or too high for the format', async () => {
@@ -1583,11 +1629,6 @@ describe('writing', () => {
 		const touch = root.messages(3).filter((module) => module.int(1) === 10);
 		expect(touch.map((module) => module.int(2))).toEqual([4500, 4500, 4500, 4500]);
 		expect(touch.map((module) => module.message(7).int(12))).toEqual([1, 2, 3, 4]);
-		const areas = touch.map((module) => [module.message(6).float(4), module.message(7).float(6)]);
-		const [x, width] = areas[0]!;
-		// In percent of a screen that is 1920 wide. The stage is 840.
-		expect(x).toBeCloseTo((540 / 1920) * 100, 3);
-		expect(width).toBeCloseTo((210 / 1920) * 100, 3);
 
 		// Lighting of hits plays once and hides, that of holds goes on, and both add their light.
 		const lighting = (name: string) => {
@@ -1599,6 +1640,129 @@ describe('writing', () => {
 		};
 		expect(lighting('hit-1')).toEqual([0, 1, 1]);
 		expect(lighting('hold-light-1')).toEqual([1, 0, 1]);
+	});
+
+	/** The numbers of a place, and those of a picture. */
+	const placeOf = (module: Message) => {
+		const place = module.message(6);
+		const [x, y, dx, dy] = [4, 5, 11, 12].map((field) => place.float(field));
+		const [pivot, layer, dxu, dyu] = [2, 7, 13, 14].map((field) => place.int(field));
+		return { pivot, layer, x, y, dx, dy, dxu, dyu };
+	};
+	const sizeOf = (image: Message) => {
+		const [width, height] = [6, 7].map((field) => image.float(field));
+		const [wu, hu] = [17, 18].map((field) => image.int(field));
+		return { width, height, wu, hu };
+	};
+	const about = (numbers: Record<string, number | undefined>) =>
+		Object.fromEntries(
+			Object.entries(numbers).map(([name, value]) => [name, expect.closeTo(value!, 3)])
+		);
+
+	test('touch areas are on their columns on a screen of any shape', async () => {
+		const { asm } = await written(() => {}, 0, 7);
+		const touch = new Message(asm).messages(3).filter((module) => module.int(1) === 10);
+		expect(touch).toHaveLength(7);
+		for (const [i, module] of touch.entries()) {
+			// The stage is 0.5 x 1680 = 840 wide, so columns are 120, and the first starts at -420.
+			// All that is in units of the screen's height, from the middle of the screen.
+			expect(placeOf(module)).toEqual(
+				about({ pivot: 6, layer: 4, x: 50, y: 0, dx: -420 + 120 * i, dy: 0, dxu: 1, dyu: 0 })
+			);
+			expect(sizeOf(module.message(7))).toEqual(about({ width: 120, height: 100, wu: 1, hu: 0 }));
+		}
+	});
+
+	test('the numbers in the file are those of the format, without the reader', async () => {
+		// Everything here is in 1/1080 of the screen's height, from its lower edge.
+		const from = (height: number) => 768 - height * K;
+		const { asm } = await written((layout, skin) => {
+			const art = (width: number, height: number) => ({
+				...drawn('art', 'fill', RED, width, height),
+				density: 1
+			});
+			layout.noteBase = 210 * K;
+			layout.padding = 0;
+			layout.hitY = from(92.5);
+			layout.hint = { art: art(840, 50), height: 50 * K, y: -10 * K };
+			layout.barLine = GREEN;
+			layout.light = { art: art(210, 500), height: 500 * K, bottom: from(30) };
+			layout.tap = { frames: [art(100, 100)], ms: 50 };
+			layout.glow = { x: 8 * K, y: -20 * K };
+			layout.judgementY = from(700);
+			layout.comboY = from(600);
+			for (const column of layout.columns) {
+				column.note = column.head = [{ frames: [art(210, 75)], ms: 50 }];
+				column.tail = art(210, 75);
+				column.receptor = { art: art(210, 250), height: 250 * K, bottom: from(0) };
+				column.pressed = column.receptor;
+				column.tapScale = 1.5 * K;
+			}
+			for (const judgement of skin.judgements.values()) {
+				judgement.strip = { frames: [art(200, 100)], ms: 50 };
+				judgement.height = 90 * K;
+			}
+			const digits = (height: number, overlap: number): Digits => ({
+				glyphs: new Map(
+					[...'0123456789', 'dot', 'percent'].map((name) => [
+						name,
+						{ art: art(20, 40), height: height * K }
+					])
+				),
+				overlap: overlap * K
+			});
+			skin.combo = digits(54, 4);
+			skin.score = digits(43.2, 0);
+		});
+		// The stage is 4 x 210 = 840 wide: a scale of 840 / 1680. Notes are 75 = 150 x 0.5 high. Their
+		// lower edge is at 92.5, so the middle is at 130 = (160 + 100) x 0.5.
+		const stage = stageOf(asm);
+		expect([stage.float(5), stage.int(8)]).toEqual([0.5, 100]);
+		const modules = new Map(
+			new Message(asm).messages(3).map((module) => [module.message(3).text(3), module])
+		);
+		const place = (name: string) => placeOf(modules.get(name)!);
+		const size = (name: string) => sizeOf(modules.get(name)!.message(7));
+		expect(modules.get('note-2')!.message(11).messages(1)[0]!.float(7)).toBeCloseTo(1, 5);
+
+		// On the track x is percent of the stage, y counts from 130 up, and a unit is
+		// 20000 / 1080 x 0.5 = 9.2593, so 1 is 0.108 units.
+		const track = { pivot: 4, layer: 2, x: 50, y: 0, dx: 0, dxu: 1, dyu: 1 };
+		const onTrack = { width: 100, wu: 0, hu: 1 };
+		// From 0 to 250, middle 125: (125 - 130) x 0.108. The second of four columns is at 37.5 %.
+		expect(place('key-2')).toEqual(about({ ...track, x: 37.5, dy: -0.54 }));
+		expect(size('key-2')).toEqual(about({ ...onTrack, width: 25, height: 27 }));
+		// From 30 to 530, middle 280: (280 - 130) x 0.108.
+		expect(place('light-2')).toEqual(about({ ...track, x: 37.5, dy: 16.2 }));
+		expect(size('light-2')).toEqual(about({ ...onTrack, width: 25, height: 54 }));
+		// 10 over the lower edge of notes: (102.5 - 130) x 0.108, and 50 x 0.108 high.
+		expect(place('hint')).toEqual(about({ ...track, dy: -2.97 }));
+		expect(size('hint')).toEqual(about({ ...onTrack, height: 5.4 }));
+		// At the lower edge of notes: (92.5 - 130) x 0.108. It is 2 of 768 high, 2.8125 x 0.108.
+		expect(place('bar')).toEqual(about({ ...track, dy: -4.05 }));
+		expect(size('bar')).toEqual(about({ ...onTrack, height: 0.30375 }));
+
+		// On the screen a unit is 1/1080 of its height, from the middle and the lower edge.
+		const screen = { pivot: 4, layer: 4, x: 50, y: 0, dx: 0, dxu: 1, dyu: 1 };
+		// The first column is at 105 - 420 = -315, and 8 beside that. 92.5 + 20 high. 1.5 x 100 wide.
+		expect(place('hit-1')).toEqual(about({ ...screen, dx: -307, dy: 112.5 }));
+		expect(size('hit-1')).toEqual(about({ width: 150, height: 150, wu: 1, hu: 1 }));
+		expect(place('judge')).toEqual(about({ ...screen, dy: 700 }));
+		const grades = modules.get('judge')!.message(9).messages(1);
+		expect(grades).toHaveLength(4);
+		for (const grade of grades)
+			expect(sizeOf(grade)).toEqual(about({ width: 180, height: 90, wu: 1, hu: 1 }));
+		// Digits are in percent of the screen's height: 54 and 43.2 of 1080. An overlap of 4 is -4.
+		const digits = (name: string) => {
+			const number = modules.get(name)!.message(10);
+			return { height: number.float(3), padding: number.float(4) };
+		};
+		expect(place('combo')).toEqual(about({ ...screen, dy: 600 }));
+		expect(digits('combo')).toEqual(about({ height: 5, padding: -4 }));
+		// 10 of 768 from the upper right corner: 10 x 1080 / 768 = 14.0625.
+		const corner = { pivot: 2, x: 100, y: 100, dx: -14.0625, dy: -14.0625 };
+		expect(place('score')).toEqual(about({ ...screen, ...corner }));
+		expect(digits('score')).toEqual(about({ height: 4, padding: 0 }));
 	});
 
 	test('names cannot break the files, and there is no script', async () => {
