@@ -4,7 +4,7 @@
 
 # Watari (渡り)
 
-Convert maps and skins between osu!mania, Quaver and Etterna / StepMania, and maps also from and to Malody
+Convert maps and skins between osu!mania, Quaver, Malody and Etterna / StepMania
 
 https://github.com/user-attachments/assets/24ad5d18-08cf-4d73-a56a-f284daee4e8a
 
@@ -15,7 +15,7 @@ https://github.com/user-attachments/assets/24ad5d18-08cf-4d73-a56a-f284daee4e8a
 | osu!mania | `.osz`, `.osu`, `.osk` | `.osz`, `.osk` |
 | Quaver | `.qp`, `.qua`, `.qs` | `.qp`, `.qs` |
 | Etterna | `.ssc`, `.sm`, `.zip` | `.zip`   |
-| Malody (Key mode, maps only) | `.mcz`, `.mc` | `.mcz` |
+| Malody | `.mcz`, `.mc` | `.mcz` |
 
 **Maps** can have 1 to 10 keys, in Etterna 4 to 8. You can change the title, artist, creator,
 difficulty names, offset, background and banner first, and look at the notes in a preview.
