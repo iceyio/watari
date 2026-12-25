@@ -1,4 +1,4 @@
-import type { Game, SkinInfo, Song } from '@watari/convert';
+import type { Game, MalodyVersion, SkinInfo, Song } from '@watari/convert';
 import type { SkinEdit, SongEdit } from './edits.svelte.ts';
 import { games } from './games.ts';
 
@@ -10,6 +10,13 @@ export type Entry =
 /** Why it cannot be converted for a game, whatever is chosen. Empty if it can. */
 export function refuses({ game }: Entry, target: Game): string {
 	return game === target ? `Is for ${games[game].name} already` : '';
+}
+
+/** Which key counts skins have in a game that does not take all of them. */
+export function skinKeysOf(target: Game, malody: MalodyVersion): string {
+	return target === 'malody'
+		? `Watari makes 4K to 10K skins for Malody ${malody}.`
+		: `Watari makes 4K and 7K skins for ${games[target].name}.`;
 }
 
 export function bytes(count: number): string {

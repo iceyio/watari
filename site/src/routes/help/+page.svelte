@@ -42,18 +42,40 @@
 
 	<h2>A skin of Malody is left out, or does not show up there</h2>
 	<ul class="mt-[0.6rem] list-disc space-y-[0.4rem] pl-5">
+		<li>Malody V cannot open .msz files. Choose V as the Malody version and convert again.</li>
+		<li>If you have several .msp files in a .zip, unpack it and choose all files in it.</li>
 		<li>
-			Watari reads and writes skins for Malody 4, which end in .msz. Those for Malody V end in .msp
-			and are not supported.
+			A skin for Malody V can leave its notes to a script. Watari never runs it, so these skins
+			cannot be converted.
 		</li>
 		<li>
-			A skin needs a layout for the Key mode, a file such as script-key-4K.mui. Without one it uses
-			the layout of Malody itself, which Watari does not have.
+			A .msz file needs a layout for the Key mode, a file such as script-key-4K.mui. Without one it
+			uses the layout of Malody itself, which Watari does not have.
 		</li>
 		<li>
 			Layouts with notes from several directions are left out, since the other games have none.
 		</li>
 	</ul>
+
+	<h2>Malody 4.3.7 or V</h2>
+	<p>
+		Choose the version you play. Skins for 4.3.7 end in .msz and those for V in .msp. A .msp file
+		has one key count, from 4K to 10K. If you convert several, unpack the .zip and open each .msp
+		file with the game.
+	</p>
+	<p>
+		In the .msp files of Watari, notes fall down, the stage is in the middle, and all columns have
+		the same width without space between them. The sounds of the skin are left out.
+	</p>
+	<p>Nobody has tried these .msp files in Malody V yet. If something is off, please report it.</p>
+
+	<h2>A skin from Malody V looks different</h2>
+	<p>
+		These skins often have a script. Watari reads the sizes and places that it sets at the start, as
+		far as they can be worked out, and never runs it. What it does during play is lost, such as
+		moving marks, changing texts and fading keys. A tilted stage stands straight, without the
+		pictures behind it.
+	</p>
 
 	<h2>The notes come too early or too late</h2>
 	<p>

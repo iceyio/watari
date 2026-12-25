@@ -2,12 +2,18 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { BlobReader, BlobWriter, ZipReader } from '@zip.js/zip.js';
 import { zip, type Files } from '../../packages/convert/tests/zip.ts';
-import { malodySkin, osuSkin, quaverSkin } from '../../packages/convert/tests/skins.ts';
+import {
+	malodySkin,
+	malodyVSkin,
+	osuSkin,
+	quaverSkin
+} from '../../packages/convert/tests/skins.ts';
 
-async function choose(page: Page, name: string, files: Files) {
+async function choose(page: Page, name: string, files: Files | Blob) {
 	// Without its script the page does not notice the files.
 	await page.waitForLoadState('networkidle');
-	const buffer = Buffer.from(await (await zip(files)).arrayBuffer());
+	const file = files instanceof Blob ? files : await zip(files);
+	const buffer = Buffer.from(await file.arrayBuffer());
 	await page.getByLabel('Map or skin files').setInputFiles({ name, mimeType: '', buffer });
 	// Safari takes a few seconds to paint the pictures of a skin.
 	await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 });
@@ -158,6 +164,162 @@ test('a skin goes from Quaver to Malody, with its colours painted', async ({ pag
 	const light = file('press-2', 'frame').replace('/0-0', '-0.png');
 	near((await pixels(page, files.get(light), [[0.5, 0.5]])).colours[0], [0, 255, 0, 255]);
 	expect(errors).toEqual([]);
+});
+
+test('a skin goes from Malody V to osu!mania', async ({ page }) => {
+	await page.goto('/malody-to-osu-mania-skin-converter/');
+	await expect(page.getByRole('list', { name: 'Files Watari reads' })).toContainText('.msp');
+	await expect(page.getByLabel('Map or skin files')).toHaveAttribute('accept', /\.msp,/);
+	await choose(page, 'sample.msp', await malodyVSkin());
+	await expect(page.getByRole('heading', { name: 'Skin: Sample V' })).toBeVisible();
+	await expect(page.getByText('Malody, 4K')).toBeVisible();
+	await expect(page.getByRole('group', { name: 'Malody version' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
+	const { name, files } = await download(page);
+	expect(name).toBe('Sample V.osk');
+	const ini = await files.get('skin.ini')!.text();
+	expect(ini).toContain('Keys: 4');
+	const image = /NoteImage0: (.+)/.exec(ini)![1]!.trim();
+	const { colours } = await pixels(page, files.get(`${image}.png`), [
+		[0.5, 0.2],
+		[0.5, 0.8]
+	]);
+	near(colours[0], [255, 0, 0, 255]);
+	near(colours[1], [0, 0, 255, 255]);
+});
+
+/** The osu! skin has 4K, 7K and 9K. */
+const withThree: Files = { ...osuSkin, 'skin.ini': `${osuSkin['skin.ini']}\n[Mania]\nKeys: 3\n` };
+
+test('a skin for Malody V is a .msp for each key count from 4K', async ({ page }) => {
+	await page.goto('/osu-mania-to-malody-skin-converter/');
+	await choose(page, 'sample.osk', withThree);
+	const versions = page.getByRole('group', { name: 'Malody version' });
+	const old = versions.getByRole('radio', { name: '4.3.7 (.msz)' });
+	const current = versions.getByRole('radio', { name: 'V (.msp)' });
+	const three = page.getByRole('checkbox', { name: /^3K/ });
+	const convert = page.getByRole('button', { name: 'Convert to Malody' });
+	await expect(old).toBeChecked();
+	await expect(three).toBeEnabled();
+	await convert.click();
+	expect((await download(page)).name).toBe('Sample skin.msz');
+
+	await current.check();
+	// The old result is gone.
+	await expect(convert).toBeVisible();
+	await expect(three).toBeDisabled();
+	await expect(
+		page.getByText('Left out - 3K. Watari makes 4K to 10K skins for Malody V.')
+	).toBeVisible();
+	await convert.click();
+	const several = await download(page);
+	expect(several.name).toBe('Sample skin.zip');
+	expect([...several.files.keys()]).toEqual([4, 7, 9].map((keys) => `Sample skin ${keys}K.msp`));
+
+	for (const keys of [4, 7, 9])
+		await page.getByRole('checkbox', { name: new RegExp(`^${keys}K`) }).uncheck();
+	await expect(convert).toBeDisabled();
+	await expect(
+		page.getByText('Watari makes 4K to 10K skins for Malody V. Choose one of them.')
+	).toBeVisible();
+	await page.getByRole('checkbox', { name: /^4K/ }).check();
+	await convert.click();
+	const { name, files } = await download(page);
+	expect(name).toBe('Sample skin 4K.msp');
+	expect([...files.keys()]).toContain('info.asm');
+
+	// Other games have no versions, and the choice is still there afterwards.
+	await page.getByRole('radio', { name: /Quaver/ }).check();
+	await expect(versions).toHaveCount(0);
+	await expect(three).toBeEnabled();
+	await page.getByRole('radio', { name: /Malody/ }).check();
+	await expect(current).toBeChecked();
+});
+
+test('the version of Malody is chosen from the keyboard, on a screen 320 wide', async ({
+	page,
+	browserName
+}) => {
+	await page.setViewportSize({ width: 320, height: 800 });
+	await page.goto('/osu-mania-to-malody-skin-converter/');
+	await choose(page, 'sample.osk', osuSkin);
+	const target = page.getByRole('radio', { name: /^Malody/ });
+	const old = page.getByRole('radio', { name: '4.3.7 (.msz)' });
+	const current = page.getByRole('radio', { name: 'V (.msp)' });
+	await target.focus();
+	// Safari only tabs to buttons after a change in its settings.
+	if (browserName === 'webkit') await old.focus();
+	else {
+		await page.keyboard.press('Tab');
+		await expect(page.getByRole('button', { name: 'Convert to Malody' })).toBeFocused();
+		await page.keyboard.press('Tab');
+	}
+	await expect(old).toBeFocused();
+	await page.keyboard.press('ArrowRight');
+	await expect(current).toBeFocused();
+	await expect(current).toBeChecked();
+	await page.keyboard.press('ArrowLeft');
+	await expect(old).toBeChecked();
+	await page.keyboard.press('ArrowDown');
+	await expect(current).toBeChecked();
+
+	const overflow = await page.evaluate(
+		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+	);
+	expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test('on a wide screen the choice of the game names the file of the version', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/osu-mania-to-malody-skin-converter/');
+	await choose(page, 'sample.osk', osuSkin);
+	await expect(page.getByText('.msz file')).toBeVisible();
+	await page.getByRole('radio', { name: 'V (.msp)' }).check();
+	await expect(page.getByText('.msp file')).toBeVisible();
+	await expect(page.getByText('.msz file')).toHaveCount(0);
+});
+
+test('several files have one version of Malody, if a skin is among them', async ({ page }) => {
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	const file = async (name: string, files: Files) => ({
+		name,
+		mimeType: '',
+		buffer: Buffer.from(await (await zip(files)).arrayBuffer())
+	});
+	const map = readFileSync(
+		new URL('../../vendor/rhythm-open-exchange/assets/osu/mania_4k.osu', import.meta.url),
+		'utf8'
+	);
+	await page
+		.getByLabel('Map or skin files')
+		.setInputFiles([
+			await file('map.osz', { 'a.osu': map, 'audio.mp3': 'audio' }),
+			await file('skin.osk', withThree)
+		]);
+	await expect(page.getByRole('heading', { name: '2 of 2 chosen' })).toBeVisible();
+	const versions = page.getByRole('group', { name: 'Malody version' });
+	await expect(versions).toHaveCount(0);
+	await page.getByRole('radio', { name: /Malody/ }).check();
+	await expect(versions.getByRole('radio', { name: '4.3.7 (.msz)' })).toBeChecked();
+	const skin = page.getByRole('checkbox', { name: /Sample skin/ });
+	await skin.uncheck();
+	await expect(versions).toHaveCount(0);
+	await skin.check();
+	await versions.getByRole('radio', { name: 'V (.msp)' }).check();
+
+	// The skin follows the choice, which is made once for all.
+	await page.getByRole('button', { name: 'Edit Skin: Sample skin' }).click();
+	await expect(page.getByRole('checkbox', { name: /^3K/ })).toBeDisabled();
+	await expect(versions).toHaveCount(0);
+	await page.getByRole('button', { name: 'Done' }).click();
+
+	await page.getByRole('button', { name: 'Convert 2 to Malody' }).click();
+	const { files } = await download(page);
+	expect([...files.keys()]).toEqual([
+		expect.stringMatching(/\.mcz$/),
+		...[4, 7, 9].map((keys) => `Sample skin ${keys}K.msp`)
+	]);
 });
 
 test('the sliders change the picture and the result, and go back', async ({ page }) => {

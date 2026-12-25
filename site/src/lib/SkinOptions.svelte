@@ -1,29 +1,43 @@
 <script lang="ts">
 	import {
 		RHYTHMS,
-		SKIN_KEYS,
+		skinKeys,
 		TUNABLE,
 		TUNING_LIMITS,
 		type Client,
 		type Game,
 		type Look,
+		type MalodyVersion,
 		type SkinInfo
 	} from '@watari/convert';
 	import { onDestroy } from 'svelte';
+	import MalodyOption from './MalodyOption.svelte';
 	import SkinPreview from './SkinPreview.svelte';
 	import type { SkinEdit } from './edits.svelte.ts';
-	import { games } from './games.ts';
+	import { skinKeysOf } from './text.ts';
 
 	interface Props {
 		skin: SkinInfo;
 		edit: SkinEdit;
 		target: Game | undefined;
+		malody: MalodyVersion;
+		/** One of several, which have the version together. */
+		several: boolean;
 		client: Client;
 		converting: boolean;
 		onchange: () => void;
 	}
 
-	let { skin, edit, target, client, converting, onchange }: Props = $props();
+	let {
+		skin,
+		edit,
+		target,
+		malody = $bindable(),
+		several,
+		client,
+		converting,
+		onchange
+	}: Props = $props();
 
 	const id = $props.id();
 	let shownKeys = $state(0);
@@ -66,7 +80,7 @@
 			.map((count) => edit.layouts.find(({ keys }) => keys === count))
 			.find(Boolean) ?? edit.layouts[0]
 	);
-	const has = (keys: number) => !target || SKIN_KEYS[target].includes(keys);
+	const has = (keys: number) => !target || skinKeys(target, malody).includes(keys);
 	const left = $derived(
 		edit.layouts.filter(({ keys }) => !has(keys)).map(({ keys }) => `${keys}K`)
 	);
@@ -84,7 +98,7 @@
 		{ key: 'judgementY', label: 'Judgement position' },
 		{ key: 'comboY', label: 'Combo position' }
 	] as const;
-	/** Malody shows no judgements and no combo if the skin has none, the others show their own. */
+	/** A skin for Malody places judgements and combo only if it has pictures of them. The others show their own. */
 	const sliders = $derived(
 		all.filter(
 			({ key }) =>
@@ -121,6 +135,9 @@
 </script>
 
 <div class="sheet">
+	{#if target === 'malody' && !several}
+		<MalodyOption bind:version={malody} {onchange} />
+	{/if}
 	<fieldset>
 		<legend>Key counts</legend>
 		<ul class="flex flex-wrap gap-[0.6rem]">
@@ -152,7 +169,7 @@
 		</ul>
 		{#if target && left.length > 0}
 			<p id="{id}-left" class="mt-3 text-soft">
-				Left out - {left.join(', ')}. Watari makes 4K and 7K skins for {games[target].name}.
+				Left out - {left.join(', ')}. {skinKeysOf(target, malody)}
 			</p>
 		{/if}
 	</fieldset>

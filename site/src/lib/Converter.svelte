@@ -4,11 +4,12 @@
 		InputError,
 		MAP_DEFAULTS,
 		MAP_KEYS,
-		SKIN_KEYS,
+		skinKeys,
 		type Batch,
 		type Converted,
 		type Game,
 		type InputFile,
+		type MalodyVersion,
 		type Skipped
 	} from '@watari/convert';
 	import { onDestroy, tick } from 'svelte';
@@ -16,6 +17,7 @@
 	import BatchOptions from './BatchOptions.svelte';
 	import Failures from './Failures.svelte';
 	import GameIcon from './GameIcon.svelte';
+	import MalodyOption from './MalodyOption.svelte';
 	import MapOptions, { type Emptied } from './MapOptions.svelte';
 	import Outcome from './Outcome.svelte';
 	import SkinOptions from './SkinOptions.svelte';
@@ -24,8 +26,8 @@
 	import Working from './Working.svelte';
 	import { filesOf } from './drop.ts';
 	import { SkinEdit, SongEdit } from './edits.svelte.ts';
-	import { games } from './games.ts';
-	import { about, nameOf, refuses, type Entry } from './text.ts';
+	import { games, malodySkins } from './games.ts';
+	import { about, nameOf, refuses, skinKeysOf, type Entry } from './text.ts';
 	import { view } from './view.svelte.ts';
 
 	interface Props {
@@ -57,6 +59,7 @@
 	let editing = $state<number>();
 	let chosen = $state<Game>();
 	let settings = $state<Emptied>({ ...MAP_DEFAULTS });
+	let malody = $state<MalodyVersion>('4.3.7');
 	let result = $state.raw<Converted>();
 	let picks = $state<boolean[]>([]);
 	let space = $state<number>();
@@ -91,6 +94,9 @@
 	const targets = $derived(all.filter((game) => game !== source));
 	const target = $derived(chosen && targets.includes(chosen) ? chosen : undefined);
 	const output = $derived(target && (skin ? games[target].skin : games[target]));
+	/** The kind of file that a game gets. */
+	const outputOf = (game: Game) =>
+		!skin ? games[game].output : game === 'malody' ? malodySkins[malody] : games[game].skin?.output;
 	const has = (keys: number) => !target || MAP_KEYS[target].includes(keys);
 	const chosenEntries = $derived(
 		entries.filter(
@@ -100,7 +106,9 @@
 	const nothingPicked = $derived.by(() => {
 		if (several) return chosenEntries.length === 0;
 		if (entry?.skin)
-			return !entry.edit.picked.some(({ keys }) => !target || SKIN_KEYS[target].includes(keys));
+			return !entry.edit.picked.some(
+				({ keys }) => !target || skinKeys(target, malody).includes(keys)
+			);
 		return !entry?.edit.picked.some(({ chart }) => has(chart.keys));
 	});
 	const working = $derived(progress && chosenEntries[progress.done]);
@@ -112,7 +120,7 @@
 		if (skin)
 			return none
 				? 'Choose at least one key count.'
-				: `Watari makes 4K and 7K skins for ${games[target].name}. Choose one of them.`;
+				: `${skinKeysOf(target, malody)} Choose one of them.`;
 		if (none) return 'Choose at least one difficulty.';
 		return `${games[target].name} has no mode for the difficulties you chose.`;
 	});
@@ -183,7 +191,7 @@
 			if (entries.length === 0) {
 				problem = skipped.length
 					? 'Nothing in these files can be converted.'
-					: 'There is no map or skin in these files. Watari reads .osz, .osu, .qp, .qua, .sm, .ssc, .mcz, .mc, .osk, .qs, .msz and zipped song or skin folders.';
+					: 'There is no map or skin in these files. Watari reads .osz, .osu, .qp, .qua, .sm, .ssc, .mcz, .mc, .osk, .qs, .msz, .msp and zipped song or skin folders.';
 				status = 'idle';
 				return;
 			}
@@ -274,6 +282,7 @@
 				? client.convertSkin({
 						skin: entry.skin.id,
 						target,
+						malody,
 						...entry.edit.changes()
 					})
 				: client.convert({
@@ -311,7 +320,7 @@
 			const made = await client.convertAll(
 				items,
 				target,
-				mapSettings(),
+				{ ...mapSettings(), malody },
 				(done, total) => {
 					if (mine === run) progress = { done, total };
 				},
@@ -371,7 +380,7 @@
 	class="sr-only"
 	type="file"
 	multiple
-	accept=".osz,.osu,.qp,.qua,.sm,.ssc,.mcz,.mc,.osk,.qs,.msz,.zip,.smzip,audio/*,image/*"
+	accept=".osz,.osu,.qp,.qua,.sm,.ssc,.mcz,.mc,.osk,.qs,.msz,.msp,.zip,.smzip,audio/*,image/*"
 	tabindex="-1"
 	aria-label="Map or skin files"
 	onchange={(event) => {
@@ -483,7 +492,7 @@
 								<span class="text-(--own)">{games[game].name}</span>
 								{#if entry}
 									<small class="ml-auto text-sm font-semibold text-soft max-sm:hidden">
-										{(skin ? games[game].skin : games[game])?.output} file
+										{outputOf(game)} file
 									</small>
 								{/if}
 							</label>
@@ -560,6 +569,13 @@
 								<MapOptions {target} bind:settings />
 							</fieldset>
 						{/if}
+						{#if target === 'malody' && chosenEntries.some(({ skin }) => skin)}
+							<MalodyOption
+								bind:version={malody}
+								disabled={status === 'converting'}
+								onchange={forget}
+							/>
+						{/if}
 						<BatchOptions
 							{entries}
 							bind:picks
@@ -577,6 +593,8 @@
 								skin={entry.skin}
 								edit={entry.edit}
 								{target}
+								bind:malody
+								{several}
 								{client}
 								converting={status === 'converting'}
 								onchange={forget}
