@@ -226,6 +226,16 @@ describe('the Init of a script', () => {
 		expect(width('local t = { [true] = 5 } t[false] = 6 m.Width = t[true] + t[false]')).toBe(11);
 	});
 
+	it('does not know a module in any branch if an unknown one was changed before', () => {
+		const game = new Game();
+		game.module('k').entries.set('Height', 7.2);
+		const code = `m = Module:Find('m') m.Width = 1 Module:Find(Game:Name()).Height = 6
+			if Game:Mod() then local a = Module:Find('k')
+			else if Module:Find('k').Height ~= 7.2 then m.Width = 5 end end`;
+		readInit(`function Init() ${code} end`, game);
+		expect(game.width('m')).toBe(UNKNOWN);
+	});
+
 	it('follows a table with several names', () => {
 		expect(width('local k = m k.Width = 5 m.Width = m.Width + 1')).toBe(6);
 		expect(width('local t = { m } t[1].Width = 5')).toBe(5);
@@ -339,6 +349,17 @@ describe('the Init of a script', () => {
 	});
 
 	it.each([
+		['local a', 'local a '.repeat(500)],
+		['do end', 'do end '.repeat(500)],
+		['many names', `local ${'a, '.repeat(500)}a`],
+		['many targets', `${'x, '.repeat(500)}x = 1`],
+		['many parameters', `f()`, `local function f(${'a, '.repeat(500)}a) end`]
+	])('counts what has no expression: %s', (_, body, before = '') => {
+		// 1000 rounds are few, so only what is in them can be too much.
+		expect(() => init(`${before} for i = 1, 1000 do ${body} end`)).toThrow('too much');
+	});
+
+	it.each([
 		[
 			'equal strings',
 			`local a, b = 'x', 'x' for i = 1, 16 do a = a .. a b = b .. b end
@@ -350,7 +371,12 @@ describe('the Init of a script', () => {
 				t[a] = 1 for i = 1, 1000 do n.Width = t[b] end`
 		],
 		['locals in uncertain parts', 'while Game:Mod() do for i = 1, 1e9 do local a end end'],
-		['tables in uncertain parts', 'while Game:Mod() do for i = 1, 1e9 do local a = {} end end']
+		['tables in uncertain parts', 'while Game:Mod() do for i = 1, 1e9 do local a = {} end end'],
+		[
+			'functions that keep their names',
+			`local t = {} while Game:Mod() do for i = 1, 1e9 do
+				${'local a '.repeat(200)} t[i] = function() end end end`
+		]
 	])('stops in time and space at a million: %s', (_, code) => {
 		const game = new Game(1e6);
 		const before = heap();

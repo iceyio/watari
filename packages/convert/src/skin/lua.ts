@@ -948,6 +948,8 @@ const MATH = new Map<Value, (...numbers: number[]) => number>(
 const LOOKING = new Set(
 	'pairs ipairs next print type tostring tonumber select unpack assert'.split(' ')
 );
+/** What tables, functions and the names of a block cost more than other values, for their room. */
+const ROOM = 10;
 const LIBRARIES = new Set(['math', 'string', 'table']);
 /** With these a script can run other code, or change what an assignment does. */
 const BEYOND = new Set(
@@ -984,8 +986,8 @@ interface Doubt {
  * right, so all that could be otherwise is `UNKNOWN`. It takes for granted that the script runs in
  * the game without an error.
  *
- * `host.spend` should stop at a million. Real scripts take about 20,000, and hostile ones end within
- * a second or two and 100 MB.
+ * `host.spend` should stop at a million. The real scripts at hand take under 20,000. The hostile ones
+ * that were tried stop within a second or two and hold less than 100 MB.
  */
 export function readInit(source: string, host: Host): void {
 	host.spend(source.length);
@@ -1026,6 +1028,7 @@ class InitReader extends Reader {
 		const { scope } = this;
 		let result: Value | undefined;
 		for (const [i, stat] of body.entries()) {
+			this.host.spend(1);
 			const left = this.#left;
 			result = this.#statement(stat);
 			if (result !== undefined) break;
@@ -1131,16 +1134,17 @@ class InitReader extends Reader {
 	}
 
 	#assign({ targets, values: list, local }: Extract<Stat, { k: 'set' }>): void {
+		this.host.spend(targets.length);
 		// Lua works out all places first: `i, t[i] = 2, 5` uses the old `i`.
 		const places = targets.map((target): { of: Value; key: Value } | null =>
 			target.k === 'index' ? { of: this.value(target.of), key: this.value(target.key) } : null
 		);
 		const values = list.map((value, i): Value =>
 			// A function is not hidden as long as it has a name.
-			value.k === 'function' && targets[i]?.k === 'name' ? super.value(value) : this.value(value)
+			value.k === 'function' && targets[i]?.k === 'name' ? this.#script(value) : this.value(value)
 		);
 		// Functions from before keep the names they saw.
-		if (local) this.scope = new Scope(this.scope, this.#doubt);
+		if (local) this.#open(this.scope);
 		// Lua assigns from right to left. Of two locals with one name the last one counts.
 		const order = [...targets.entries()];
 		for (const [i, target] of local ? order : order.reverse()) {
@@ -1156,6 +1160,11 @@ class InitReader extends Reader {
 				else this.#write(this.#home(target.name), target.name, value);
 			}
 		}
+	}
+
+	#open(outer: Map<string, Value>): void {
+		this.host.spend(ROOM);
+		this.scope = new Scope(outer, this.#doubt);
 	}
 
 	/** Where a name is, or would be made. */
@@ -1226,7 +1235,8 @@ class InitReader extends Reader {
 		const left = this.#left;
 		const news = this.#maybe([
 			() => {
-				this.scope = new Scope(script.scope, this.#doubt);
+				this.host.spend(script.parameters.length);
+				this.#open(script.scope);
 				for (const [i, name] of script.parameters.entries())
 					this.scope.set(name, args[i] ?? UNKNOWN);
 				return this.block(script.body);
@@ -1256,7 +1266,7 @@ class InitReader extends Reader {
 			}
 			case 'function':
 				this.#hidden = true;
-				return super.value(expr);
+				return this.#script(expr);
 			case 'table':
 				return this.#table(expr.items);
 			case 'index': {
@@ -1283,10 +1293,14 @@ class InitReader extends Reader {
 		}
 	}
 
+	#script(expr: Expr): Value {
+		this.host.spend(ROOM);
+		return super.value(expr);
+	}
+
 	#table(items: Extract<Expr, { k: 'table' }>['items']): Table {
 		const table = new Table();
-		// It takes far more room than other values.
-		this.host.spend(10);
+		this.host.spend(ROOM);
 		this.#tables.add(table.entries);
 		this.#doubt?.fresh.add(table.entries);
 		let n = 1;
@@ -1415,8 +1429,11 @@ class InitReader extends Reader {
 		if (answer === UNKNOWN) this.#escape(values);
 		if (answer instanceof Table && !this.#tables.has(answer.entries)) {
 			this.#tables.add(answer.entries);
+			// Written directly, since this holds in every branch and not only in the one at hand.
 			answer.entries.set(OTHERS, UNKNOWN);
-			for (const key of this.#astray) this.#set(answer, key, UNKNOWN);
+			const astray = this.#astray.has(UNKNOWN) ? answer.entries.keys() : this.#astray;
+			this.host.spend(this.#astray.size);
+			for (const key of astray) (answer.entries as Entries).set(key as Key, UNKNOWN);
 		}
 		return answer;
 	}
