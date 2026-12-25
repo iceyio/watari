@@ -345,6 +345,25 @@ fn etterna_says_which_game_type_and_refuses_the_rest() {
 }
 
 #[test]
+fn etterna_reports_differing_banners() {
+    let mut first = one("a.qua", &qua(4, &song(4, false)));
+    let mut second = one("b.qua", &qua(4, &song(4, false)));
+    first.banner = Some("bn1.jpg".into());
+    second.banner = Some("bn2.jpg".into());
+    let maps = [first, second];
+    let mut req = request(Game::Etterna, &maps);
+    req.charts[0].banner = Some("bn1.jpg".into());
+    req.charts[1].banner = Some("bn2.jpg".into());
+    let result = write(&maps, &req).unwrap();
+    assert!(
+        result
+            .report
+            .iter()
+            .any(|item| item.level == Level::Dropped && item.what == "Banner of this difficulty")
+    );
+}
+
+#[test]
 fn a_scratch_lane_becomes_a_column_and_is_reported() {
     let text = qua(7, &song(8, false)).replace("Mode: Keys7", "Mode: Keys7\nHasScratchKey: true");
     let map = one("x.qua", &text);

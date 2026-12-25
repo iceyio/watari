@@ -429,6 +429,13 @@ fn write_etterna(
                 "An Etterna song has one background for all its difficulties.",
             );
         }
+        if job.request.banner.is_some() && job.request.banner != banner {
+            job.say(
+                Level::Dropped,
+                "Banner of this difficulty",
+                "An Etterna song has one banner for all its difficulties.",
+            );
+        }
         if job.preview_us().is_some() && job.preview_us() != preview {
             job.say(
                 Level::Dropped,

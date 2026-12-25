@@ -276,6 +276,40 @@ test('a file that cannot be read does not stop the others', async () => {
 	expect(skipped).toEqual([{ name: 'gone.mp3', reason: 'The browser cannot read this file.' }]);
 });
 
+test('Etterna skips unpacking later differing backgrounds and banners and reports them', async () => {
+	const base = sample('quaver/4K.qua');
+	const withPics = (name: string, bg: string, bn: string) =>
+		base
+			.replace(/DifficultyName:.*/, `DifficultyName: ${name}`)
+			.replace(/BackgroundFile:.*/, `BackgroundFile: ${bg}`) + `\nBannerFile: ${bn}\n`;
+	const files: Files = {
+		'0.qua': withPics('None', '', ''),
+		'1.qua': withPics('First', 'b1.jpg', 'bn1.jpg'),
+		'2.qua': withPics('Second', 'b2.jpg', 'bn2.jpg'),
+		'b1.jpg': image,
+		'bn1.jpg': image,
+		'b2.jpg': image,
+		'bn2.jpg': image
+	};
+	const [from, { songs }] = await open(files);
+	const { file, report } = await from.convert(request(songs[0]!, 'etterna'));
+	const written = [...(await unzip(file)).keys()].map((path) => path.split('/').at(-1));
+	expect(written).toContain('b1.jpg');
+	expect(written).toContain('bn1.jpg');
+	expect(written).not.toContain('b2.jpg');
+	expect(written).not.toContain('bn2.jpg');
+	expect(report.some(({ what }) => what === 'Background: b2.jpg')).toBe(false);
+	expect(report.some(({ what }) => what === 'Banner: bn2.jpg')).toBe(false);
+	expect(
+		report.some(
+			({ level, what }) => level === 'dropped' && what === 'Background of this difficulty'
+		)
+	).toBe(true);
+	expect(
+		report.some(({ level, what }) => level === 'dropped' && what === 'Banner of this difficulty')
+	).toBe(true);
+});
+
 describe('what stops a batch', () => {
 	afterEach(() => vi.unstubAllGlobals());
 

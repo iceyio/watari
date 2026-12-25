@@ -364,6 +364,8 @@ export class Session {
 		// The same for every difficulty. Undefined if each keeps its own.
 		const background = await media.chosen(request.background, 'Background');
 		const banner = target === 'osu' ? null : await media.chosen(request.banner, 'Banner');
+		let firstBg: string | null = background ?? null;
+		let firstBanner: string | null = banner ?? null;
 		const charts = [];
 		for (const { id, name } of request.charts) {
 			const chart = song.charts.find((chart) => chart.id === id);
@@ -380,16 +382,33 @@ export class Session {
 				const file = await media.sound(sound, request.target !== 'etterna');
 				if (file) sounds[sound] = file;
 			}
+			const chartBg =
+				background === undefined
+					? await media.image(
+							chart.background,
+							'Background',
+							id,
+							target !== 'etterna' || firstBg === null
+						)
+					: background;
+			if (firstBg === null && chartBg !== null) firstBg = chartBg;
+			const chartBanner =
+				banner === undefined
+					? await media.image(
+							chart.banner,
+							'Banner',
+							id,
+							target !== 'etterna' || firstBanner === null
+						)
+					: banner;
+			if (firstBanner === null && chartBanner !== null) firstBanner = chartBanner;
 			charts.push({
 				id,
 				name,
 				creator: request.creator ?? chart.creator,
 				audio: await media.audio(chart),
-				background:
-					background === undefined
-						? await media.image(chart.background, 'Background', id)
-						: background,
-				banner: banner === undefined ? await media.image(chart.banner, 'Banner', id) : banner,
+				background: chartBg,
+				banner: chartBanner,
 				sounds
 			});
 		}
@@ -583,12 +602,22 @@ class Media {
 		return name;
 	}
 
-	async image(reference: string | null, what: string, chart: number): Promise<string | null> {
+	async image(
+		reference: string | null,
+		what: string,
+		chart: number,
+		copy = true
+	): Promise<string | null> {
 		if (!reference) return null;
 		const source = this.#find(reference);
 		if (!source) {
+			if (!copy) return `${reference}\0`;
 			this.#say('dropped', what, `${reference} is missing from the files.`, chart);
 			return null;
+		}
+		if (!copy) {
+			const known = this.#taken.get(source);
+			return known !== undefined ? known : `${source.path}\0`;
 		}
 		const name = await this.#take(source, what);
 		if (name !== null) this.#say('converted', `${what}: ${name}`, 'Copied unchanged.');
