@@ -359,6 +359,82 @@ describe('the Init of a script', () => {
 		expect(() => init(`${before} for i = 1, 1000 do ${body} end`)).toThrow('too much');
 	});
 
+	// Every loop of the reader whose length a script decides, in the order of the code, with what one
+	// round of the hostile loop has to cost at least. `i` is of that loop, so it is found at once.
+	const many = 'i, '.repeat(2000);
+	const long = 'n'.repeat(1.5e5);
+	const list = 'local t = {} for i = 1, 5000 do t[i] = i end';
+	const equal = `local a, b, t = 'x', 'x', {} for i = 1, 16 do a = a .. a b = b .. b end t[a] = 1`;
+	const early = `if Game:Mod() then return end do return end ${'do end '.repeat(5e4)}`;
+	it.each([
+		['statements', 2000, 'do end '.repeat(2000)],
+		['the rest after a return', 5e4, 'f()', `local function f() ${early} end`],
+		['returned values', 2000, 'f(1)', `local function f(i) return ${many}i end`],
+		['branches', 300, `local x if x then ${'elseif x then '.repeat(300)} end`],
+		['rounds of a known loop', 1000, 'for j = 1, 1000 do end'],
+		['rounds of an unknown loop', 10, `${'while Game:Mod() do '.repeat(10)} ${'end '.repeat(10)}`],
+		['changes to undo', 1000, `if Game:Mod() then ${'x = 1 '.repeat(500)} end`],
+		[
+			'changes to undo again',
+			100,
+			`${'if Game:Mod() then '.repeat(100)} x = i ${'end '.repeat(100)}`
+		],
+		['targets', 2000, `${many}i = 1`],
+		['names of a local', 2000, `local a = ${many}i`],
+		['scopes', 500, 'x = 1', `x = 0 ${'local a '.repeat(5000)}`],
+		[
+			'tables that may have changed',
+			5000,
+			'Module:Find(Game:Mod()).a = 1',
+			'local t = {} for i = 1, 5000 do t[i] = {} end'
+		],
+		['entries that may have changed', 5000, 't[Game:Mod()] = 1', list],
+		['equal strings', 65536, 'x = a == b', equal],
+		['equal keys', 65536, 'x = t[b]', equal],
+		['equal keys to write to', 65536, 't[b] = 1', equal],
+		['equal names of methods', 65536, `t:${'x'.repeat(65536)}()`, equal],
+		['equal names for the game', 65536, 'Module:Find(a)', equal],
+		// Names in the text are one string if they are equal.
+		['equal names', 1, `${long} = ${long}`],
+		['equal names of parameters', 1, 'f()', `local function f(${`${long}, `.repeat(4)}a) end`],
+		['entries that went to the game', 5000, 'Game:Change(t)', list],
+		['functions that went to the game', 1, 'pcall(f)', 'function f() end'],
+		['parameters', 2000, 'f()', `local function f(${'a, '.repeat(2000)}a) end`],
+		['entries of a new table', 2000, `t[i] = { ${many}i }`, 'local t = {}'],
+		['the length of a table', 5000, 'x = #t', list],
+		['arguments', 2000, `f(${many}i)`, 'local function f() end'],
+		['arguments for the game', 2000, `Game:Change(${many}i)`],
+		['arguments for a library', 2000, `x = math.max(${many}i)`],
+		[
+			'modules found after a change',
+			5000,
+			`Module:Find('k' .. i)`,
+			'for i = 1, 5000 do Module:Find(Game:Mod())[i] = 1 end'
+		],
+		['entries of table.insert', 5000, 'table.insert(t, 1)', list],
+		['joined tables', 10000, 'x = t .. t', list],
+		['joined strings', 131072, 'x = a .. b', equal]
+	])(
+		'is paid for %s',
+		(_, least, body, before = '') => {
+			const read = (rounds: number, most: number) => {
+				let work = 0;
+				const start = performance.now();
+				const game = new Game();
+				game.spend = (more) => {
+					work += more;
+					if (work > most) throw new Error('too much');
+					if (performance.now() - start > 20_000) throw new Error('too slow');
+				};
+				readInit(`function Init() ${before} for i = 1, ${rounds} do ${body} end end`, game);
+				return work;
+			};
+			expect(read(2, Infinity) - read(1, Infinity)).toBeGreaterThanOrEqual(least);
+			expect(() => read(1e9, 1e6)).toThrow('too much');
+		},
+		60_000
+	);
+
 	it.each([
 		[
 			'equal strings',

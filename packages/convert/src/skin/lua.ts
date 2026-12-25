@@ -105,6 +105,8 @@ function tokenize(source: string, strict: boolean): Token[] {
 	const long = /\[(=*)\[/y;
 	// Ends that do not come any more, so that they are looked for once and not at every bracket.
 	const missing = new Set<string>();
+	// Equal names become one string, so that looking one up takes no longer if it is long.
+	const names = new Map<string, string>();
 	const tokens: Token[] = [];
 	while (pattern.lastIndex < source.length) {
 		const at = pattern.lastIndex;
@@ -135,8 +137,10 @@ function tokenize(source: string, strict: boolean): Token[] {
 				coded: strict && /\\[a-mo-qsu-z\d]/.test(quoted)
 			});
 		else if (number !== undefined) tokens.push({ type: 'number', text: number });
-		else if (name !== undefined) tokens.push({ type: 'name', text: name });
-		else if (op !== undefined)
+		else if (name !== undefined) {
+			if (!names.has(name)) names.set(name, name);
+			tokens.push({ type: 'name', text: names.get(name) ?? name });
+		} else if (op !== undefined)
 			tokens.push({
 				type: 'op',
 				text: { '!=': '~=', '&&': 'and', '||': 'or', '!': 'not' }[op] ?? op
@@ -1033,6 +1037,7 @@ class InitReader extends Reader {
 			result = this.#statement(stat);
 			if (result !== undefined) break;
 			if (this.#left && !left) {
+				this.host.spend(body.length - i);
 				this.#maybe([() => this.block(body.slice(i + 1))]);
 				break;
 			}
@@ -1115,6 +1120,7 @@ class InitReader extends Reader {
 			for (const entries of doubt.fresh) this.#tables.delete(entries);
 		}
 		this.#doubt = outer;
+		this.host.spend(changed.length);
 		let news = false;
 		for (const { entries, key } of changed) {
 			const value = entries.get(key);
@@ -1247,7 +1253,12 @@ class InitReader extends Reader {
 		return news;
 	}
 
+	/**
+	 * Every visit of an expression is paid for here, and every visit of a statement in `block`. Only a
+	 * function that gets a name goes straight to `#script`, which costs more.
+	 */
 	protected override value(expr: Expr): Value {
+		this.host.spend(1);
 		const value = this.#work(expr);
 		// Larger whole numbers are not the same in Lua and here.
 		return typeof value === 'number' && !(Math.abs(value) <= Number.MAX_SAFE_INTEGER)
@@ -1383,7 +1394,10 @@ class InitReader extends Reader {
 		let called: Value | undefined;
 		if (method === null)
 			called = of.k === 'name' ? this.#home(of.name).get(of.name) : this.value(of);
-		else if (on instanceof Table) called = on.entries.get(method);
+		else if (on instanceof Table) {
+			this.#compare(method);
+			called = on.entries.get(method);
+		}
 		const values = args.map((arg) => this.value(arg));
 		if (called instanceof Script) {
 			this.#run(called, method === null ? values : [on, ...values]);
@@ -1432,7 +1446,7 @@ class InitReader extends Reader {
 			// Written directly, since this holds in every branch and not only in the one at hand.
 			answer.entries.set(OTHERS, UNKNOWN);
 			const astray = this.#astray.has(UNKNOWN) ? answer.entries.keys() : this.#astray;
-			this.host.spend(this.#astray.size);
+			this.host.spend(ROOM + this.#astray.size);
 			for (const key of astray) (answer.entries as Entries).set(key as Key, UNKNOWN);
 		}
 		return answer;
