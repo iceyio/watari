@@ -359,10 +359,13 @@ describe('the Init of a script', () => {
 		expect(() => init(`${before} for i = 1, 1000 do ${body} end`)).toThrow('too much');
 	});
 
+	// 20 keys of the same length, over 16,383 letters: the engine tells them apart only by comparing.
+	const keys = `local a, t = 'x', {} for i = 1, 14 do a = a .. a end
+		for i = 101, 120 do t[a .. i] = 1 end`;
 	// Every loop of the reader whose length a script decides, in the order of the code, with what one
 	// round of the hostile loop has to cost at least. `i` is of that loop, so it is found at once.
 	const many = 'i, '.repeat(2000);
-	const long = 'n'.repeat(1.5e5);
+	const long = 'n'.repeat(1000);
 	const list = 'local t = {} for i = 1, 5000 do t[i] = i end';
 	const equal = `local a, b, t = 'x', 'x', {} for i = 1, 16 do a = a .. a b = b .. b end t[a] = 1`;
 	const early = `if Game:Mod() then return end do return end ${'do end '.repeat(5e4)}`;
@@ -392,7 +395,7 @@ describe('the Init of a script', () => {
 		['equal strings', 65536, 'x = a == b', equal],
 		['equal keys', 65536, 'x = t[b]', equal],
 		['equal keys to write to', 65536, 't[b] = 1', equal],
-		['equal names of methods', 65536, `t:${'x'.repeat(65536)}()`, equal],
+		['equal names of methods', 1000, `t:${long}()`, equal],
 		['equal names for the game', 65536, 'Module:Find(a)', equal],
 		// Names in the text are one string if they are equal.
 		['equal names', 1, `${long} = ${long}`],
@@ -413,7 +416,22 @@ describe('the Init of a script', () => {
 		],
 		['entries of table.insert', 5000, 'table.insert(t, 1)', list],
 		['joined tables', 10000, 'x = t .. t', list],
-		['joined strings', 131072, 'x = a .. b', equal]
+		['joined strings', 131072, 'x = a .. b', equal],
+		['long keys that may have changed', 20 * 16384, 't[Game:Mod()] = 1', keys],
+		['long keys of joined tables', 40 * 16384, 'x = t .. t', keys],
+		['a long key set in what is not known', 65536, 'Game:Mod()[a] = 1', equal],
+		[
+			'long keys of changes to undo',
+			100 * 65536,
+			`local u = {} ${'if Game:Mod() then '.repeat(50)} u[a] = 2 ${'end '.repeat(50)}`,
+			equal
+		],
+		[
+			'long keys that a new table may hold',
+			65536,
+			`Module:Find('k' .. i)`,
+			`${equal} Game:Mod()[a] = 1`
+		]
 	])(
 		'is paid for %s',
 		(_, least, body, before = '') => {
@@ -476,6 +494,41 @@ describe('the Init of a script', () => {
 		expect(used).toBeLessThan(100e6);
 	});
 
+	// Names of the same length that differ at the end, which the engine compares letter by letter.
+	const names = Array.from({ length: 27 }, (_, i) => `${'n'.repeat(16384)}${100 + i}`);
+	const eight = names.slice(0, 8).join();
+	it.each([
+		[
+			'long local names',
+			`local ${names.join()} for i = 1, 1e9 do
+				q = ${`${names[0]}, `.repeat(12)}1 end`
+		],
+		[
+			'long names that are returned',
+			`local ${names.join()} local function f() return ${eight} end for i = 1, 1e9 do f() end`
+		]
+	])('stops soon at %s', (_, code) => {
+		const start = performance.now();
+		expect(() => readInit(`function Init() ${code} end`, new Game(1e6))).toThrow(
+			/too much|name too long/
+		);
+		expect(performance.now() - start).toBeLessThan(2000);
+	});
+
+	it('refuses names of more than 1000 letters', () => {
+		const long = 'n'.repeat(1001);
+		for (const code of [
+			`local ${long}`,
+			`${long} = 1`,
+			`x = t.${long}`,
+			`t:${long}()`,
+			`local function f(${long}) end`,
+			`x = { ${long} = 1 }`
+		])
+			expect(() => init(code), code).toThrow(LuaError);
+		expect(() => init(`local ${'n'.repeat(1000)}`)).not.toThrow();
+	});
+
 	it('leaves no number behind when it stops', () => {
 		const game = new Game();
 		expect(() =>
@@ -494,5 +547,10 @@ describe('noteskins', () => {
 	it('keep // as a comment and skip loops', () => {
 		const { scope } = readLua('a = 1 // 2\nfor i = 1, 3 do a = i end', new Game());
 		expect(scope.get('a')).toBe(1);
+	});
+
+	it('read long names', () => {
+		const long = 'n'.repeat(1001);
+		expect(readLua(`${long} = 1`, new Game()).scope.get(long)).toBe(1);
 	});
 });

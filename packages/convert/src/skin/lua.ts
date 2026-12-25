@@ -138,6 +138,8 @@ function tokenize(source: string, strict: boolean): Token[] {
 			});
 		else if (number !== undefined) tokens.push({ type: 'number', text: number });
 		else if (name !== undefined) {
+			// Names of over 16,383 letters are slow to look up, which nothing would pay for.
+			if (strict && name.length > 1000) throw new LuaError('name too long');
 			if (!names.has(name)) names.set(name, name);
 			tokens.push({ type: 'name', text: names.get(name) ?? name });
 		} else if (op !== undefined)
@@ -615,6 +617,10 @@ class Reader {
 		return undefined;
 	}
 
+	/** Called for strings of any length before they are compared. Only `readInit` pays for that. */
+	// eslint-disable-next-line @typescript-eslint/no-unused-vars
+	protected compare(_value: Value): void {}
+
 	/** A single call can stand for several values. */
 	#values(list: Expr[]): Value[] {
 		const [only] = list;
@@ -700,7 +706,10 @@ class Reader {
 				table.actor = a.actor;
 				this.host.spend(a.entries.size + b.entries.size);
 				for (const { entries } of [a, b])
-					for (const [key, value] of entries) table.entries.set(key, value);
+					for (const [key, value] of entries) {
+						this.compare(key);
+						table.entries.set(key, value);
+					}
 				return table;
 			}
 			const texts = [a, b].map((x) =>
@@ -990,7 +999,7 @@ interface Doubt {
  * right, so all that could be otherwise is `UNKNOWN`. It takes for granted that the script runs in
  * the game without an error.
  *
- * `host.spend` should stop at a million. The real scripts at hand take under 20,000. The hostile ones
+ * `host.spend` should stop at a million. The real scripts at hand take under 25,000. The hostile ones
  * that were tried stop within a second or two and hold less than 100 MB.
  */
 export function readInit(source: string, host: Host): void {
@@ -1111,6 +1120,7 @@ class InitReader extends Reader {
 			this.host.spend(doubt.changes.length);
 			for (const change of doubt.changes.reverse()) {
 				const { entries, key, before } = change;
+				this.compare(key);
 				if (entries.get(key) instanceof Script) this.#hidden = true;
 				if (before === undefined) entries.delete(key);
 				else entries.set(key, before);
@@ -1123,6 +1133,7 @@ class InitReader extends Reader {
 		this.host.spend(changed.length);
 		let news = false;
 		for (const { entries, key } of changed) {
+			this.compare(key);
 			const value = entries.get(key);
 			if (value === UNKNOWN) continue;
 			if (value instanceof Script) this.#hidden = true;
@@ -1204,6 +1215,7 @@ class InitReader extends Reader {
 		if (typeof key === 'object') return;
 		const at = known ? key : UNKNOWN;
 		if (of !== UNKNOWN) return this.#enter(of.entries, at, UNKNOWN);
+		this.compare(at);
 		this.#astray.add(at);
 		this.host.spend(this.#tables.size);
 		for (const entries of this.#tables) this.#enter(entries, at, UNKNOWN);
@@ -1212,15 +1224,18 @@ class InitReader extends Reader {
 	#enter(entries: Entries, key: Key | typeof UNKNOWN, value: Value): void {
 		if (key === UNKNOWN) {
 			this.host.spend(entries.size);
-			for (const each of [OTHERS, ...entries.keys()]) this.#write(entries, each, UNKNOWN);
+			for (const each of [OTHERS, ...entries.keys()]) {
+				this.compare(each);
+				this.#write(entries, each, UNKNOWN);
+			}
 		} else {
-			this.#compare(key);
+			this.compare(key);
 			this.#write(entries, key, value);
 		}
 	}
 
 	/** Equal strings are compared letter by letter, also as keys. */
-	#compare(value: Value): void {
+	protected override compare(value: Value): void {
 		if (typeof value === 'string') this.host.spend(value.length);
 	}
 
@@ -1288,7 +1303,7 @@ class InitReader extends Reader {
 				const name = this.value(key);
 				if (!(table instanceof Table)) return UNKNOWN;
 				if (typeof name === 'symbol' || typeof name === 'object') return UNKNOWN;
-				this.#compare(name);
+				this.compare(name);
 				const entries: Entries = table.entries;
 				return entries.get(name) ?? entries.get(OTHERS) ?? null;
 			}
@@ -1349,7 +1364,7 @@ class InitReader extends Reader {
 		if (op === '==' || op === '~=') {
 			const b = this.value(expr.b);
 			if (a === UNKNOWN || b === UNKNOWN) return UNKNOWN;
-			this.#compare(a);
+			this.compare(a);
 			return (a === b) === (op === '==');
 		}
 		if (op === '%') {
@@ -1395,7 +1410,7 @@ class InitReader extends Reader {
 		if (method === null)
 			called = of.k === 'name' ? this.#home(of.name).get(of.name) : this.value(of);
 		else if (on instanceof Table) {
-			this.#compare(method);
+			this.compare(method);
 			called = on.entries.get(method);
 		}
 		const values = args.map((arg) => this.value(arg));
@@ -1438,7 +1453,7 @@ class InitReader extends Reader {
 	}
 
 	#ask(object: string, method: string, values: Value[]): Value {
-		for (const value of values) this.#compare(value);
+		for (const value of values) this.compare(value);
 		const answer = this.host.ask ? this.host.ask(object, method, values) : UNKNOWN;
 		if (answer === UNKNOWN) this.#escape(values);
 		if (answer instanceof Table && !this.#tables.has(answer.entries)) {
@@ -1447,7 +1462,10 @@ class InitReader extends Reader {
 			answer.entries.set(OTHERS, UNKNOWN);
 			const astray = this.#astray.has(UNKNOWN) ? answer.entries.keys() : this.#astray;
 			this.host.spend(ROOM + this.#astray.size);
-			for (const key of astray) (answer.entries as Entries).set(key as Key, UNKNOWN);
+			for (const key of astray) {
+				this.compare(key as Value);
+				(answer.entries as Entries).set(key as Key, UNKNOWN);
+			}
 		}
 		return answer;
 	}
