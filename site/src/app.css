@@ -65,9 +65,9 @@
 	margin-inline: auto;
 }
 
-/* The one column of the converter. */
+/* The one column of the converter. Skins set a wider `--column`. */
 @utility column-width {
-	width: min(100% - 2rem, 46rem);
+	width: min(100% - 2rem, var(--column, 46rem));
 	margin-inline: auto;
 }
 

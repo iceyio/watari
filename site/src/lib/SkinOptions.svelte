@@ -114,7 +114,7 @@
 		<div
 			class={[
 				'grid grid-cols-1 items-start gap-6',
-				tunable && 'md:grid-cols-[20rem_minmax(0,1fr)]'
+				tunable && 'md:grid-cols-[minmax(0,1fr)_20rem]'
 			]}
 		>
 			<section class="grid gap-3" aria-label="Preview">
