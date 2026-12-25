@@ -21,7 +21,7 @@ pub struct OsuDecodeOptions {
     /// otherwise fail the `BpmAfterFirstNote` validation.
     ///
     /// **Warning:** this silently repairs broken beatmaps. Prefer fixing the
-    /// source file. Emits a `tracing::warn!` when the repair is applied.
+    /// source file.
     pub re_arrange_bpm: bool,
 }
 
@@ -86,10 +86,8 @@ impl OsuDecoder {
             return Err(not_mania(beatmap.general.mode));
         }
         let mut chart = from_beatmap(&beatmap);
-        if opts.re_arrange_bpm && chart.extend_first_bpm() {
-            tracing::warn!(
-                "first BPM timing point was after the first note: moved back by whole measures"
-            );
+        if opts.re_arrange_bpm {
+            chart.extend_first_bpm();
         }
         chart.validate()?;
         Ok(chart)

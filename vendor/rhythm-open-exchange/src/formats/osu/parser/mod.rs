@@ -46,23 +46,21 @@ pub fn parse(data: &[u8]) -> RoxResult<OsuBeatmap> {
     beatmap.hit_objects.reserve(data.len() / 40);
     let mut section = Section::None;
     let mut start = 0;
-    let mut line_idx = 0;
     for end in memchr::memchr_iter(b'\n', data) {
         let mut line_bytes = &data[start..end];
         if !line_bytes.is_empty() && line_bytes[line_bytes.len() - 1] == b'\r' {
             line_bytes = &line_bytes[..line_bytes.len() - 1];
         }
-        process_line(line_bytes, line_idx, &mut section, &mut beatmap);
+        process_line(line_bytes, &mut section, &mut beatmap);
         start = end + 1;
-        line_idx += 1;
     }
     if start < data.len() {
-        process_line(&data[start..], line_idx, &mut section, &mut beatmap);
+        process_line(&data[start..], &mut section, &mut beatmap);
     }
     Ok(beatmap)
 }
 
-fn process_line(line: &[u8], idx: usize, section: &mut Section, beatmap: &mut OsuBeatmap) {
+fn process_line(line: &[u8], section: &mut Section, beatmap: &mut OsuBeatmap) {
     if is_skippable(line) {
         return;
     }
@@ -78,7 +76,7 @@ fn process_line(line: &[u8], idx: usize, section: &mut Section, beatmap: &mut Os
             .unwrap_or(14);
         return;
     }
-    dispatch_section(*section, line, idx, beatmap);
+    dispatch_section(*section, line, beatmap);
 }
 
 fn is_skippable(line: &[u8]) -> bool {
@@ -103,12 +101,10 @@ fn try_parse_section(line: &[u8]) -> Option<Section> {
     }
 }
 
-fn dispatch_section(section: Section, line: &[u8], idx: usize, beatmap: &mut OsuBeatmap) {
+fn dispatch_section(section: Section, line: &[u8], beatmap: &mut OsuBeatmap) {
     if section == Section::HitObjects {
         if let Some(ho) = objects::parse_hit_object_bytes(line) {
             beatmap.hit_objects.push(ho);
-        } else {
-            tracing::warn!("line {}: failed to parse hit object", idx + 1);
         }
         return;
     }
@@ -121,8 +117,6 @@ fn dispatch_section(section: Section, line: &[u8], idx: usize, beatmap: &mut Osu
         Section::TimingPoints => {
             if let Some(tp) = timing::parse_timing_point(s) {
                 beatmap.timing_points.push(tp);
-            } else {
-                tracing::warn!("line {}: failed to parse timing point", idx + 1);
             }
         }
         _ => {}

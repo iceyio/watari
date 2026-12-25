@@ -27,7 +27,6 @@ formats = [
     "dep:atoi",
     "dep:memchr",
     "dep:serde_yaml",
-    "dep:tracing",
     "dep:unsafe-libyaml",
 ]
 # Backward-compatible alias; format codecs require `std`.
@@ -40,7 +39,6 @@ memchr = { version = "2.7", default-features = false, optional = true }
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }
 serde_yaml = { version = "0.9", optional = true }
 thiserror = { version = "2.0", default-features = false }
-tracing = { version = "0.1", default-features = false, optional = true }
 # The scanner inside serde_yaml, to look at the nesting of a file first.
 unsafe-libyaml = { version = "0.2.11", optional = true }
 
