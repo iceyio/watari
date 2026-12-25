@@ -1,3 +1,6 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 import { Converter } from '../wasm/watari_maps.js';
 import { listArchive } from '../src/archive.ts';
@@ -1855,5 +1858,66 @@ describe('writing', () => {
 		const { report, fileName } = await convert(file, 'a.zip');
 		expect(fileName).toBe('Sample.zip');
 		expect(report.map(({ what }) => what)).toContain('Judgements, combo, score and accuracy');
+	});
+});
+
+/** Real skins, which are not part of the repository. */
+const reference = fileURLToPath(new URL('../../../reference/', import.meta.url));
+const samples = join(reference, 'Malody_RM_Skin');
+const other = join(reference, 'malody-skin-studio/examples/asm/6091_EX_Rhythm_Master_VI (1).msp');
+
+/** Opens the files of a folder of the samples, as if a user picked the folder. */
+async function openFolder(name: string) {
+	const sources = readdirSync(join(samples, name)).map((file) => ({
+		path: `${name}/${file}`,
+		file: new Blob([readFileSync(join(samples, name, file))])
+	}));
+	// Only sizes and places are read here, which needs no pixels.
+	const session = new Session(new Converter(), new NodePainter());
+	return [session, await session.open(sources)] as const;
+}
+
+describe.skipIf(!existsSync(samples))('real skins', () => {
+	test('4K: columns, hit line, receptors as high as its script says, no hit lighting', async () => {
+		const files = Object.fromEntries(
+			readdirSync(join(samples, '4K')).map((file) => [
+				file,
+				new Uint8Array(readFileSync(join(samples, '4K', file)))
+			])
+		);
+		const [skin] = await result(files);
+		if (typeof skin === 'string') throw new Error(skin);
+		const layout = skin.layouts[0]!;
+		expect(layout.columns).toHaveLength(4);
+		for (const { width } of layout.columns) expect(width).toBeCloseTo(300.09, 2);
+		expect(layout.hitY).toBeCloseTo(692.38, 2);
+		// 6.48 units from the script. The file itself has 7.2, which would be 95.27.
+		for (const { receptor } of layout.columns) expect(receptor.height).toBeCloseTo(85.74, 2);
+		// The skin has its hit lighting switched off.
+		expect(layout.tap).toBeNull();
+		expect(layout.hold).toBeNull();
+	});
+
+	test('4K_mini: no picture is missing, though modules of other scales name one that is', async () => {
+		const [session, { skins, skipped }] = await openFolder('4K_mini');
+		expect(skipped).toEqual([]);
+		expect(skins).toHaveLength(1);
+		const { id, name, author, layouts } = skins[0]!;
+		expect(layouts.map(({ keys }) => keys)).toEqual([4]);
+		const { report } = await session.convertSkin({
+			...{ skin: id, target: 'osu', name, author, layouts, rhythm: 0 }
+		});
+		expect(report.filter(({ what }) => what === 'Missing pictures')).toEqual([]);
+	});
+});
+
+test.skipIf(!existsSync(other))('a real skin of another mode is refused', async () => {
+	const name = '6091_EX_Rhythm_Master_VI (1).msp';
+	const [, { skins, skipped }] = await open(new Blob([readFileSync(other)]), name);
+	expect(skins).toEqual([]);
+	// It also has a .zip inside, which gets its own line.
+	expect(skipped).toContainEqual({
+		name,
+		reason: 'It is for another mode of Malody. Watari converts those for Key.'
 	});
 });
