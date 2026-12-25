@@ -84,6 +84,11 @@ async function sized(
 	height: number,
 	layers: Layer[]
 ): Promise<void> {
+	if (width < 0.5 || height < 0.5) {
+		await out.blank(`${name}.png`);
+		await out.blank(`${name}@2x.png`);
+		return;
+	}
 	const [w, h] = [Math.max(1, Math.round(width)), Math.max(1, Math.round(height))];
 	const at = (factor: number) =>
 		layers.map((layer) => ({
@@ -99,6 +104,11 @@ async function sized(
 
 /** The whole picture with that height, at its own proportions. */
 async function tall(out: Output, name: string, art: Art, height: number): Promise<void> {
+	if (height < 0.5) {
+		await out.blank(`${name}.png`);
+		await out.blank(`${name}@2x.png`);
+		return;
+	}
 	const width = (art.width / art.height) * height;
 	await sized(out, name, width, height, [{ art, x: 0, y: 0, width, height }]);
 }
@@ -313,7 +323,7 @@ class Writer {
 		const { columns, padding, backdrop, hint, hitLine, light, lines, keys } = this.#layout;
 		const out = this.#out;
 		const gaps = columns.slice(0, -1).reduce((sum, { gap }) => sum + gap, 0);
-		const stage = widths.reduce((a, b) => a + b) + gaps;
+		const stage = Math.max(1, widths.reduce((a, b) => a + b) + gaps);
 
 		// osu! has one colour per column instead of a picture.
 		let behind: Colour | null = null;

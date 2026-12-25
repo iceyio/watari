@@ -159,6 +159,7 @@ describe('finding skins', () => {
 			}
 		]);
 	});
+
 	it('finds both songs and skins in the same archive', async () => {
 		const etternaSong = Object.fromEntries(
 			Object.entries(sets.etterna).map(([path, data]) => [`Songs/${path}`, data])
@@ -687,6 +688,42 @@ describe('missing and damaged files', () => {
 		expect(pixel(picture(out, '4k/HitObjects/note-hitobject-2.png'), 128, 40)[3]).toBe(255);
 		const stage = result.report.find(({ what }) => what === 'Pictures of the stage');
 		expect(stage?.why).toContain('none for: right border, hit line, column light.');
+	});
+
+	it('clamps negative stage width and writes blank images for scale 0', async () => {
+		const negSpacing = await convert(
+			{
+				'skin.ini': osuIni(
+					'[Mania]\nKeys: 4\nColumnWidth: 30,30,30,30\nColumnSpacing: -100,-100,-100\n'
+				),
+				'mania-note1.png': png(32, 16, RED)
+			},
+			'quaver'
+		);
+		const mask = picture(negSpacing.out, '4k/Stage/stage-bgmask.png');
+		expect(mask.width).toBeLessThanOrEqual(16);
+		expect(mask.height).toBeGreaterThanOrEqual(1);
+
+		const zeroScale = await convert(
+			{
+				'skin.ini': '[4K]\nJudgementHitBurstScale = 0\nComboDisplayScale = 0\n',
+				'4k/HitObjects/note-hitobject-1.png': png(32, 32, RED),
+				'Judgements/judge-marv.png': png(32, 32, RED),
+				'Numbers/combo-0.png': png(32, 32, RED)
+			},
+			'osu'
+		);
+		for (const file of [
+			'mania-hit300g.png',
+			'mania-hit300g@2x.png',
+			'combo-0.png',
+			'combo-0@2x.png'
+		]) {
+			const img = picture(zeroScale.out, file);
+			expect([img.width, img.height], file).toEqual([1, 1]);
+			expect(img.data[3], file).toBe(0);
+		}
+		expect(ini(zeroScale.out)).not.toMatch(/NaN|Infinity/);
 	});
 
 	it('leaves out broken pictures and says so', async () => {

@@ -335,7 +335,7 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 			keys
 		);
 
-	const stage = size * keys + gap * (keys - 1);
+	const stage = Math.max(1, size * keys + gap * (keys - 1));
 	const ini = [
 		`[${keys}K]`,
 		'DefaultSkin = Bar',

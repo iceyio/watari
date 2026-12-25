@@ -17,12 +17,10 @@ export class Output {
 
 	/** A picture of that many pixels. A damaged source is reported and left out. */
 	async paint(path: string, width: number, height: number, layers: Layer[]): Promise<boolean> {
+		const [sw, sh] = [Math.max(1, width), Math.max(1, height)];
 		// A picture that is too large for a graphics card keeps its proportions.
-		const factor = shrink(width, height);
-		const [w, h] = [
-			Math.max(1, Math.round(width * factor)),
-			Math.max(1, Math.round(height * factor))
-		];
+		const factor = shrink(sw, sh);
+		const [w, h] = [Math.max(1, Math.round(sw * factor)), Math.max(1, Math.round(sh * factor))];
 		const key = JSON.stringify([w, h, layers.map((layer) => ({ ...layer, art: look(layer.art) }))]);
 		const painted =
 			this.#painted.get(key) ??
@@ -31,10 +29,10 @@ export class Output {
 				h,
 				layers.map((layer) => ({
 					...layer,
-					x: (layer.x * w) / width,
-					y: (layer.y * h) / height,
-					width: (layer.width * w) / width,
-					height: (layer.height * h) / height
+					x: (layer.x * w) / sw,
+					y: (layer.y * h) / sh,
+					width: (layer.width * w) / sw,
+					height: (layer.height * h) / sh
 				}))
 			);
 		this.#painted.set(key, painted);

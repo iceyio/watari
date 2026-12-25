@@ -55,7 +55,7 @@ export function untouched(art: Art): boolean {
 
 /** The factor that brings a size under what is written at most. */
 export function shrink(width: number, height: number): number {
-	return Math.min(1, TEXTURE / width, TEXTURE / height);
+	return Math.min(1, TEXTURE / Math.max(1, width), TEXTURE / Math.max(1, height));
 }
 
 export interface Layer {

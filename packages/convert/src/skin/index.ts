@@ -379,11 +379,13 @@ async function lookAt(skin: Skin, layout: Layout, rhythm: number, painter: Paint
 			bottom: light.bottom
 		},
 		judgement: burst
-			? {
-					image: await show(burst, burstHeight / ratio(burst), burstHeight),
-					width: burstHeight / ratio(burst),
-					height: burstHeight
-				}
+			? burstHeight >= 1
+				? {
+						image: await show(burst, burstHeight / ratio(burst), burstHeight),
+						width: burstHeight / ratio(burst),
+						height: burstHeight
+					}
+				: { image: null, width: 0, height: 0 }
 			: null,
 		combo: skin.combo && {
 			overlap: skin.combo.overlap,
@@ -391,6 +393,7 @@ async function lookAt(skin: Skin, layout: Layout, rhythm: number, painter: Paint
 				['1', '2', '7']
 					.map((digit) => skin.combo?.glyphs.get(digit))
 					.filter((glyph) => glyph !== undefined)
+					.filter(({ height }) => height >= 1)
 					.map(async ({ art, height }) => {
 						const width = height / ratio(art);
 						return { image: await show(art, width, height), width, height };

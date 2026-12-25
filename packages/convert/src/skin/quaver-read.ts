@@ -246,8 +246,8 @@ export async function readQuaver(
 		author: plain(general.get('Author') ?? ''),
 		layouts,
 		judgements,
-		combo: await digits('combo', first.whole('ComboDisplayScale', 45) / 100),
-		score: await digits('score', first.whole('ScoreDisplayScale', 18) / 100),
+		combo: await digits('combo', Math.max(0, first.whole('ComboDisplayScale', 45)) / 100),
+		score: await digits('score', Math.max(0, first.whole('ScoreDisplayScale', 18)) / 100),
 		extras,
 		sounds,
 		cursorCentred: general.get('CenterCursor')?.toLowerCase() === 'true'
@@ -510,7 +510,9 @@ class Reader {
 		const mask = await this.#image('Stage', 'stage-bgmask');
 		const alpha = Math.min(1, Math.max(0, settings.decimal('BgMaskAlpha', 1)));
 		const overlay = await this.#image('Stage', 'stage-hitposition-overlay');
-		const overlayHeight = overlay ? (overlay.height / overlay.width) * (width + 2 * padding) : 0;
+		const overlayHeight = overlay
+			? Math.max(0, (overlay.height / overlay.width) * (width + 2 * padding))
+			: 0;
 		const light = await this.#image('Lighting', 'column-lighting');
 		if (settings.whole('ScratchLaneSize', 0) > 0 && keys === 7)
 			report.add('dropped', 'Scratch lane', 'The 7K+1 layout is not converted.', keys);
@@ -539,7 +541,10 @@ class Reader {
 			right: await beside('right'),
 			padding,
 			// Its lower edge is on the hit line.
-			hint: overlay && { art: overlay, height: overlayHeight, y: -overlayHeight / 2 },
+			hint:
+				overlay && overlayHeight >= 1
+					? { art: overlay, height: overlayHeight, y: -overlayHeight / 2 }
+					: null,
 			hitLine: null,
 			light: light && {
 				art: light,
