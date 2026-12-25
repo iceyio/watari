@@ -12,8 +12,6 @@
 
 	let { look, tuning, paused }: Props = $props();
 
-	/** Height of the picture on the page. */
-	const HEIGHT = 520;
 	/** Height of the screen in the units of the skin. */
 	const SCREEN = 768;
 	/** Units a note falls in a millisecond. */
@@ -22,6 +20,7 @@
 
 	let canvas = $state<HTMLCanvasElement>();
 	let width = $state(0);
+	let height = $state(0);
 	let time = $state(1100);
 	let playing = $state(false);
 
@@ -57,9 +56,9 @@
 	});
 
 	$effect(() => {
-		if (!canvas || width === 0) return;
+		if (!canvas || width === 0 || height === 0) return;
 		const sharp = window.devicePixelRatio || 1;
-		const [w, h] = [Math.round(width * sharp), Math.round(HEIGHT * sharp)];
+		const [w, h] = [Math.round(width * sharp), Math.round(height * sharp)];
 		if (canvas.width !== w) canvas.width = w;
 		if (canvas.height !== h) canvas.height = h;
 		const context = canvas.getContext('2d');
@@ -220,10 +219,11 @@
 	}
 </script>
 
-<div class="group/player relative" bind:clientWidth={width}>
+<div class="group/player relative" bind:clientWidth={width} bind:clientHeight={height}>
 	<div role="img" aria-label="The {look.keys}K stage with falling notes">
 		<!-- The dark of a playfield, since most skins are drawn for it. -->
-		<canvas class="h-130 w-full rounded-lg bg-[hsl(333_10%_8%)]" bind:this={canvas}></canvas>
+		<canvas class="h-130 w-full rounded-lg bg-[hsl(333_10%_8%)] md:h-160" bind:this={canvas}
+		></canvas>
 	</div>
 	<PlayButton {playing} onclick={() => (playing = !playing)} />
 </div>

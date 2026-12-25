@@ -165,7 +165,7 @@
 				{:else if problem}
 					<p>{problem}</p>
 				{:else}
-					<p class="grid h-130 place-items-center rounded-lg bg-page text-soft">
+					<p class="grid h-130 place-items-center rounded-lg bg-page text-soft md:h-160">
 						Reading the images
 					</p>
 				{/if}
