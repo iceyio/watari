@@ -1,7 +1,8 @@
 /** Skins made for the tests, with a colour for everything so that it can be found again. */
 import { png } from './raster.ts';
-import type { Files } from './zip.ts';
+import { zip, type Files } from './zip.ts';
 import type { Colour } from '../src/skin/model.ts';
+import { write, type Field } from '../src/skin/protobuf.ts';
 
 export const RED: Colour = [255, 0, 0, 255];
 export const GREEN: Colour = [0, 255, 0, 255];
@@ -323,3 +324,221 @@ judge-1
 	'sounds/hit.wav': new Uint8Array([82, 73, 70, 70]),
 	'sounds/miss.wav': new Uint8Array([82, 73, 70, 70])
 };
+
+/** The numbers of the fields in `info.asm` of Malody V. */
+const FIELDS = {
+	stage: { angle: 2, use3d: 3, keys: 4, scale: 5, judgePos: 8 },
+	place: {
+		...{ pivot: 2, rotate: 3, x: 4, y: 5, alpha: 6, layer: 7, order: 8, xu: 9, yu: 10 },
+		...{ dx: 11, dy: 12, dxu: 13, dyu: 14, anchorNote: 15 }
+	},
+	image: {
+		...{ file: 1, frames: 3, fps: 4, width: 6, height: 7, flipx: 8, flipy: 9, slice: 10 },
+		...{ filebase: 11, filestart: 12, color: 15, wu: 17, hu: 18, blend: 19 }
+	},
+	number: { file: 1, text: 2, height: 3, padding: 4, filebase: 5, filestart: 6 },
+	value: { valF: 1, valS: 2, valB: 3 }
+};
+const FLOATS = ['scale', 'x', 'y', 'dx', 'dy', 'width', 'height', 'padding', 'valF'];
+type Values<Kind extends keyof typeof FIELDS> = {
+	[Name in keyof (typeof FIELDS)[Kind]]?: string | number | number[];
+};
+
+function encode<Kind extends keyof typeof FIELDS>(kind: Kind, values: Values<Kind>): Field[] {
+	return Object.entries<string | number | number[] | undefined>(values).flatMap(([name, value]) => {
+		const field = (FIELDS[kind] as Record<string, number>)[name]!;
+		if (typeof value === 'string') return [write.text(field, value)];
+		if (Array.isArray(value)) return [write.ints(field, value)];
+		if (value === undefined) return [];
+		return [FLOATS.includes(name) ? write.float(field, value) : write.int(field, value)];
+	});
+}
+
+/** Source, flag (0 is equal, 1 not, 2 more, 3 less) and value. */
+type Rule = [source: number, flag: number, value: number];
+const rules = (field: number, all: Rule[]): Field[] =>
+	all.map(([source, flag, value]) =>
+		write.message(field, [
+			write.int(1, source),
+			write.int(2, flag),
+			Number.isInteger(value) ? write.int(3, value) : write.float(4, value)
+		])
+	);
+
+/** One module of a skin for Malody V. It is a picture in the middle of the screen unless it says otherwise. */
+export function vModule({
+	usage = 99,
+	type = 5000,
+	name = '',
+	disabled = false,
+	when = [],
+	on = [],
+	place = {},
+	image,
+	notes,
+	items,
+	number,
+	value,
+	more = []
+}: {
+	usage?: number;
+	type?: number;
+	name?: string;
+	disabled?: boolean;
+	when?: Rule[];
+	on?: Rule[];
+	place?: Values<'place'>;
+	image?: Values<'image'>;
+	notes?: Values<'image'>[];
+	items?: Values<'image'>[];
+	number?: Values<'number'>;
+	value?: Values<'value'>;
+	more?: Field[];
+}): Field {
+	const list = (field: number, all: Values<'image'>[]) =>
+		write.message(
+			field,
+			all.map((one) => write.message(1, encode('image', one)))
+		);
+	return write.message(3, [
+		write.int(1, usage),
+		write.int(2, type),
+		write.message(3, [write.text(3, name), ...(disabled ? [write.int(6, 1)] : [])]),
+		...rules(4, when),
+		...rules(5, on),
+		write.message(6, encode('place', { pivot: 4, x: 50, alpha: 100, layer: 2, ...place })),
+		...(image ? [write.message(7, encode('image', image))] : []),
+		...(items ? [list(9, items)] : []),
+		...(number ? [write.message(10, encode('number', number))] : []),
+		...(notes ? [list(11, notes)] : []),
+		...(value ? [write.message(12, encode('value', value))] : []),
+		...more
+	]);
+}
+
+export const vNote = (column: number, image: Values<'image'>, when: Rule[] = []) =>
+	vModule({ usage: 1, type: 7, when: [[1, 0, column], ...when], notes: [image, {}] });
+
+/** The numbers of all parts that the game draws unless they are switched off. */
+const OWN_PARTS = Array.from({ length: 15 }, (_, i) => i + 1);
+
+export function vAsm({
+	keys = 4,
+	script = '',
+	stage = {},
+	meta = [],
+	disabled = OWN_PARTS,
+	modules = vModules(keys)
+}: {
+	keys?: number;
+	modules?: Field[];
+	script?: string;
+	stage?: Values<'stage'>;
+	meta?: Field[];
+	disabled?: number[];
+} = {}): Uint8Array<ArrayBuffer> {
+	return new Uint8Array(
+		write.join([
+			write.message(1, [
+				write.text(1, 'Sample V'),
+				write.text(3, 'Watari'),
+				write.text(4, 'cover.png'),
+				write.message(7, encode('stage', { keys, scale: 0.5, judgePos: 100, ...stage })),
+				...(script ? [write.text(23, script)] : []),
+				...meta
+			]),
+			write.ints(2, disabled),
+			...modules
+		])
+	);
+}
+
+/** Every part that is converted. A stage of half the size, whose hit line is 130 above the lower edge. */
+export function vModules(keys: number): Field[] {
+	const wide = 100 / keys;
+	const digits = (text: string, dy: number) =>
+		vModule({
+			type: 5003,
+			name: text,
+			place: { layer: 4, y: 50, dy, dyu: 1 },
+			number: { file: 'num-0.png', filebase: 'num-', text, height: 4, padding: 3 }
+		});
+	const columns = Array.from({ length: keys }, (_, i): Field[] => {
+		const n = i + 1;
+		const when: Rule[] = [[1, 0, n]];
+		const dx = (i + 0.5) * wide - 50;
+		const key = (file: string, order: number, on: Rule[]) =>
+			vModule({
+				...{ name: `${file}${n}`, when: on.length > 0 ? when : [], on },
+				place: { dx, order },
+				image: { file: `${file}.png`, width: wide, height: 14, hu: 1 }
+			});
+		return [
+			vNote(n, { file: 'note.png' }),
+			vModule({
+				...{ usage: 1, type: 6, when },
+				notes: [{ file: 'head.png' }, { file: 'body.png' }, { file: 'end.png' }, {}, {}]
+			}),
+			key('key', 5, []),
+			key('key-down', 6, [[7, 0, 1]]),
+			vModule({
+				...{ name: `light${n}`, when, on: [[7, 0, 1]] },
+				place: { layer: 3, pivot: 7, dx },
+				image: { file: 'light.png', width: wide, height: 45, hu: 1 }
+			}),
+			vModule({ usage: 10, type: 4500, image: { filestart: n } })
+		];
+	});
+	const flash = (kind: number, file: string, frames: number) =>
+		vModule({
+			...{ type: 5002, name: file, on: [[15, 0, kind]] },
+			place: { layer: 3, anchorNote: 1 },
+			image: {
+				...{ file: `${file}-0.png`, filebase: `${file}-`, frames, fps: 50 },
+				...{ width: 9, height: 9, wu: 1, hu: 1 }
+			}
+		});
+	return [
+		vModule({
+			place: { layer: 1, pivot: 7 },
+			image: { file: 'stage.png', width: 840, height: 100, wu: 1 }
+		}),
+		vModule({ image: { file: 'line.png', width: 100, height: 1, hu: 1 } }),
+		vModule({ usage: 9, type: 4600, image: { file: 'line.png', width: 100, height: 1, hu: 1 } }),
+		...columns.flat(),
+		flash(1, 'flash', 3),
+		flash(2, 'hold', 1),
+		vModule({
+			...{ usage: 7, type: 4800, name: 'judge' },
+			place: { layer: 4, y: 50, dy: 200, dyu: 1 },
+			items: GRADES.map((_, i) => ({
+				...{ file: `judge-${i}.png`, filebase: 'judge-', filestart: i, frames: 1, fps: 1 },
+				...(i === 0 ? { width: 150, height: 60, wu: 1, hu: 1 } : {})
+			}))
+		}),
+		digits('{combo}', 100),
+		digits('{score}', 400),
+		digits('{acc}', 350)
+	];
+}
+
+/** The pictures that `vModules` needs. */
+export const vPictures: Files = Object.fromEntries(
+	Object.entries(malodySkin)
+		.filter(([path]) => /^[^/]+\.png$/.test(path) && !['left.png', 'split.png'].includes(path))
+		// Malody V has the point before the percent sign.
+		.map(([path, data]) => [
+			{ 'num-10.png': 'num-11.png', 'num-11.png': 'num-10.png' }[path] ?? path,
+			data
+		])
+);
+
+export const malodyVSkin = (
+	change: { keys?: number; modules?: Field[]; script?: string } = {}
+): Promise<Blob> =>
+	zip({
+		...vPictures,
+		'info.asm': vAsm({ ...change, script: change.script === undefined ? '' : 'skin.lua' }),
+		'info.json': JSON.stringify({ title: 'Sample V', mode: 0, key: change.keys ?? 4 }),
+		...(change.script === undefined ? {} : { 'skin.lua': change.script })
+	});

@@ -38,7 +38,7 @@ export interface Listing {
 	skipped: Skipped[];
 }
 
-const ARCHIVES = new Set(['osz', 'qp', 'mcz', 'msz', 'osk', 'qs', 'zip', 'smzip']);
+const ARCHIVES = new Set(['osz', 'qp', 'mcz', 'msz', 'msp', 'osk', 'qs', 'zip', 'smzip']);
 
 export async function isArchive(input: InputFile): Promise<boolean> {
 	if (ARCHIVES.has(extensionOf(input.path))) return true;
@@ -117,7 +117,7 @@ export async function listArchive(
 
 /** Archives for Malody often come from China, with names in GBK and no word about it. */
 function nameIn(archive: string, { filename, filenameUTF8, rawFilename }: FileEntry): string {
-	if (filenameUTF8 || !['msz', 'mcz'].includes(extensionOf(archive))) return filename;
+	if (filenameUTF8 || !['msz', 'msp', 'mcz'].includes(extensionOf(archive))) return filename;
 	return decodeChinese(rawFilename);
 }
 

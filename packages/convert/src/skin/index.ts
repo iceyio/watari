@@ -31,6 +31,7 @@ import {
 import { readEtterna } from './etterna-read.ts';
 import { writeEtterna } from './etterna-write.ts';
 import { malodyScripts, readMalody, reportUnusedMalody } from './malody-read.ts';
+import { isMalodyV, readMalodyV } from './malody-v-read.ts';
 import { writeMalody } from './malody-write.ts';
 import { osuIni, readOsu, reportUnusedOsu } from './osu-read.ts';
 import { writeOsu } from './osu-write.ts';
@@ -174,6 +175,12 @@ export class Skins {
 		skipped: Skipped[]
 	): Promise<Skin | null> {
 		const counts = [...malodyScripts(folder).keys()];
+		if (counts.length === 0 && isMalodyV(folder)) {
+			const skin = await readMalodyV(folder, report);
+			if (typeof skin !== 'string') return skin;
+			skipped.push({ name: label, reason: skin });
+			return null;
+		}
 		const [first, ...rest] = counts.filter((count) => KEYS.includes(count));
 		for (const count of counts)
 			if (!KEYS.includes(count))
@@ -280,13 +287,14 @@ function roots(sources: Source[]): Map<string, Game> {
 			if (known === '' || root === known || root.startsWith(`${known}/`)) return;
 		found.set(root, game);
 	};
-	// Outer folders first.
-	const sorted = [...paths].sort((a, b) => a.split('/').length - b.split('/').length);
+	// Outer folders first. The names of pictures are a guess, this file is not.
+	const rank = (path: string) => path.split('/').length - (isInfo(path) ? 0.5 : 0);
+	const sorted = [...paths].sort((a, b) => rank(a) - rank(b));
 	const scripts: string[] = [];
 	for (const path of sorted) {
 		const root = folderOf(path);
 		const file = nameOf(path).toLowerCase();
-		if (/^script-key-\d+k\.mui$/.test(file)) add(root, 'malody');
+		if (isInfo(path) || /^script-key-\d+k\.mui$/.test(file)) add(root, 'malody');
 		else if (extensionOf(file) === 'mui') scripts.push(root);
 		else if (file === 'skin.ini') add(root, isQuaver(paths, root) ? 'quaver' : 'osu');
 		else if (
@@ -308,6 +316,9 @@ function roots(sources: Source[]): Map<string, Game> {
 			add(root, 'malody');
 	return found;
 }
+
+/** What a skin for Malody V is in. */
+const isInfo = (path: string): boolean => nameOf(path).toLowerCase() === 'info.asm';
 
 /** Themes of Etterna have a metrics.ini too. */
 function isTheme(paths: string[], root: string): boolean {

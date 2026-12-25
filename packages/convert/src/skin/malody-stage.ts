@@ -142,9 +142,9 @@ export function onColumn(art: Art, box: Box, column: Box, up: boolean): Placed {
 
 /**
  * A picture whose middle is stretched while its edges keep their size. They are in pixels: left, top,
- * right, bottom. `unit` is the size of a pixel.
+ * right, bottom. `unit` is the size of a pixel, and no edge takes more than `share` of its side.
  */
-export function sliced(art: Art, box: Box, edges: number[], unit: number): Art {
+export function sliced(art: Art, box: Box, edges: number[], unit: number, share = 1): Art {
 	const [left = 0, top = 0, right = 0, bottom = 0] = edges;
 	if (!art.file || !(left >= 0 && right >= 0 && left + right < art.width)) return art;
 	if (!(top >= 0 && bottom >= 0 && top + bottom < art.height)) return art;
@@ -155,10 +155,9 @@ export function sliced(art: Art, box: Box, edges: number[], unit: number): Art {
 	) as [number, number];
 	/** Where the three parts of a side come from and go to. */
 	const parts = (start: number, end: number, pixels: number, side: number) => {
-		const [a, b] = [start, end].map((edge) => Math.min(side / 2, edge * unit * scale)) as [
-			number,
-			number
-		];
+		const wish = [start, end].map((edge) => Math.min(side * share, edge * unit * scale));
+		const fit = Math.min(1, side / wish.reduce((a, b) => a + b, 0));
+		const [a, b] = wish.map((edge) => edge * fit) as [number, number];
 		return [
 			{ from: 0, to: start, at: 0, size: a },
 			{ from: start, to: pixels - end, at: a, size: side - a - b },

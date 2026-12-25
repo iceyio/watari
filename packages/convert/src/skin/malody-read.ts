@@ -102,7 +102,8 @@ export async function readMalody(
 	return { skin, refused };
 }
 
-async function script(folder: Folder, path: string): Promise<string | undefined> {
+/** The text of a script, in UTF-8 or GBK. */
+export async function script(folder: Folder, path: string): Promise<string | undefined> {
 	const data = await (await folder.file(path, 1024 * 1024))?.arrayBuffer();
 	return data && decodeChinese(data);
 }
@@ -720,7 +721,7 @@ class Reader {
 	#sliced(node: MuiNode, art: Art, box: Box): Art {
 		const [start = NaN, end = NaN] = partOf(node);
 		if (node.number('type2', 0) !== 0) return art;
-		return sliced(art, box, [start, 0, art.width - end, 0], TO_UNITS);
+		return sliced(art, box, [start, 0, art.width - end, 0], TO_UNITS, 0.5);
 	}
 
 	/** Everything the skin draws around the notes. */

@@ -211,7 +211,7 @@ export class Session {
 		}
 		if (maps.length === 0)
 			for (const { path } of sources.filter(({ path }) =>
-				/\.(osz|qp|mcz|msz|osk|qs|zip)$/i.test(path)
+				/\.(osz|qp|mcz|msz|msp|osk|qs|zip)$/i.test(path)
 			))
 				skipped.push({
 					name: path,

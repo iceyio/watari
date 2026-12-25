@@ -3,7 +3,11 @@ import { describe, expect, test } from 'vitest';
 import { Budget, LIMITS, listArchive } from '../src/archive.ts';
 import { Names, safeName, safePath } from '../src/paths.ts';
 import { InputError } from '../src/types.ts';
+import { Session } from '../src/session.ts';
+import { Converter } from '../wasm/watari_maps.js';
 import { open, request, sample, session, sets, zip } from './helpers.ts';
+import { png } from './raster.ts';
+import { vAsm, vPictures } from './skins.ts';
 
 /** Changes a name in the raw archive, both times it occurs. */
 async function renamed(file: Blob, from: string, to: string): Promise<Blob> {
@@ -143,4 +147,57 @@ test('hostile metadata stays inside the map', async () => {
 		}),
 		{ numRuns: 100 }
 	);
+});
+
+describe('skins for Malody V', () => {
+	/** Painting would take most of the time, and is tested elsewhere. */
+	const blank = new Blob([png(1, 1, [0, 0, 0, 255])]);
+	const painter = {
+		paint: async () => blank,
+		bitmap: async () => ({ close() {} }) as ImageBitmap,
+		average: async (): Promise<[number, number, number, number]> => [0, 0, 0, 255]
+	};
+	const tried = async (asm: Uint8Array<ArrayBuffer>) => {
+		const one = new Session(new Converter(), painter);
+		const file = await zip({ ...vPictures, 'info.asm': asm });
+		const { skins, skipped } = await one.open([{ path: 'a.msp', file }]);
+		expect(skins.length + skipped.length).toBeGreaterThan(0);
+		for (const { id, name, author, layouts } of skins) {
+			const rest = { name, author, layouts, rhythm: 0 };
+			for (const target of ['osu', 'quaver', 'etterna'] as const)
+				await one.convertSkin({ skin: id, target, ...rest }).catch((error) => {
+					expect(error).toBeInstanceOf(InputError);
+				});
+			await one.look(id, layouts[0]!.keys, 0);
+		}
+	};
+
+	test('random damage never causes anything but a reason or a clear error', async () => {
+		const original = vAsm();
+		await fc.assert(
+			fc.asyncProperty(
+				fc.array(fc.tuple(fc.nat(original.length - 1), fc.nat(255)), {
+					minLength: 1,
+					maxLength: 8
+				}),
+				async (changes) => {
+					const bytes = original.slice();
+					for (const [at, value] of changes) bytes[at] = value;
+					await tried(bytes);
+				}
+			),
+			{ numRuns: 100 }
+		);
+	});
+
+	test('nor do numbers that make no sense', async () => {
+		const odd = fc.constantFrom(NaN, Infinity, -Infinity, 1e38, -1e38, 1e-38, -1, 0, 1, 1e5, 9e4);
+		const whole = fc.constantFrom(-(2 ** 31), 2 ** 31 - 1, -161, -160, 0, 1500, 89, 90, 180);
+		await fc.assert(
+			fc.asyncProperty(odd, whole, whole, async (scale, angle, judgePos) => {
+				await tried(vAsm({ stage: { scale, angle, judgePos, use3d: 1 } }));
+			}),
+			{ numRuns: 60 }
+		);
+	});
 });
