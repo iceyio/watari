@@ -118,6 +118,11 @@ describe('finding skins', () => {
 		expect(only(quaver)).toMatchObject({ game: 'quaver', name: 'Sample', byRhythm: true });
 	});
 
+	it('takes a skin with [Mania] for osu!, even with pictures named like the folders of Quaver', async () => {
+		const [, opened] = await open({ ...osuSkin, '4K/Lighting.png': png(1, 1, () => RED) });
+		expect(only(opened).game).toBe('osu');
+	});
+
 	it('finds skins in folders, several at a time', async () => {
 		const inside = (folder: string, files: Files) =>
 			Object.fromEntries(Object.entries(files).map(([path, data]) => [`${folder}/${path}`, data]));
@@ -273,6 +278,16 @@ describe('osu!mania to Quaver', () => {
 		);
 		// Seven columns of 57, and the last line inside the right edge.
 		expect(lines.slice(0, 7)).toEqual([0, 1, 2, 3, 4, 5, 6].map((i) => i * 57 * 2));
+	});
+
+	it('hides the bar lines that osu! draws without a height', async () => {
+		const shown = 'Keys: 4\nColourBarline: 255,215,0,255\n';
+		const line = async (settings: string) => {
+			const files = { ...osuSkin, 'skin.ini': osuIni(`[Mania]\n${shown}${settings}`) };
+			return /TimingLineColor = .*/.exec(ini((await convert(files, 'quaver')).out))?.[0].trim();
+		};
+		expect(await line('BarlineHeight: 0')).toBe('TimingLineColor = 0,0,0,0');
+		expect(await line('BarlineHeight: 1.2')).toBe('TimingLineColor = 255,215,0');
 	});
 
 	it('reports what Quaver cannot do', async () => {

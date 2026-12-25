@@ -83,7 +83,10 @@ export class Skins {
 				}
 				const folder = new Folder(sources, root, report);
 				const sections = await quaverIni(folder);
-				const quaver = game === 'quaver' || [...sections.keys()].some((key) => /^\d+K$/.test(key));
+				// The names of files are a guess, the sections are not: only osu! has [Mania].
+				const quaver =
+					[...sections.keys()].some((key) => /^\d+K$/.test(key)) ||
+					(game === 'quaver' && !sections.has('MANIA'));
 				const result = await (quaver
 					? this.#quaver(folder, report, sections)
 					: this.#osu(folder, report));

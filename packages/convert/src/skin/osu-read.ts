@@ -339,7 +339,9 @@ class Reader {
 				: this.#version >= 2.5,
 			comboY: value('ComboPosition', 111) * OSU_UNIT,
 			judgementY: value('ScorePosition', 300) * OSU_UNIT,
-			barLine: colour(cfg.get('ColourBarline')) ?? null,
+			// Quaver has no height for these lines, only a colour.
+			barLine:
+				value('BarlineHeight', 1.2) > 0 ? (colour(cfg.get('ColourBarline')) ?? null) : [0, 0, 0, 0],
 			lines: {
 				widths: list('ColumnLineWidth', keys + 1, 2).map((line) => Math.max(0, line) * 0.74),
 				colour: doubled(colour(cfg.get('ColourColumnLine'))) ?? WHITE
