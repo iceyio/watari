@@ -1,7 +1,7 @@
 import { BlobReader, ZipReader } from '@zip.js/zip.js';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { Budget, listArchive } from '../src/archive.ts';
-import { BatchFile } from '../src/batch.ts';
+import { BatchFile, sweep } from '../src/batch.ts';
 import { MAP_DEFAULTS, OWN_PICTURES, type Game } from '../src/types.ts';
 import {
 	audio,
@@ -369,6 +369,39 @@ describe('what stops a batch', () => {
 		await batch.discard();
 	});
 
+	test('sweep keeps unrelated, young and locked files and skips failing entries', async () => {
+		const now = Date.now();
+		const old = now - 2 * 60 * 60 * 1000;
+		const removed: string[] = [];
+		const list: [string, { getFile: () => Promise<{ lastModified: number }> }][] = [
+			['other-file', { getFile: async () => ({ lastModified: old }) }],
+			['watari-batch-young', { getFile: async () => ({ lastModified: now }) }],
+			['watari-batch-locked', { getFile: async () => ({ lastModified: old }) }],
+			[
+				'watari-batch-bad',
+				{
+					getFile: async () => {
+						throw new DOMException('busy', 'NoModificationAllowedError');
+					}
+				}
+			],
+			['watari-batch-old', { getFile: async () => ({ lastModified: old }) }]
+		];
+		const root = {
+			async *entries() {
+				yield* list;
+			},
+			removeEntry: async (name: string) => {
+				removed.push(name);
+			}
+		};
+		vi.stubGlobal('navigator', {
+			storage: { getDirectory: async () => root },
+			locks: { query: async () => ({ held: [{ name: 'watari-batch-locked' }] }) }
+		});
+		await sweep();
+		expect(removed).toEqual(['watari-batch-old']);
+	});
 });
 
 describe('a batch', () => {

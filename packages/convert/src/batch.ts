@@ -142,8 +142,12 @@ export async function sweep(): Promise<void> {
 		const used = new Set(held.map(({ name }) => name));
 		for await (const [name, handle] of root.entries()) {
 			if (!name.startsWith(PREFIX) || used.has(name)) continue;
-			const { lastModified } = await (handle as FileSystemFileHandle).getFile();
-			if (Date.now() - lastModified > YOUNG_MS) await root.removeEntry(name);
+			try {
+				const { lastModified } = await (handle as FileSystemFileHandle).getFile();
+				if (Date.now() - lastModified > YOUNG_MS) await root.removeEntry(name);
+			} catch {
+				// Another tab may have opened or removed it; keep sweeping the rest.
+			}
 		}
 	} catch {
 		// Without the storage there is nothing to remove.
