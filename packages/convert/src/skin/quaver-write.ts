@@ -112,12 +112,12 @@ async function sheet(
 	width: number,
 	height: number,
 	frames: Some<Layer[]>
-): Promise<void> {
+): Promise<number> {
 	const factor = shrink(width, height);
 	let [w, h] = [Math.max(1, Math.round(width * factor)), Math.max(1, Math.round(height * factor))];
 	if (frames.length === 1) {
 		await out.paint(`${path}.png`, w, h, resize(frames[0], w / width, h / height));
-		return;
+		return Math.min(w / width, h / height);
 	}
 	// One row if it fits, else about as many rows as columns.
 	let columns = frames.length;
@@ -135,6 +135,7 @@ async function sheet(
 		}))
 	).flat();
 	await out.paint(`${path}@${rows}x${columns}.png`, w * columns, h * rows, layers);
+	return Math.min(w / width, h / height);
 }
 
 function resize(layers: Layer[], x: number, y: number): Layer[] {
@@ -385,14 +386,16 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 		const scales = columns.map((column) => column[`${kind}Scale`]);
 		if (uneven(scales, 0.02))
 			report.add('approximated', what, 'Quaver has one size for all columns.', keys);
-		if (frames.frames.length === 1) await out.copy(`${path}.png`, first(frames));
-		else {
+		let smaller: number;
+		if (frames.frames.length === 1) {
+			const { width, height } = first(frames);
+			await out.copy(`${path}.png`, first(frames));
+			smaller = shrink(width, height);
+		} else {
 			const box = centred(frames.frames);
-			await sheet(out, path, box.width, box.height, box.frames);
+			smaller = await sheet(out, path, box.width, box.height, box.frames);
 		}
 		// A sheet that had to be made smaller is drawn larger again.
-		const { width, height } = first(frames);
-		const smaller = frames.frames.length === 1 ? shrink(width, height) : 1;
 		ini.push(`${key}Scale = ${Math.round((mean(scales) / QUAVER_PIXEL / smaller) * 100)}`);
 		ini.push(`${key}Fps = ${Math.max(1, Math.round(1000 / Math.max(1, frames.ms)))}`);
 		report.add('converted', what, '', keys);

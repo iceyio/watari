@@ -256,6 +256,35 @@ describe('osu!mania to Quaver', () => {
 		expect(found(result, 'converted')).toContain('Hit lighting');
 	});
 
+	it('scales up HitLightingScale when a multi-frame sheet shrinks to fit 4096', async () => {
+		const fake = png(1, 1, RED);
+		const header = fake.slice();
+		const view = new DataView(header.buffer);
+		view.setUint32(16, 600);
+		view.setUint32(20, 600);
+		const frames = Object.fromEntries(
+			Array.from({ length: 64 }, (_, i) => [`lightingN-${i}.png`, header])
+		);
+		const blank = new Blob([fake]);
+		const painter = {
+			paint: async () => blank,
+			bitmap: async () => ({ close() {} }) as ImageBitmap,
+			average: async () => RED
+		};
+		const session = new Session(new Converter(), painter);
+		const opened = await session.open([
+			{ path: 'skin.osk', file: await zip({ ...osuSkin, ...frames }) }
+		]);
+		const info = only(opened);
+		const result = await session.convertSkin(request(info, 'quaver'));
+		const out = await contents(result);
+		const four = ini(out).split('[7K]')[0]!;
+		const scale = Number(/HitLightingScale = (\d+)/.exec(four)?.[1]);
+		// 8x8 frames of 600x600 pack to 4800x4800 and shrink to 4096x4096; scale compensates by 4800/4096.
+		expect(scale).toBeGreaterThanOrEqual(325);
+		expect(scale).toBeLessThanOrEqual(335);
+	});
+
 	it('keeps the sizes of frames that differ', async () => {
 		const { session, info, out } = await convert(
 			{
