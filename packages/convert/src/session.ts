@@ -106,8 +106,23 @@ export class Session {
 			this.#budget.refill();
 			skipped.push(...listing.skipped);
 			// Maps can bring images of a skin along, which are not a skin of their own.
-			if (!(await this.#findSongs(listing.sources, skipped, next)))
-				skins.push(...(await this.#skins.find(listing.sources, listing.name, skipped)));
+			const mapFolders = await this.#findSongs(listing.sources, skipped, next);
+			const remaining =
+				mapFolders.size === 0
+					? listing.sources
+					: listing.sources.filter((source) => {
+							const folder = folderOf(source.path).toLowerCase();
+							if (folder === '') return !mapFolders.has('');
+							for (const mapFolder of mapFolders)
+								if (
+									mapFolder !== '' &&
+									(folder === mapFolder || folder.startsWith(`${mapFolder}/`))
+								)
+									return false;
+							return true;
+						});
+			if (remaining.length > 0)
+				skins.push(...(await this.#skins.find(remaining, listing.name, skipped)));
 		}
 		const songs = this.#songs.map(({ song }) => song);
 		const nothing = songs.length === 0 && skins.length === 0;
@@ -139,8 +154,8 @@ export class Session {
 		return this.#skins.convert(request);
 	}
 
-	/** Returns whether there were any maps, even if none of them can be converted. */
-	async #findSongs(sources: Source[], skipped: Skipped[], next: () => void): Promise<boolean> {
+	/** Returns the lowercased folders that contained map files, even if none could be converted. */
+	async #findSongs(sources: Source[], skipped: Skipped[], next: () => void): Promise<Set<string>> {
 		const group: Group = {
 			sources,
 			byPath: new Map(sources.map((source) => [source.path.toLowerCase(), source]))
@@ -149,9 +164,11 @@ export class Session {
 		const maps = sources.filter(isMap);
 		// Etterna reads the .ssc of a folder and ignores its .sm.
 		maps.sort((a, b) => Number(isSm(a)) - Number(isSm(b)));
+		const folders = new Set<string>();
 		for (const source of maps) {
 			next();
 			const folder = folderOf(source.path);
+			folders.add(folder.toLowerCase());
 			if (isSm(source) && songs.has(`${folder}\0etterna`)) {
 				skipped.push({
 					name: source.path,
@@ -192,7 +209,7 @@ export class Session {
 			song.bytes = new Media(song, group).bytes();
 			this.#songs.push({ song, group });
 		}
-		return maps.length > 0;
+		return folders;
 	}
 
 	async convert(request: ConvertRequest): Promise<Converted> {

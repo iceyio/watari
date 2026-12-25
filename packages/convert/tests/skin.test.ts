@@ -159,6 +159,30 @@ describe('finding skins', () => {
 			}
 		]);
 	});
+	it('finds both songs and skins in the same archive', async () => {
+		const etternaSong = Object.fromEntries(
+			Object.entries(sets.etterna).map(([path, data]) => [`Songs/${path}`, data])
+		);
+		const noteskin: Files = {
+			'NoteSkins/dance/Foo/metrics.ini': '[NoteDisplay]\nTapNoteNoteColorTextureCoordSpacingY=0\n',
+			'NoteSkins/dance/Foo/Down Tap Note.png': png(64, 64, RED)
+		};
+		const [, combined] = await open({ ...etternaSong, ...noteskin });
+		expect(combined.skipped).toEqual([]);
+		expect(combined.songs).toHaveLength(1);
+		expect(combined.skins).toHaveLength(1);
+
+		// A map at the archive root still hides root-level skin images, not skins in subfolders.
+		const [, rootMap] = await open({
+			...sets.osu,
+			'mania-note1.png': png(8, 8, RED),
+			...noteskin
+		});
+		expect(rootMap.skipped).toEqual([]);
+		expect(rootMap.songs).toHaveLength(1);
+		expect(rootMap.skins).toHaveLength(1);
+		expect(rootMap.skins[0]!.name).toBe('Foo');
+	});
 });
 
 describe('osu!mania to Quaver', () => {
