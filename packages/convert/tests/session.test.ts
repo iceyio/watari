@@ -343,6 +343,32 @@ describe('what stops a batch', () => {
 			log.mockRestore();
 		}
 	);
+
+	test.each([
+		['a TypeError', new TypeError('broken'), TypeError],
+		['QuotaExceededError', new DOMException('full', 'QuotaExceededError'), 'There is no space left']
+	] as const)('classifies finish() failure from %s correctly', async (_, failure, expected) => {
+		const handle = {
+			createSyncAccessHandle: async () => ({
+				write: (chunk: Uint8Array) => chunk.length,
+				close() {},
+				flush() {
+					throw failure;
+				}
+			})
+		};
+		const root = { getFileHandle: async () => handle, removeEntry: async () => {} };
+		vi.stubGlobal('navigator', {
+			storage: { getDirectory: async () => root },
+			locks: { request: async (_: string, held: () => void) => held() }
+		});
+		const batch = await BatchFile.create();
+		await batch.add([{ path: 'a', data: new Blob(['x']) }]);
+		if (typeof expected === 'string') await expect(batch.finish()).rejects.toThrow(expected);
+		else await expect(batch.finish()).rejects.toBeInstanceOf(expected);
+		await batch.discard();
+	});
+
 });
 
 describe('a batch', () => {

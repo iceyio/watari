@@ -69,8 +69,10 @@ export class BatchFile {
 		try {
 			return await this.#finish();
 		} catch (error) {
-			console.error(error);
-			throw new InputError(FULL);
+			if (error instanceof InputError) throw error;
+			if (error instanceof DOMException && error.name === 'QuotaExceededError')
+				throw new InputError(FULL);
+			throw error;
 		}
 	}
 
