@@ -6,6 +6,8 @@
 
 Convert maps and skins between osu!mania, Quaver and Etterna / StepMania
 
+https://github.com/user-attachments/assets/24ad5d18-08cf-4d73-a56a-f284daee4e8a
+
 ## Features
 
 | Game | Reads | Writes |
@@ -22,6 +24,16 @@ osu!mania and Quaver, sliders move the hit position, the judgements and the comb
 of the columns.
 
 **Several files**, or a whole pack, become one `.zip`. Each of them can be edited first.
+
+## Screenshots
+
+### Map
+
+<img src=".github/screenshots/map.webp" alt="Page of a map with its preview, difficulties and details" width="800">
+
+### Skin
+
+<img src=".github/screenshots/skin.webp" alt="Page of a skin with its preview and the sliders for positions" width="800">
 
 ## Disclaimer
 
