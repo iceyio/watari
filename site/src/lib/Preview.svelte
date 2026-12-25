@@ -21,6 +21,30 @@
 	let width = $state(0);
 
 	const end = $derived(start + chart.lengthMs);
+	const maxHold = $derived.by(() => {
+		let longest = 0;
+		for (let i = 0; i < notes.length; i += 4) {
+			const length = (notes[i + 1] ?? 0) - (notes[i] ?? 0);
+			if (length > longest) longest = length;
+		}
+		return longest;
+	});
+
+	let colours = $state.raw<{ line: string; notes: string[] }>();
+
+	$effect(() => {
+		if (!canvas) return;
+		const style = getComputedStyle(canvas);
+		colours = {
+			line: style.getPropertyValue('--color-line'),
+			notes: [
+				style.getPropertyValue('--color-ink'),
+				style.getPropertyValue('--color-hold'),
+				style.getPropertyValue('--color-roll'),
+				style.getPropertyValue('--color-mine')
+			]
+		};
+	});
 
 	function clock(ms: number): string {
 		const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -28,35 +52,41 @@
 	}
 
 	$effect(() => {
-		if (!canvas || width === 0) return;
+		if (!canvas || width === 0 || !colours) return;
 		const height = 360;
 		const scale = window.devicePixelRatio || 1;
-		canvas.width = width * scale;
-		canvas.height = height * scale;
+		const [w, h] = [Math.round(width * scale), Math.round(height * scale)];
+		if (canvas.width !== w) canvas.width = w;
+		if (canvas.height !== h) canvas.height = h;
 		const context = canvas.getContext('2d');
 		if (!context) return;
-		context.scale(scale, scale);
-		const style = getComputedStyle(canvas);
-		const colours = [
-			style.getPropertyValue('--color-ink'),
-			style.getPropertyValue('--color-hold'),
-			style.getPropertyValue('--color-roll'),
-			style.getPropertyValue('--color-mine')
-		];
+		context.setTransform(scale, 0, 0, scale, 0, 0);
+		context.clearRect(0, 0, width, height);
 		const lane = Math.min(LANE, width / chart.keys);
 		const across = lane * chart.keys;
 		context.translate((width - across) / 2, 0);
-		context.fillStyle = style.getPropertyValue('--color-line');
+		context.fillStyle = colours.line;
 		// The sides have a line too where the columns do not fill the picture.
 		for (let i = 0; i <= chart.keys; i++) context.fillRect(Math.round(i * lane), 0, 1, height);
 		const y = (ms: number) => height - 24 - ((ms - position) / WINDOW) * (height - 24);
 		context.fillRect(0, height - 24, across, 2);
-		for (let i = 0; i < notes.length; i += 4) {
-			const [from = 0, to = 0, column = 0, kind = 0] = notes.subarray(i, i + 4);
+		const earliest = position - 100 - maxHold;
+		let lo = 0;
+		let hi = notes.length / 4;
+		while (lo < hi) {
+			const mid = (lo + hi) >>> 1;
+			if ((notes[mid * 4] ?? 0) < earliest) lo = mid + 1;
+			else hi = mid;
+		}
+		for (let i = lo * 4; i < notes.length; i += 4) {
+			const from = notes[i] ?? 0;
+			const to = notes[i + 1] ?? 0;
+			const column = notes[i + 2] ?? 0;
+			const kind = notes[i + 3] ?? 0;
 			if (from > position + WINDOW) break;
 			if (to < position - 100) continue;
 			const left = column * lane + 3;
-			context.fillStyle = colours[kind] ?? '';
+			context.fillStyle = colours.notes[kind] ?? '';
 			if (kind === 3) {
 				context.beginPath();
 				context.arc(left + lane / 2 - 3, y(from), 5, 0, Math.PI * 2);
