@@ -89,20 +89,21 @@ export class Folder {
 	}
 
 	async #read(path: string, density: number): Promise<Art | null> {
+		const full = this.#files.get(safePath(path)?.toLowerCase() ?? '')?.path ?? path;
 		const file = await this.file(path);
 		if (!file) return null;
 		const size = imageSize(new Uint8Array(await file.arrayBuffer()));
 		try {
 			if (!size) throw new InputError('This is not a PNG or JPEG picture.');
-			checkSize(path, size.width, size.height);
+			checkSize(full, size.width, size.height);
 		} catch (error) {
 			if (!(error instanceof InputError)) throw error;
-			this.#report.add('dropped', path, error.message);
+			this.#report.add('dropped', full, error.message);
 			return null;
 		}
 		const { width, height, png } = size;
 		// Only PNG files can be copied, others are repainted as PNG.
-		return { name: path, width, height, file, density, ...(png ? {} : { crop: { x: 0, y: 0 } }) };
+		return { name: full, width, height, file, density, ...(png ? {} : { crop: { x: 0, y: 0 } }) };
 	}
 }
 

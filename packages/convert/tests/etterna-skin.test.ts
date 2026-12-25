@@ -512,6 +512,23 @@ return skin`;
 		}
 	});
 
+	it('keeps 4K and 7K images apart when both folders share a filename', async () => {
+		const files: Files = {
+			'NoteSkins/dance/Foo/metrics.ini': '[NoteDisplay]\nTapNoteNoteColorTextureCoordSpacingY=0\n',
+			'NoteSkins/dance/Foo/Down Tap Note.png': png(64, 64, RED),
+			'NoteSkins/dance/Foo/Fallback Hold Body Inactive.png': png(64, 64, RED),
+			'NoteSkins/kb7/Foo/metrics.ini': '[NoteDisplay]\nTapNoteNoteColorTextureCoordSpacingY=0\n',
+			'NoteSkins/kb7/Foo/Key Tap Note.png': png(64, 64, BLUE),
+			'NoteSkins/kb7/Foo/Fallback Hold Body Inactive.png': png(64, 64, BLUE)
+		};
+		const quaver = await convert(files, 'quaver');
+		expect(pixel(quaver.picture('4k/HitObjects/note-holdbody-1.png'), 10, 10)).toEqual(RED);
+		expect(pixel(quaver.picture('7k/HitObjects/note-holdbody-1.png'), 10, 10)).toEqual(BLUE);
+		const osu = await convert(files, 'osu');
+		expect(pixel(osu.picture('4k-body-1.png'), 10, 10)).toEqual(RED);
+		expect(pixel(osu.picture('7k-body-1.png'), 10, 10)).toEqual(BLUE);
+	});
+
 	it('is written into the folder for kb7, and both folders are one skin again', async () => {
 		const { out, result, text } = await convert(quaverSkin, 'etterna');
 		const root = 'NoteSkins/kb7/Sample';
