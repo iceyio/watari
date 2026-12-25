@@ -43,6 +43,8 @@
 		client.close();
 		view.open = false;
 		if (url) URL.revokeObjectURL(url);
+		shownCover?.close();
+		shownCover = null;
 	});
 
 	let status = $state<'idle' | 'opening' | 'open' | 'converting' | 'done'>('idle');
@@ -70,6 +72,13 @@
 	let options = $state<HTMLElement>();
 	let outcome = $state<HTMLElement>();
 	let cover = $state.raw<ImageBitmap | null>(null);
+	let shownCover: ImageBitmap | null = null;
+
+	function setCover(image: ImageBitmap | null) {
+		if (shownCover !== image) shownCover?.close();
+		shownCover = image;
+		cover = image;
+	}
 
 	const several = $derived(entries.length > 1);
 	const entry = $derived(several ? entries[editing ?? -1] : entries[0]);
@@ -117,7 +126,7 @@
 	$effect(() => {
 		// Another song can have a difficulty of the same number.
 		if (!entry?.song) {
-			cover = null;
+			setCover(null);
 			return;
 		}
 		const { picked, pictures } = entry.edit;
@@ -130,11 +139,14 @@
 					: { chart: own, kind: 'background' as const };
 		let current = true;
 		const show = (image: ImageBitmap | null) => {
-			if (current) cover = image;
+			if (current) setCover(image);
+			else image?.close();
 		};
 		if (source) client.picture(source, true).then(show, () => show(null));
 		else show(null);
-		return () => (current = false);
+		return () => {
+			current = false;
+		};
 	});
 
 	function explain(error: unknown): string {

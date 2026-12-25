@@ -25,10 +25,22 @@
 	let picker = $state<HTMLInputElement>();
 	let chooser = $state<HTMLButtonElement>();
 	let image = $state.raw<ImageBitmap | null>(null);
+	let shownImage: ImageBitmap | null = null;
 	let missing = $state('');
 	let problem = $state('');
 	let gone = false;
-	onDestroy(() => (gone = true));
+
+	function setImage(next: ImageBitmap | null) {
+		if (shownImage !== next) shownImage?.close();
+		shownImage = next;
+		image = next;
+	}
+
+	onDestroy(() => {
+		gone = true;
+		shownImage?.close();
+		shownImage = null;
+	});
 
 	const own = $derived(charts.find((chart) => chart[kind]));
 	const several = $derived(!single && new Set(charts.map((chart) => chart[kind])).size > 1);
@@ -43,19 +55,22 @@
 
 	$effect(() => {
 		const source = typeof shown === 'number' ? { chart: shown, kind } : shown;
-		image = null;
+		setImage(null);
 		missing = '';
 		if (!source) return;
 		let current = true;
 		client.picture(source).then(
 			(found) => {
-				if (current) image = found;
+				if (current) setImage(found);
+				else found?.close();
 			},
 			(error: unknown) => {
 				if (current && error instanceof InputError) missing = error.message;
 			}
 		);
-		return () => (current = false);
+		return () => {
+			current = false;
+		};
 	});
 
 	async function pick(file: File | undefined) {
@@ -64,7 +79,7 @@
 		const chosen = { path: file.name, file };
 		problem = '';
 		try {
-			await client.picture(chosen);
+			(await client.picture(chosen))?.close();
 			// Something else can have been chosen or opened since.
 			if (!gone && choice === before) set(chosen);
 		} catch (error) {

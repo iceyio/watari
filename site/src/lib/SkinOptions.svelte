@@ -9,6 +9,7 @@
 		type Look,
 		type SkinInfo
 	} from '@watari/convert';
+	import { onDestroy } from 'svelte';
 	import SkinPreview from './SkinPreview.svelte';
 	import type { SkinEdit } from './edits.svelte.ts';
 	import { games } from './games.ts';
@@ -27,8 +28,39 @@
 	const id = $props.id();
 	let shownKeys = $state(0);
 	let look = $state.raw<Look>();
+	let shownLook: Look | undefined;
 	let reading = $state(false);
 	let problem = $state('');
+
+	function closeLook(target: Look | undefined) {
+		if (!target) return;
+		for (const column of target.columns) {
+			column.note.image?.close();
+			column.head.image?.close();
+			column.body?.close();
+			column.tail?.image?.close();
+			column.receptor.image?.close();
+			column.pressed.image?.close();
+		}
+		target.backdrop?.image?.close();
+		target.left?.image?.close();
+		target.right?.image?.close();
+		target.hint?.image?.close();
+		target.light?.image?.close();
+		target.judgement?.image?.close();
+		for (const digit of target.combo?.digits ?? []) digit.image?.close();
+	}
+
+	function setLook(next: Look | undefined) {
+		if (shownLook !== next) closeLook(shownLook);
+		shownLook = next;
+		look = next;
+	}
+
+	onDestroy(() => {
+		closeLook(shownLook);
+		shownLook = undefined;
+	});
 	const shown = $derived(
 		[shownKeys, 4, 7]
 			.map((count) => edit.layouts.find(({ keys }) => keys === count))
@@ -59,8 +91,11 @@
 		reading = true;
 		client.look(skin.id, shown.keys, rhythm).then(
 			(result) => {
-				if (!current) return;
-				look = result;
+				if (!current) {
+					closeLook(result);
+					return;
+				}
+				setLook(result);
 				reading = false;
 			},
 			(error: Error) => {
@@ -69,7 +104,9 @@
 				reading = false;
 			}
 		);
-		return () => (current = false);
+		return () => {
+			current = false;
+		};
 	});
 </script>
 
