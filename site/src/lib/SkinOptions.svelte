@@ -5,7 +5,7 @@
 		TUNABLE,
 		TUNING_LIMITS,
 		type Client,
-		type SkinGame,
+		type Game,
 		type Look,
 		type SkinInfo
 	} from '@watari/convert';
@@ -17,7 +17,7 @@
 	interface Props {
 		skin: SkinInfo;
 		edit: SkinEdit;
-		target: SkinGame | undefined;
+		target: Game | undefined;
 		client: Client;
 		converting: boolean;
 		onchange: () => void;
@@ -72,17 +72,27 @@
 	);
 	/** Etterna leaves the places and the width to the player. */
 	const tunable = $derived(target !== 'etterna');
-	/** The other games keep the colours of all rhythms. */
-	const rhythm = $derived(target === 'osu' ? edit.rhythm : 0);
+	/** Quaver and Etterna keep the colours of all rhythms. */
+	const oneColour = $derived(target === 'osu' || target === 'malody');
+	const rhythm = $derived(oneColour ? edit.rhythm : 0);
 	const own = $derived(skin.layouts.find(({ keys }) => keys === shown?.keys)?.tuning);
 	const changed = $derived(own && shown && TUNABLE.some((key) => own[key] !== shown.tuning[key]));
 
-	const sliders = [
+	const all = [
 		{ key: 'hitY', label: 'Hit position' },
 		{ key: 'columnWidth', label: 'Column width' },
 		{ key: 'judgementY', label: 'Judgement position' },
 		{ key: 'comboY', label: 'Combo position' }
 	] as const;
+	/** Malody shows no judgements and no combo if the skin has none, the others show their own. */
+	const sliders = $derived(
+		all.filter(
+			({ key }) =>
+				target !== 'malody' ||
+				!look ||
+				(key === 'judgementY' ? look.judgement : key === 'comboY' ? look.combo : true)
+		)
+	);
 
 	$effect(() => {
 		if (!shown) return;
@@ -216,7 +226,7 @@
 		<legend class="col-span-full mb-0">Details</legend>
 		<label class="field">Name<input type="text" bind:value={edit.name} required /></label>
 		<label class="field">Author<input type="text" bind:value={edit.author} /></label>
-		{#if skin.byRhythm && target === 'osu'}
+		{#if skin.byRhythm && oneColour}
 			<label class="field">
 				Note colour
 				<select bind:value={edit.rhythm}>

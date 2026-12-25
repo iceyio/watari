@@ -169,3 +169,157 @@ export const quaverSkin: Files = {
 	'SFX/sound-hit.wav': new Uint8Array([82, 73, 70, 70]),
 	'Scoreboard/scoreboard.png': png(8, 8, RED)
 };
+
+/** Units of the model: columns of 100 from 400 on, 4 apart, and a hit line 128 above the bottom. */
+export const malodyScript = (more = '') => `#Made by Someone
+@unit 768
+@best sounds/hit.wav
+@miss sounds/miss.wav
+_stage
+	zindex=1
+	anchor=6
+	pos=400,0
+	size=412,768
+	tex=stage.png
+_left
+	zindex=1
+	anchor=6
+	pos=370,0
+	size=30,768
+	tex=left.png
+_right
+	zindex=1
+	type=2
+	color=#0000ff
+	anchor=6
+	pos=812,0
+	size=20,768
+_line
+	zindex=3
+	anchor=3
+	pos=400,128
+	size=412,10
+	tex=line.png
+_front
+	zindex=50
+	anchor=6
+	pos=400,400
+	size=412,200
+	tex=line.png
+_title
+	type=1
+	pos=10,10
+note-[1-4]
+	type=2
+	anchor=7
+	pos=450$104,768
+	pos2=450$104,128
+	size=100,40
+	tex=note.png
+	tex5=head.png
+	tex2=body.png
+	tex3=end.png
+key-[1-4]
+	zindex=5
+	anchor=6
+	pos=400$104,20
+	size=100,90
+	tex=key.png
+	tex2=key-down.png
+press-[1-4]
+	anchor=6
+	pos=400$104,128
+	size=100,300
+	tex=light.png
+hit-[1-4]
+	anchor=4
+	pos=450$104,148
+	size=60,60
+	frame=flash/0-2
+	frame2=hold/0-0
+	frame3=flash/0-2
+	interval=30
+bar
+	tex=line.png
+	pos=400,768
+	pos2=400,128
+	size=412,2
+judge-1
+	type=1
+	anchor=4
+	frame=judge/0-3
+	pos=606,300
+	size=100,40
+score-combo
+	anchor=4
+	frame=num/0-9
+	fsize=30
+	pos=606,500
+	pos2=0.95px,0
+score-acc
+	frame=num/0-11
+	fsize=30
+	pos=606,700
+	pos2=0.95px,0
+score-hp
+	tex=line.png
+${more}`;
+
+/** The colours of the four judgements. */
+export const GRADES = [RED, GREEN, BLUE, GREY];
+
+export const malodySkin: Files = {
+	'preview.json': '{"title":"Sample","creator":"Watari","desc":"","cover":"cover.png","version":1}',
+	'cover.png': png(8, 8, RED),
+	'script-key-4K.mui': malodyScript(),
+	// Notes go up to a hit line 100 below the top.
+	'script-key-7K.mui': `@unit 768
+note-[1-7]
+	type=3
+	anchor=1
+	pos=430$60,0
+	pos2=430$60,668
+	size=60,0
+	tex=note.png
+	tex2=body.png
+key-[1-7]
+	zindex=20
+	anchor=0
+	pos=400$60,768
+	size=60,120
+	tex=split.png
+judge-1
+	type=3
+	anchor=4
+	pos=610,468
+	size=100,40
+	interval=20
+	frame=judge/0-0
+	frame2=judge/1-1
+	frame3=judge/2-2
+	frame4=judge/3-3
+`,
+	'script-key-12K.mui': 'note-1\n',
+	'script-taiko.mui': 'note\n',
+	'stage.png': png(103, 192, GREY),
+	'left.png': png(30, 768, RED),
+	'line.png': png(412, 10, GREEN),
+	'note.png': upright(80, 32),
+	'head.png': png(80, 32, GREEN),
+	'body.png': png(80, 8, GREY),
+	'end.png': upright(80, 32),
+	'key.png': png(100, 90, GREY),
+	'key-down.png': png(100, 90, GREEN),
+	'split.png': upright(60, 120),
+	'light.png': png(10, 30, [255, 255, 255, 255]),
+	'flash-0.png': png(20, 20, RED),
+	'flash-1.png': png(20, 20, GREEN),
+	'flash-2.png': png(20, 20, BLUE),
+	'hold-0.png': png(20, 20, GREY),
+	...Object.fromEntries(GRADES.map((colour, i) => [`judge-${i}.png`, png(100, 40, colour)])),
+	...Object.fromEntries(
+		Array.from({ length: 12 }, (_, i) => [`num-${i}.png`, png(20, 30, [i * 20, 0, 0, 255])])
+	),
+	'sounds/hit.wav': new Uint8Array([82, 73, 70, 70]),
+	'sounds/miss.wav': new Uint8Array([82, 73, 70, 70])
+};

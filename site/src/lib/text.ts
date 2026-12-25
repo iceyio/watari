@@ -8,9 +8,8 @@ export type Entry =
 	| { song: undefined; skin: SkinInfo; game: Game; edit: SkinEdit };
 
 /** Why it cannot be converted for a game, whatever is chosen. Empty if it can. */
-export function refuses({ game, skin }: Entry, target: Game): string {
-	if (game === target) return `Is for ${games[game].name} already`;
-	return skin && target === 'malody' ? 'Watari does not make skins for Malody' : '';
+export function refuses({ game }: Entry, target: Game): string {
+	return game === target ? `Is for ${games[game].name} already` : '';
 }
 
 export function bytes(count: number): string {

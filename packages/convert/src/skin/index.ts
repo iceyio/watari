@@ -1,10 +1,10 @@
 import { TooLarge, writeArchive, type OutputFile, type Source } from '../archive.ts';
-import { folderOf, nameOf, safeName } from '../paths.ts';
+import { extensionOf, folderOf, nameOf, safeName } from '../paths.ts';
 import {
 	InputError,
 	SKIN_KEYS,
 	type Converted,
-	type SkinGame,
+	type Game,
 	type Look,
 	type SkinInfo,
 	type SkinRequest,
@@ -30,6 +30,8 @@ import {
 } from './model.ts';
 import { readEtterna } from './etterna-read.ts';
 import { writeEtterna } from './etterna-write.ts';
+import { malodyScripts, readMalody, reportUnusedMalody } from './malody-read.ts';
+import { writeMalody } from './malody-write.ts';
 import { osuIni, readOsu, reportUnusedOsu } from './osu-read.ts';
 import { writeOsu } from './osu-write.ts';
 import { Output } from './output.ts';
@@ -38,7 +40,7 @@ import { writeQuaver } from './quaver-write.ts';
 
 /** The key counts that can be read. */
 const KEYS = SKIN_KEYS.osu;
-const EXTENSIONS = { osu: 'osk', quaver: 'qs', etterna: 'zip' } as const;
+const EXTENSIONS = { osu: 'osk', quaver: 'qs', etterna: 'zip', malody: 'msz' } as const;
 
 interface Entry {
 	info: SkinInfo;
@@ -82,6 +84,11 @@ export class Skins {
 					continue;
 				}
 				const folder = new Folder(sources, root, report);
+				if (game === 'malody') {
+					const skin = await this.#malody(folder, report, label, skipped);
+					if (skin) found.push(this.#add(skin, root, name, report));
+					continue;
+				}
 				const sections = await quaverIni(folder);
 				// The names of files are a guess, the sections are not: only osu! has [Mania].
 				const quaver =
@@ -160,6 +167,30 @@ export class Skins {
 		return { skin, others: [] };
 	}
 
+	async #malody(
+		folder: Folder,
+		report: Report,
+		label: string,
+		skipped: Skipped[]
+	): Promise<Skin | null> {
+		const counts = [...malodyScripts(folder).keys()];
+		const [first, ...rest] = counts.filter((count) => KEYS.includes(count));
+		for (const count of counts)
+			if (!KEYS.includes(count))
+				skipped.push({ name: `${label}: ${count}K`, reason: 'Watari converts 1K to 10K.' });
+		if (counts.length === 0)
+			skipped.push({
+				name: label,
+				reason:
+					'This skin has no layout for the Key mode, which is a file such as script-key-4K.mui.'
+			});
+		if (!first) return null;
+		const { skin, refused } = await readMalody(folder, report, [first, ...rest]);
+		for (const { keys, reason } of refused) skipped.push({ name: `${label}: ${keys}K`, reason });
+		if (skin) reportUnusedMalody(folder, report);
+		return skin;
+	}
+
 	#entry(id: number): Entry {
 		const entry = this.#entries[id];
 		if (!entry) throw new InputError('This skin is not open.');
@@ -222,6 +253,7 @@ export class Skins {
 		const tuned = { ...skin, layouts };
 		if (target === 'osu') await writeOsu(tuned, name, author, rhythm, output);
 		else if (target === 'quaver') await writeQuaver(tuned, name, author, output);
+		else if (target === 'malody') await writeMalody(tuned, name, author, rhythm, output);
 		else await writeEtterna(tuned, name, author, output, file);
 		const earlier = read.items.filter(({ chart }) => chart === null || chosen.has(chart));
 		return {
@@ -239,10 +271,10 @@ interface Found {
 }
 
 /** Folders that hold a skin, and the game it is for. */
-function roots(sources: Source[]): Map<string, SkinGame> {
-	const found = new Map<string, SkinGame>();
+function roots(sources: Source[]): Map<string, Game> {
+	const found = new Map<string, Game>();
 	const paths = sources.map(({ path }) => path);
-	const add = (root: string, game: SkinGame) => {
+	const add = (root: string, game: Game) => {
 		// A folder inside of a skin belongs to it.
 		for (const known of found.keys())
 			if (known === '' || root === known || root.startsWith(`${known}/`)) return;
@@ -250,10 +282,13 @@ function roots(sources: Source[]): Map<string, SkinGame> {
 	};
 	// Outer folders first.
 	const sorted = [...paths].sort((a, b) => a.split('/').length - b.split('/').length);
+	const scripts: string[] = [];
 	for (const path of sorted) {
 		const root = folderOf(path);
 		const file = nameOf(path).toLowerCase();
-		if (file === 'skin.ini') add(root, isQuaver(paths, root) ? 'quaver' : 'osu');
+		if (/^script-key-\d+k\.mui$/.test(file)) add(root, 'malody');
+		else if (extensionOf(file) === 'mui') scripts.push(root);
+		else if (file === 'skin.ini') add(root, isQuaver(paths, root) ? 'quaver' : 'osu');
 		else if (
 			file === 'noteskin.lua' ||
 			// A variant may have nothing but pictures for the scripts of the skin it builds on.
@@ -267,6 +302,10 @@ function roots(sources: Source[]): Map<string, SkinGame> {
 			if (keys) add(keys[1] ?? '', 'quaver');
 		}
 	}
+	// Scripts for other modes, or nobody's. They only count where there is no other skin.
+	for (const root of scripts)
+		if (![...found.keys()].some((known) => root === '' || known.startsWith(`${root}/`)))
+			add(root, 'malody');
 	return found;
 }
 

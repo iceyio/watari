@@ -15,13 +15,13 @@ https://github.com/user-attachments/assets/24ad5d18-08cf-4d73-a56a-f284daee4e8a
 | osu!mania | `.osz`, `.osu`, `.osk` | `.osz`, `.osk` |
 | Quaver | `.qp`, `.qua`, `.qs` | `.qp`, `.qs` |
 | Etterna | `.ssc`, `.sm`, `.zip` | `.zip`   |
-| Malody | `.mcz`, `.mc` | `.mcz` |
+| Malody | `.mcz`, `.mc`, `.msz` | `.mcz`, `.msz` |
 
 **Maps** can have 1 to 10 keys, in Etterna 4 to 8. You can change the title, artist, creator,
 difficulty names, offset, background and banner first, and look at the notes in a preview.
 
 **Skins** can have 1 to 10 keys, in Etterna 4 or 7. The preview shows the stage to scale. For
-osu!mania and Quaver, sliders move the hit position, the judgements and the combo, and set the width
+all games but Etterna, sliders move the hit position, the judgements and the combo, and set the width
 of the columns.
 
 **Several files**, or a whole pack, become one `.zip`. Each of them can be edited first.

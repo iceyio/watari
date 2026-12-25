@@ -32,7 +32,7 @@
 		{ game: 'osu', files: '.osz .osu .osk' },
 		{ game: 'quaver', files: '.qp .qua .qs' },
 		{ game: 'etterna', files: '.ssc .sm .zip' },
-		{ game: 'malody', files: '.mcz .mc' }
+		{ game: 'malody', files: '.mcz .mc .msz' }
 	];
 	/** The heading in parts, so that each game in it gets its logo. */
 	const parts = $derived(

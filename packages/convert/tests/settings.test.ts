@@ -7,19 +7,18 @@ import {
 	SKIN_KEYS,
 	type ConvertRequest,
 	type Game,
-	type SkinGame,
 	type SkinInfo,
 	type SkinRequest
 } from '../src/types.ts';
 import { open, png, request, sets, unzip, zip } from './helpers.ts';
 import { NodePainter } from './raster.ts';
-import { osuSkin, quaverSkin } from './skins.ts';
+import { malodySkin, osuSkin, quaverSkin } from './skins.ts';
 
-const skinGames: SkinGame[] = ['osu', 'quaver', 'etterna'];
+const games: Game[] = ['osu', 'quaver', 'etterna', 'malody'];
 const directions = <G extends Game>(games: G[]) =>
 	games.flatMap((from) => games.filter((to) => to !== from).map((to) => [from, to] as const));
 
-describe.each(directions<Game>([...skinGames, 'malody']))('a map from %s to %s', (from, to) => {
+describe.each(directions(games))('a map from %s to %s', (from, to) => {
 	/** The difficulties in the result, 4K first, and when their first notes come. */
 	async function convert(edits: Partial<ConvertRequest> = {}) {
 		const [session, { songs }] = await open(sets[from]);
@@ -109,7 +108,7 @@ describe.each(directions<Game>([...skinGames, 'malody']))('a map from %s to %s',
 	});
 });
 
-describe.each(directions(skinGames))('a skin from %s to %s', (from, to) => {
+describe.each(directions(games))('a skin from %s to %s', (from, to) => {
 	async function openSkin(name: string, file: Blob): Promise<[Session, SkinInfo]> {
 		const session = new Session(new Converter(), new NodePainter());
 		const { skins } = await session.open([{ path: name, file }]);
@@ -120,13 +119,14 @@ describe.each(directions(skinGames))('a skin from %s to %s', (from, to) => {
 	let opened: ReturnType<typeof source> | undefined;
 	async function source(): Promise<[Session, SkinInfo]> {
 		if (from === 'osu') return openSkin('a.osk', await zip(osuSkin));
+		if (from === 'malody') return openSkin('a.msz', await zip(malodySkin));
 		const quaver = await openSkin('a.qs', await zip(quaverSkin));
 		if (from === 'quaver') return quaver;
 		const { file } = await quaver[0].convertSkin(all(quaver[1], 'etterna'));
 		return openSkin('a.zip', file);
 	}
 
-	const all = (skin: SkinInfo, target: SkinGame): SkinRequest => {
+	const all = (skin: SkinInfo, target: Game): SkinRequest => {
 		const { id, name, author, layouts } = skin;
 		return { skin: id, target, name, author, layouts, rhythm: 0 };
 	};
@@ -165,7 +165,7 @@ describe.each(directions(skinGames))('a skin from %s to %s', (from, to) => {
 	test('note colour', async () => {
 		const { skin, files } = await unchanged();
 		const other = await convert(() => ({ rhythm: 3 }));
-		if (to === 'osu' && skin.byRhythm) expect(other.files).not.toEqual(files);
+		if ((to === 'osu' || to === 'malody') && skin.byRhythm) expect(other.files).not.toEqual(files);
 		else expect(other.files).toEqual(files);
 	});
 
@@ -186,7 +186,9 @@ describe.each(directions(skinGames))('a skin from %s to %s', (from, to) => {
 		for (const { keys, tuning } of skin.layouts) {
 			const written = back.layouts.find((layout) => layout.keys === keys)!.tuning;
 			// Settings of osu! are whole numbers on a screen 480 high.
-			for (const key of TUNABLE)
+			// Etterna skins have no judgements and digits, and Malody has no place for them without pictures.
+			const shown = TUNABLE.slice(0, from === 'etterna' && to === 'malody' ? 2 : undefined);
+			for (const key of shown)
 				expect(Math.abs(written[key] - tuning[key] - by[key]), `${keys}K ${key}`).toBeLessThan(1.7);
 		}
 	});

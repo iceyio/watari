@@ -41,6 +41,15 @@ export function drawn(
 	return { name, shape, colour, width, height, density: 1 };
 }
 
+/** The same picture with another height for its width. */
+export function stretched(art: Art, ratio: number): Art {
+	const height = Math.max(1, Math.round(art.width * ratio));
+	if (Math.abs(height - art.height) <= Math.max(1, art.height * 0.02)) return art;
+	const { name, width, density } = art;
+	const layers = [{ art, x: 0, y: 0, width, height }];
+	return { name, width, height, density, parts: { width, height, layers } };
+}
+
 /** Whether the file can be used as it is. */
 export function untouched(art: Art): boolean {
 	return (
@@ -65,6 +74,8 @@ export interface Layer {
 	width: number;
 	height: number;
 	alpha?: number;
+	/** The picture is multiplied with it. */
+	tint?: Colour;
 }
 
 export interface Painter {
@@ -119,6 +130,18 @@ function canvasOf(width: number, height: number): [Canvas, Context] {
 	return [canvas, context];
 }
 
+function tinted(image: ImageBitmap, [r, g, b]: Colour): Canvas {
+	const [canvas, context] = canvasOf(image.width, image.height);
+	context.drawImage(image, 0, 0);
+	context.globalCompositeOperation = 'multiply';
+	context.fillStyle = `rgb(${r} ${g} ${b})`;
+	context.fillRect(0, 0, image.width, image.height);
+	// That coloured the transparent parts too.
+	context.globalCompositeOperation = 'destination-in';
+	context.drawImage(image, 0, 0);
+	return canvas;
+}
+
 /** Paints with the browser, in a worker or on the page. */
 export class CanvasPainter implements Painter {
 	async paint(width: number, height: number, layers: Layer[]): Promise<Blob> {
@@ -163,7 +186,7 @@ export class CanvasPainter implements Painter {
 
 	async #draw(width: number, height: number, layers: Layer[]): Promise<Canvas> {
 		const [canvas, context] = canvasOf(width, height);
-		for (const { art, x, y, width: w, height: h, alpha = 1 } of layers) {
+		for (const { art, x, y, width: w, height: h, alpha = 1, tint } of layers) {
 			context.save();
 			context.globalAlpha = alpha;
 			context.translate(x + w / 2, y + h / 2);
@@ -193,7 +216,7 @@ export class CanvasPainter implements Painter {
 				} catch (error) {
 					throw error instanceof InputError ? error : new InputError(`${art.name} is damaged.`);
 				}
-				context.drawImage(image, -w / 2, -h / 2, w, h);
+				context.drawImage(tint ? tinted(image, tint) : image, -w / 2, -h / 2, w, h);
 				image.close();
 			}
 			context.restore();

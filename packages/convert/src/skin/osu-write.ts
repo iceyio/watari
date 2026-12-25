@@ -330,7 +330,7 @@ class Writer {
 		if (backdrop) {
 			const [r, g, b, a] = await out.painter.average(backdrop.art);
 			behind = [r, g, b, a * backdrop.alpha];
-			if (backdrop.art.file)
+			if (!backdrop.art.shape)
 				out.report.add(
 					'approximated',
 					'Stage background',

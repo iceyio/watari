@@ -478,12 +478,10 @@ describe('a batch', () => {
 		expect(one.songs[0]!.charts).toHaveLength(2);
 	});
 
-	test('makes a .mcz of each map for Malody, but no skins', async () => {
+	test('makes a .mcz of each map for Malody', async () => {
 		const { from, opened } = await mixed();
 		await from.startBatch('malody', MAP_DEFAULTS);
 		for (const { id } of opened.songs) await from.addToBatch({ song: id });
-		const skin = await from.addToBatch({ skin: 0 });
-		expect(skin.problem).toContain('skins for Malody');
 		const { file, fileName } = await from.finishBatch();
 		expect(fileName).toBe('Watari for Malody.zip');
 		const { sources } = await listArchive('x.zip', file!);

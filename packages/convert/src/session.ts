@@ -210,7 +210,9 @@ export class Session {
 			}
 		}
 		if (maps.length === 0)
-			for (const { path } of sources.filter(({ path }) => /\.(osz|qp|mcz|osk|qs|zip)$/i.test(path)))
+			for (const { path } of sources.filter(({ path }) =>
+				/\.(osz|qp|mcz|msz|osk|qs|zip)$/i.test(path)
+			))
 				skipped.push({
 					name: path,
 					reason:
@@ -339,7 +341,6 @@ export class Session {
 		target: Game,
 		names: Names
 	) {
-		if (target === 'malody') throw new InputError('Watari does not make skins for Malody.');
 		const { name, author, layouts } = this.#skins.info(id);
 		const skin: SkinChanges = changes ?? { name, author, layouts, rhythm: 0 };
 		// Games keep one skin of a name.

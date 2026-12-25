@@ -8,7 +8,6 @@
 		type Batch,
 		type Converted,
 		type Game,
-		type SkinGame,
 		type InputFile,
 		type Skipped
 	} from '@watari/convert';
@@ -89,16 +88,8 @@
 	const source = $derived(
 		sources.size === 0 ? from : sources.size === 1 ? [...sources][0] : undefined
 	);
-	/** Malody only gets maps. */
-	const targets = $derived(
-		all.filter(
-			(game) =>
-				game !== source &&
-				(game !== 'malody' || entries.length === 0 || entries.some(({ song }) => song))
-		)
-	);
+	const targets = $derived(all.filter((game) => game !== source));
 	const target = $derived(chosen && targets.includes(chosen) ? chosen : undefined);
-	const skinTarget = $derived(target === 'malody' ? undefined : target);
 	const output = $derived(target && (skin ? games[target].skin : games[target]));
 	const has = (keys: number) => !target || MAP_KEYS[target].includes(keys);
 	const chosenEntries = $derived(
@@ -109,9 +100,7 @@
 	const nothingPicked = $derived.by(() => {
 		if (several) return chosenEntries.length === 0;
 		if (entry?.skin)
-			return !entry.edit.picked.some(
-				({ keys }) => !skinTarget || SKIN_KEYS[skinTarget].includes(keys)
-			);
+			return !entry.edit.picked.some(({ keys }) => !target || SKIN_KEYS[target].includes(keys));
 		return !entry?.edit.picked.some(({ chart }) => has(chart.keys));
 	});
 	const working = $derived(progress && chosenEntries[progress.done]);
@@ -194,7 +183,7 @@
 			if (entries.length === 0) {
 				problem = skipped.length
 					? 'Nothing in these files can be converted.'
-					: 'There is no map or skin in these files. Watari reads .osz, .osu, .qp, .qua, .sm, .ssc, .osk, .qs and zipped song or skin folders.';
+					: 'There is no map or skin in these files. Watari reads .osz, .osu, .qp, .qua, .sm, .ssc, .mcz, .mc, .osk, .qs, .msz and zipped song or skin folders.';
 				status = 'idle';
 				return;
 			}
@@ -281,11 +270,10 @@
 		problem = '';
 		status = 'converting';
 		try {
-			// Malody is no choice for a skin.
 			const made = await (entry.skin
 				? client.convertSkin({
 						skin: entry.skin.id,
-						target: target as SkinGame,
+						target,
 						...entry.edit.changes()
 					})
 				: client.convert({
@@ -383,7 +371,7 @@
 	class="sr-only"
 	type="file"
 	multiple
-	accept=".osz,.osu,.qp,.qua,.sm,.ssc,.mcz,.mc,.osk,.qs,.zip,.smzip,audio/*,image/*"
+	accept=".osz,.osu,.qp,.qua,.sm,.ssc,.mcz,.mc,.osk,.qs,.msz,.zip,.smzip,audio/*,image/*"
 	tabindex="-1"
 	aria-label="Map or skin files"
 	onchange={(event) => {
@@ -588,7 +576,7 @@
 							<SkinOptions
 								skin={entry.skin}
 								edit={entry.edit}
-								target={skinTarget}
+								{target}
 								{client}
 								converting={status === 'converting'}
 								onchange={forget}

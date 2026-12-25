@@ -254,6 +254,8 @@ test('everything works from the keyboard', async ({ page, browserName }) => {
 });
 
 test('every conversion has its own page', async ({ page }) => {
+	// It opens 24 pages, which takes WebKit a while.
+	test.slow();
 	const sitemap = await (await page.request.get('/sitemap.xml')).text();
 	for (const { slug } of pairs) {
 		const response = await page.goto(`/${slug}/`);

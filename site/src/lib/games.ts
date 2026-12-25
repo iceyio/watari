@@ -67,7 +67,16 @@ export const games: Record<Game, Output & { name: string; skin?: Output }> = {
 			'Import the .mcz file in Malody, the same way as a chart from someone else.',
 			'Go to the song list and choose the Key mode.',
 			'Search for the title. The song has every difficulty you picked.'
-		]
+		],
+		skin: {
+			output: '.msz',
+			steps: [
+				'Use Malody 4.3.7. Malody V has another format for skins and cannot read this one.',
+				'Import the .msz file, the same way as a skin from someone else.',
+				'Choose the skin in the settings of Malody.',
+				'Play a chart of the Key mode with the same keys. If the notes feel off, move the hit position and convert again.'
+			]
+		}
 	}
 };
 
@@ -464,6 +473,132 @@ export const pairs: Pair[] = [
 			'Movement and glow. A noteskin is partly a program, which Watari reads as text and never runs, so unusual ones may come out incomplete.',
 			'Mines and rolls. Noteskins made of 3D models are not supported.',
 			'Judgements, combo and the size of the columns. A noteskin has none, so you set the sizes yourself and osu! shows its own judgements.'
+		]
+	},
+	{
+		slug: 'malody-to-osu-mania-skin-converter',
+		kind: 'skin',
+		from: 'malody',
+		to: 'osu',
+		kept: [
+			'Notes, holds, keys, column lights, hit lighting, judgements and digits of the Key mode, 1K to 10K.',
+			'Hit position, column widths and spacing, judgement and combo position, worked out from the layout script.',
+			'Upscroll, and pictures packed into an atlas (.plist).'
+		],
+		lost: [
+			'Tilted and fanned stages. They stand straight, as wide as they are at the hit line.',
+			'Moving pictures of the stage, videos, texts and the health bar.',
+			'The picture behind the notes. osu! takes a colour there, so it gets the mean colour.',
+			'Two of six judgements. Malody has four, so Best and Good are each used twice.'
+		],
+		more: [
+			{
+				heading: 'Which skins of Malody can be converted?',
+				text: 'Files that end in .msz, made for Malody 4, with a layout for the Key mode (script-key-4K.mui, for example). Skins for Malody V end in .msp and are not supported yet.'
+			}
+		]
+	},
+	{
+		slug: 'malody-to-quaver-skin-converter',
+		kind: 'skin',
+		from: 'malody',
+		to: 'quaver',
+		kept: [
+			'Notes, holds, keys, column lights, hit lighting, judgements and digits, 1K to 10K.',
+			'The pictures behind and beside the notes, joined into the stage of Quaver.',
+			'Animated lighting and judgements, and the hit and miss sounds.'
+		],
+		lost: [
+			'Columns of different widths. Quaver has one width for all, so they get the mean.',
+			'Tilted and fanned stages. They stand straight, as wide as they are at the hit line.',
+			'Upscroll, which is a setting of the player in Quaver.',
+			'Motion, videos, texts and the health bar. Pictures in front of the notes go behind them.'
+		],
+		more: [
+			{
+				heading: 'Why does a key count say that it is left out?',
+				text: 'Malody can send notes from any side of the screen. Quaver has straight columns only, so layouts with notes from several directions are not converted. The other key counts of the skin still are.'
+			}
+		]
+	},
+	{
+		slug: 'malody-to-etterna-skin-converter',
+		kind: 'skin',
+		from: 'malody',
+		to: 'etterna',
+		kept: [
+			'Notes, holds and keys, which Etterna calls receptors, for 4K and 7K.',
+			'Column lights, and the lighting of hits and holds.',
+			'A picture of its own for every column.'
+		],
+		lost: [
+			'Every key count but 4K and 7K.',
+			'Judgements, combo, score, stage and sounds. In Etterna they belong to the theme.',
+			'The size of the columns, which is up to the player. The report says which receptor size fits.',
+			'Tilted and fanned stages, and all motion.'
+		]
+	},
+	{
+		slug: 'osu-mania-to-malody-skin-converter',
+		kind: 'skin',
+		from: 'osu',
+		to: 'malody',
+		kept: [
+			'Notes, holds, keys, stage, column lights, hit lighting and digits, with a layout script for each key count.',
+			'Hit position, column widths and spacing, judgement and combo position, worked out from what osu! shows.',
+			'Upscroll, animated judgements and lighting, and the hit and miss sounds.'
+		],
+		lost: [
+			'The judgements 300 and 50. Malody has four, which get the pictures of 300g, 200, 100 and miss.',
+			'Animated notes and holds stand still.',
+			'Cursor, pause screen, health bar, grades, menus and the other osu! modes.',
+			'Pictures the skin does not have. osu! fills them in with its own, which may not be copied.'
+		],
+		more: [
+			{
+				heading: 'Does it work in Malody V?',
+				text: 'No. The .msz file is for Malody 4.3.7. Malody V has another format for skins, which Watari does not write yet.'
+			}
+		]
+	},
+	{
+		slug: 'quaver-to-malody-skin-converter',
+		kind: 'skin',
+		from: 'quaver',
+		to: 'malody',
+		kept: [
+			'Notes, holds, receptors, stage, hit lighting, judgements and digits for 1K to 10K.',
+			'The colours of the column lights, painted into their pictures.',
+			'Arrows turned by column, note sheets and images shared between key counts.'
+		],
+		lost: [
+			'Colours by rhythm. Malody colours notes by column, so you choose one of the colours.',
+			'The judgements Perfect and Okay. Malody has four instead of six.',
+			'Mines, lane covers, hit bubbles, the health bar and the scoreboard.',
+			'Cursor, pause screen and grades. They are not part of a skin for the Key mode.'
+		],
+		more: [
+			{
+				heading: 'Does it work in Malody V?',
+				text: 'No. The .msz file is for Malody 4.3.7. Malody V has another format for skins, which Watari does not write yet.'
+			}
+		]
+	},
+	{
+		slug: 'etterna-to-malody-skin-converter',
+		kind: 'skin',
+		from: 'etterna',
+		to: 'malody',
+		kept: [
+			'Notes, holds and receptors of noteskins for 4K (dance) and 7K (kb7).',
+			'Hit lighting, and hold lighting if all columns share one picture.',
+			'Pictures of the noteskins it is based on, if their folders are in the same .zip.'
+		],
+		lost: [
+			'Judgements, combo and score. A noteskin has none, and Malody shows only what is in a skin, so they are missing in the game.',
+			'Colours by rhythm. Malody colours notes by column, so you choose one of the colours.',
+			'Movement and glow. A noteskin is partly a program, which Watari reads as text and never runs, so unusual ones may come out incomplete.',
+			'Mines and rolls. Noteskins made of 3D models are not supported.'
 		]
 	}
 ];

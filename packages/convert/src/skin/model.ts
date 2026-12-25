@@ -6,7 +6,7 @@
  * out in. y counts down from the top of the screen, and notes fall down. What is stored is what the
  * source game shows, never its settings: a receptor has a height and a place, not a file size.
  */
-import type { SkinGame } from '../types.ts';
+import type { Game } from '../types.ts';
 import type { Layer } from './image.ts';
 
 export const SCREEN_WIDTH = (768 * 16) / 9;
@@ -137,7 +137,7 @@ export interface Layout {
 	glow: { x: number; y: number };
 }
 
-/** From best to worst. All three games have six. */
+/** From best to worst. Malody has four, the other games six. */
 export const RANKS = ['marvellous', 'perfect', 'great', 'good', 'okay', 'miss'] as const;
 export type Rank = (typeof RANKS)[number];
 
@@ -171,7 +171,7 @@ export type Sound = 'hit' | 'clap' | 'whistle' | 'finish' | 'miss';
  * rather than of a noteskin, so a reader may leave them empty.
  */
 export interface Skin {
-	game: SkinGame;
+	game: Game;
 	name: string;
 	author: string;
 	layouts: Layout[];

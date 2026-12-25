@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { BlobReader, BlobWriter, ZipReader } from '@zip.js/zip.js';
 import { zip, type Files } from '../../packages/convert/tests/zip.ts';
-import { osuSkin, quaverSkin } from '../../packages/convert/tests/skins.ts';
+import { malodySkin, osuSkin, quaverSkin } from '../../packages/convert/tests/skins.ts';
 
 async function choose(page: Page, name: string, files: Files) {
 	// Without its script the page does not notice the files.
@@ -58,7 +58,7 @@ test('a skin goes from osu!mania to Quaver', async ({ page }) => {
 	await choose(page, 'sample.osk', osuSkin);
 	await expect(page.getByText('osu!mania, 4K 7K')).toBeVisible();
 	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeChecked();
-	await expect(page.getByRole('radio', { name: /Malody/ })).toHaveCount(0);
+	await expect(page.getByRole('radio', { name: /Malody/ })).toBeVisible();
 	await page.getByRole('textbox', { name: 'Name' }).fill('Crossed');
 	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
 	await expect(page.getByRole('heading', { name: 'Your Quaver skin is ready' })).toBeVisible();
@@ -115,6 +115,49 @@ test('a skin goes from Quaver to Etterna', async ({ page }) => {
 	expect(name).toBe('Sample.zip');
 	for (const folder of ['dance', 'kb7'])
 		expect([...files.keys()]).toContain(`NoteSkins/${folder}/Sample/NoteSkin.lua`);
+});
+
+test('a skin goes from Malody to osu!mania', async ({ page }) => {
+	await page.goto('/malody-to-osu-mania-skin-converter/');
+	await choose(page, 'sample.msz', malodySkin);
+	await expect(page.getByText('Malody, 4K 7K')).toBeVisible();
+	await expect(page.getByRole('radio', { name: /osu!mania/ })).toBeChecked();
+	await expect(page.getByRole('radio', { name: /Malody/ })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
+	const { name, files } = await download(page);
+	expect(name).toBe('Sample.osk');
+	const ini = await files.get('skin.ini')!.text();
+	// 640 of 768 from the top is 400 of 480.
+	expect(ini).toContain('HitPosition: 400');
+	const image = /NoteImage0: (.+)/.exec(ini)![1]!.trim();
+	const { colours } = await pixels(page, files.get(`${image}.png`), [
+		[0.5, 0.2],
+		[0.5, 0.8]
+	]);
+	near(colours[0], [255, 0, 0, 255]);
+	near(colours[1], [0, 0, 255, 255]);
+});
+
+test('a skin goes from Quaver to Malody, with its colours painted', async ({ page }) => {
+	const errors: string[] = [];
+	page.on('pageerror', (error) => errors.push(error.message));
+	await page.goto('/quaver-to-malody-skin-converter/');
+	await choose(page, 'sample.qs', quaverSkin);
+	await expect(page.getByRole('radio', { name: /Malody/ })).toBeChecked();
+	await page.getByRole('combobox', { name: 'Note colour' }).selectOption('16th notes');
+	await page.getByRole('button', { name: 'Convert to Malody' }).click();
+	await expect(page.getByRole('heading', { name: 'Your Malody skin is ready' })).toBeVisible();
+	const { name, files } = await download(page);
+	expect(name).toBe('Sample.msz');
+	const script = await files.get('script-key-4K.mui')!.text();
+	const file = (node: string, key: string) =>
+		new RegExp(`^${node}\\s[^]*?\\s${key}=(\\S+)`, 'm').exec(script)![1]!;
+	const note = await pixels(page, files.get(file('note-2', 'tex')), [[0.5, 0.2]]);
+	near(note.colours[0], [75, 180, 40, 255]);
+	// The light is white and gets the colour of its column.
+	const light = file('press-2', 'frame').replace('/0-0', '-0.png');
+	near((await pixels(page, files.get(light), [[0.5, 0.5]])).colours[0], [0, 255, 0, 255]);
+	expect(errors).toEqual([]);
 });
 
 test('the sliders change the picture and the result, and go back', async ({ page }) => {

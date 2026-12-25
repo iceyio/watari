@@ -4,7 +4,7 @@
 
 <Meta
 	title="Help | Watari"
-	description="What to do when a map, chart or skin converted with Watari does not show up, looks different or feels off in osu!mania, Quaver or Etterna."
+	description="What to do when a map, chart or skin converted with Watari does not show up, looks different or feels off in osu!mania, Quaver, Etterna or Malody."
 	path="/help/"
 />
 
@@ -40,13 +40,28 @@
 		other modes, which the other games do not have.
 	</p>
 
+	<h2>A skin of Malody is left out, or does not show up there</h2>
+	<ul class="mt-[0.6rem] list-disc space-y-[0.4rem] pl-5">
+		<li>
+			Watari reads and writes skins for Malody 4, which end in .msz. Those for Malody V end in .msp
+			and are not supported.
+		</li>
+		<li>
+			A skin needs a layout for the Key mode, a file such as script-key-4K.mui. Without one it uses
+			the layout of Malody itself, which Watari does not have.
+		</li>
+		<li>
+			Layouts with notes from several directions are left out, since the other games have none.
+		</li>
+	</ul>
+
 	<h2>The notes come too early or too late</h2>
 	<p>
 		If it is one map, change “Offset in ms” before you convert it. A positive number makes the notes
 		come later. If it is every map, change the offset in the settings of the game instead.
 	</p>
 
-	<h2>A skin feels off in osu!mania or Quaver</h2>
+	<h2>A skin feels off in osu!mania, Quaver or Malody</h2>
 	<p>
 		Move “Hit position” and convert again. The positions count from the top of a screen that is 768
 		high, and Watari turns them into the numbers of the game. “Reset” goes back to those of the

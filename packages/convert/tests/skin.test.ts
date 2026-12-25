@@ -9,7 +9,7 @@ import { TUNABLE } from '../src/skin/model.ts';
 import {
 	MAP_DEFAULTS,
 	type Converted,
-	type SkinGame,
+	type Game,
 	type Look,
 	type Opened,
 	type SkinInfo,
@@ -40,11 +40,7 @@ const only = ({ skins }: Opened): SkinInfo => {
 	return skins[0]!;
 };
 
-const request = (
-	info: SkinInfo,
-	target: SkinGame,
-	edits: Partial<SkinRequest> = {}
-): SkinRequest => ({
+const request = (info: SkinInfo, target: Game, edits: Partial<SkinRequest> = {}): SkinRequest => ({
 	skin: info.id,
 	target,
 	name: info.name,
@@ -57,14 +53,14 @@ const request = (
 /** Conversions without edits are the same every time, and painting them takes a while. */
 const done = new Map<Files, ReturnType<typeof run>>();
 
-function convert(files: Files, target: SkinGame, edits?: Partial<SkinRequest>) {
+function convert(files: Files, target: Game, edits?: Partial<SkinRequest>) {
 	if (edits) return run(files, target, edits);
 	const known = done.get(files) ?? run(files, target, {});
 	done.set(files, known);
 	return known;
 }
 
-async function run(files: Files, target: SkinGame, edits: Partial<SkinRequest>) {
+async function run(files: Files, target: Game, edits: Partial<SkinRequest>) {
 	const [session, opened] = await open(files);
 	const info = only(opened);
 	const result = await session.convertSkin(request(info, target, edits));
@@ -597,7 +593,7 @@ describe('skins in a batch', () => {
 		expect(only(opened).name).toBe('Sample skin (2)');
 	});
 
-	it.each(['quaver', 'etterna'] as const)(
+	it.each(['quaver', 'etterna', 'malody'] as const)(
 		'keep their numbers with a long name, for %s',
 		async (to) => {
 			const ini = String(osuSkin['skin.ini']).replace('Sample skin', '渡'.repeat(70));
@@ -608,9 +604,12 @@ describe('skins in a batch', () => {
 			for (const skin of [0, 1]) await session.addToBatch({ skin });
 			const { file: made } = await session.finishBatch();
 			const names = [...(await contents({ file: made! })).keys()].map((path) =>
-				to === 'quaver' ? path : path.split('/')[2]
+				to === 'etterna' ? path.split('/')[2] : path
 			);
-			const [name, space, end] = ['渡'.repeat(60), ...(to === 'quaver' ? [' ', '.qs'] : ['_', ''])];
+			const [name, space, end] = [
+				'渡'.repeat(60),
+				...{ quaver: [' ', '.qs'], malody: [' ', '.msz'], etterna: ['_', ''] }[to]
+			];
 			expect([...new Set(names)]).toEqual([`${name}${end}`, `${name}${space}(2)${end}`]);
 		}
 	);
@@ -670,7 +669,7 @@ describe('missing and damaged files', () => {
 		for (const [files, target] of [
 			[{ 'skin.ini': osuIni('[Mania]\nKeys: 4') }, 'quaver'],
 			[{ 'skin.ini': '[4K]\nDefaultSkin = Circle' }, 'osu']
-		] as [Files, SkinGame][]) {
+		] as [Files, Game][]) {
 			const { result, out } = await convert(files, target);
 			expect(found(result, 'approximated')).toEqual(
 				expect.arrayContaining(['Notes', 'Receptors', 'Hold bodies'])

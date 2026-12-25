@@ -38,7 +38,7 @@ export interface Listing {
 	skipped: Skipped[];
 }
 
-const ARCHIVES = new Set(['osz', 'qp', 'mcz', 'osk', 'qs', 'zip', 'smzip']);
+const ARCHIVES = new Set(['osz', 'qp', 'mcz', 'msz', 'osk', 'qs', 'zip', 'smzip']);
 
 export async function isArchive(input: InputFile): Promise<boolean> {
 	if (ARCHIVES.has(extensionOf(input.path))) return true;
@@ -92,9 +92,9 @@ export async function listArchive(
 			if (++count > limits.entries)
 				throw new InputError(`${name} has more than ${limits.entries} files.`);
 			if (entry.directory) continue;
-			const path = safePath(entry.filename);
-			const skip = (reason: string) =>
-				listing.skipped.push({ name: printable(entry.filename), reason });
+			const filename = nameIn(name, entry);
+			const path = safePath(filename);
+			const skip = (reason: string) => listing.skipped.push({ name: printable(filename), reason });
 			if (path === null) skip('Its path points outside of the archive.');
 			else if (path.startsWith('__MACOSX/')) continue;
 			else if (seen.has(path)) skip('Another file has the same path.');
@@ -113,6 +113,21 @@ export async function listArchive(
 		throw new InputError(`${name} is not a readable archive. It may be damaged or incomplete.`);
 	}
 	return listing;
+}
+
+/** Archives for Malody often come from China, with names in GBK and no word about it. */
+function nameIn(archive: string, { filename, filenameUTF8, rawFilename }: FileEntry): string {
+	if (filenameUTF8 || !['msz', 'mcz'].includes(extensionOf(archive))) return filename;
+	return decodeChinese(rawFilename);
+}
+
+/** UTF-8, or GBK if it is not that. */
+export function decodeChinese(data: Uint8Array | ArrayBuffer): string {
+	try {
+		return new TextDecoder('utf-8', { fatal: true }).decode(data);
+	} catch {
+		return new TextDecoder('gbk').decode(data);
+	}
 }
 
 function printable(name: string): string {

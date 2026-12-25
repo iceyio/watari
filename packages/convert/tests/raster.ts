@@ -70,7 +70,7 @@ export function pixel({ width, data }: Pixels, x: number, y: number): number[] {
 export class NodePainter implements Painter {
 	async #draw(width: number, height: number, layers: Layer[]): Promise<Pixels> {
 		const data = new Uint8ClampedArray(width * height * 4);
-		for (const { art, x, y, width: w, height: h, alpha = 1 } of layers) {
+		for (const { art, x, y, width: w, height: h, alpha = 1, tint } of layers) {
 			let source: Pixels | undefined;
 			try {
 				if (art.parts)
@@ -105,7 +105,8 @@ export class NodePainter implements Painter {
 					const sum = over + under;
 					if (sum === 0) continue;
 					for (let c = 0; c < 3; c++)
-						data[at + c] = (from[start + c]! * over + data[at + c]! * under) / sum;
+						data[at + c] =
+							(from[start + c]! * ((tint?.[c] ?? 255) / 255) * over + data[at + c]! * under) / sum;
 					data[at + 3] = sum * 255;
 				}
 		}

@@ -402,7 +402,7 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 	}
 
 	// Colours and lines of the columns become one picture across the stage.
-	if (backdrop && backdrop.art.file)
+	if (backdrop && !backdrop.art.shape)
 		await out.copy(`${folder}/Stage/stage-bgmask.png`, backdrop.art);
 	else {
 		// The game gives every column the same width, so the lines have to follow.
