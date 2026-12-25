@@ -51,10 +51,6 @@ export class Table {
 	/** `Sprite` for Def.Sprite, `Load` for LoadActor, null for a plain table. */
 	actor: string | null = null;
 	readonly entries = new Map<string | number, Value>();
-	/** With `UNKNOWN`, entries that are missing are unknown to `readInit` instead of nil. */
-	constructor(others: Value = null) {
-		if (others !== null) this.entries.set(OTHERS, others);
-	}
 	get length(): number {
 		let n = 0;
 		while (this.entries.has(n + 1)) n++;
@@ -83,7 +79,8 @@ export interface Host {
 	spend(work: number): void;
 	/**
 	 * What a function of the game returns, such as `Module:Find("key1")`. Only `readInit` asks. The
-	 * same module has to be the same table every time.
+	 * same module has to be the same table every time, with the entries that are known. All others
+	 * are unknown.
 	 */
 	ask?(object: string, method: string, args: Value[]): Value;
 }
@@ -947,10 +944,11 @@ const MATH = new Map<Value, (...numbers: number[]) => number>(
 		Math[name]
 	])
 );
-/** Functions of Lua that only look at a table. `for` stands for what a loop calls. */
+/** Functions of Lua that only look at a table. */
 const LOOKING = new Set(
-	'for pairs ipairs next print type tostring tonumber select unpack assert'.split(' ')
+	'pairs ipairs next print type tostring tonumber select unpack assert'.split(' ')
 );
+const LIBRARIES = new Set(['math', 'string', 'table']);
 /** With these a script can run other code, or change what an assignment does. */
 const BEYOND = new Set(
 	'setmetatable getmetatable rawset load loadstring loadfile dofile require debug _G _ENV'.split(
@@ -963,16 +961,21 @@ class Lost extends Error {}
 
 /** The local names from one place on. The outermost names are in a plain map. */
 class Scope extends Map<string, Value> {
-	constructor(readonly outer: Map<string, Value>) {
+	constructor(
+		readonly outer: Map<string, Value>,
+		/** Where it was made. */
+		readonly doubt: Doubt | null
+	) {
 		super();
 	}
 }
 
-type Entries = Map<string | number, Value>;
+type Key = string | number | boolean;
+type Entries = Map<Key, Value>;
 /** A part of a script that may not run. */
 interface Doubt {
-	changes: { entries: Entries; key: string | number; before: Value | undefined }[];
-	/** Made in this part, so nothing outside can see it. */
+	changes: { entries: Entries; key: Key; before: Value | undefined }[];
+	/** Tables made in this part, so nothing outside can see them. */
 	fresh: Set<Entries>;
 }
 
@@ -980,6 +983,9 @@ interface Doubt {
  * Works out the numbers that `Init` leaves in the tables that `ask` handed out. A number has to be
  * right, so all that could be otherwise is `UNKNOWN`. It takes for granted that the script runs in
  * the game without an error.
+ *
+ * `host.spend` should stop at a million. Real scripts take about 20,000, and hostile ones end within
+ * a second or two and 100 MB.
  */
 export function readInit(source: string, host: Host): void {
 	host.spend(source.length);
@@ -996,7 +1002,7 @@ class InitReader extends Reader {
 	/** Of all tables that the script can still reach. */
 	readonly #tables = new Set<Entries>();
 	/** Set in a table that is not known, which may be one that `ask` has yet to hand out. */
-	readonly #astray = new Set<Value>();
+	readonly #astray = new Set<Key | typeof UNKNOWN>();
 
 	file(body: Stat[]): void {
 		try {
@@ -1082,9 +1088,12 @@ class InitReader extends Reader {
 
 	/**
 	 * Reads parts of which at most one runs, each as if it did. What they assign is unknown after them.
-	 * Returns whether something is unknown now that was not before.
+	 * Returns whether something is unknown now that was not before, so that reading them again could
+	 * find more.
 	 */
 	#maybe(parts: (() => Value | undefined)[]): boolean {
+		const hidden = this.#hidden;
+		const astray = this.#astray.size;
 		const outer = this.#doubt;
 		const changed: Doubt['changes'] = [];
 		for (const part of parts) {
@@ -1111,12 +1120,13 @@ class InitReader extends Reader {
 			this.#write(entries, key, UNKNOWN);
 			news = true;
 		}
-		return news;
+		return news || this.#hidden !== hidden || this.#astray.size !== astray;
 	}
 
-	#write(entries: Entries, key: string | number, value: Value): void {
-		if (this.#doubt && !this.#doubt.fresh.has(entries))
-			this.#doubt.changes.push({ entries, key, before: entries.get(key) });
+	#write(entries: Entries, key: Key, value: Value): void {
+		const doubt = this.#doubt;
+		const fresh = entries instanceof Scope ? entries.doubt === doubt : doubt?.fresh.has(entries);
+		if (doubt && !fresh) doubt.changes.push({ entries, key, before: entries.get(key) });
 		entries.set(key, value);
 	}
 
@@ -1130,25 +1140,22 @@ class InitReader extends Reader {
 			value.k === 'function' && targets[i]?.k === 'name' ? super.value(value) : this.value(value)
 		);
 		// Functions from before keep the names they saw.
-		if (local) this.#open(this.scope);
-		for (const [i, target] of targets.entries()) {
+		if (local) this.scope = new Scope(this.scope, this.#doubt);
+		// Lua assigns from right to left. Of two locals with one name the last one counts.
+		const order = [...targets.entries()];
+		for (const [i, target] of local ? order : order.reverse()) {
 			const value = nth(values, i);
 			const place = places[i];
 			if (place) {
 				// `function math.round()`: from here on `math` is a table of the skin.
 				if (target.k === 'index' && target.of.k === 'name' && !this.#own(target.of.name))
-					this.#write(this.#home(target.of.name), target.of.name, UNKNOWN);
+					this.#mistrust(target.of.name);
 				this.#set(place.of, place.key, value);
 			} else if (target.k === 'name') {
 				if (local) this.scope.set(target.name, value);
 				else this.#write(this.#home(target.name), target.name, value);
 			}
 		}
-	}
-
-	#open(outer: Map<string, Value>): void {
-		this.scope = new Scope(outer);
-		this.#doubt?.fresh.add(this.scope);
 	}
 
 	/** Where a name is, or would be made. */
@@ -1161,6 +1168,11 @@ class InitReader extends Reader {
 		return scope;
 	}
 
+	/** Something of Lua or the game may not be what it was. */
+	#mistrust(name: string): void {
+		this.#write(this.#home(name), name, UNKNOWN);
+	}
+
 	/** Whether a name is of the script. Others are of Lua and the game. */
 	#own(name: string): boolean {
 		if (this.#home(name).has(name)) return true;
@@ -1169,20 +1181,32 @@ class InitReader extends Reader {
 	}
 
 	#set(of: Value, key: Value, value: Value): void {
-		if (of instanceof Table) this.#enter(of.entries, key, value);
-		else if (of === UNKNOWN) {
-			this.#astray.add(key);
-			this.host.spend(this.#tables.size);
-			for (const entries of this.#tables) this.#enter(entries, key, UNKNOWN);
+		if (of !== UNKNOWN && !(of instanceof Table)) return;
+		const known = typeof key !== 'object' && typeof key !== 'symbol';
+		if (of !== UNKNOWN && known) return this.#enter(of.entries, key, value);
+		// The table does not show that it holds these, so they count as handed on already.
+		this.#escape([key, value]);
+		if (typeof key === 'object') return;
+		const at = known ? key : UNKNOWN;
+		if (of !== UNKNOWN) return this.#enter(of.entries, at, UNKNOWN);
+		this.#astray.add(at);
+		this.host.spend(this.#tables.size);
+		for (const entries of this.#tables) this.#enter(entries, at, UNKNOWN);
+	}
+
+	#enter(entries: Entries, key: Key | typeof UNKNOWN, value: Value): void {
+		if (key === UNKNOWN) {
+			this.host.spend(entries.size);
+			for (const each of [OTHERS, ...entries.keys()]) this.#write(entries, each, UNKNOWN);
+		} else {
+			this.#compare(key);
+			this.#write(entries, key, value);
 		}
 	}
 
-	#enter(entries: Entries, key: Value, value: Value): void {
-		if (typeof key === 'string' || typeof key === 'number') this.#write(entries, key, value);
-		else if (key === UNKNOWN) {
-			this.host.spend(entries.size);
-			for (const each of [OTHERS, ...entries.keys()]) this.#write(entries, each, UNKNOWN);
-		}
+	/** Equal strings are compared letter by letter, also as keys. */
+	#compare(value: Value): void {
+		if (typeof value === 'string') this.host.spend(value.length);
 	}
 
 	/** Values that went to a function of the game. It can change the tables and call the functions. */
@@ -1202,7 +1226,7 @@ class InitReader extends Reader {
 		const left = this.#left;
 		const news = this.#maybe([
 			() => {
-				this.#open(script.scope);
+				this.scope = new Scope(script.scope, this.#doubt);
 				for (const [i, name] of script.parameters.entries())
 					this.scope.set(name, args[i] ?? UNKNOWN);
 				return this.block(script.body);
@@ -1224,8 +1248,10 @@ class InitReader extends Reader {
 	#work(expr: Expr): Value {
 		switch (expr.k) {
 			case 'name': {
-				const value = this.#own(expr.name) ? this.#home(expr.name).get(expr.name) : UNKNOWN;
+				const value = this.#own(expr.name) ? this.#home(expr.name).get(expr.name) : undefined;
 				if (value instanceof Script) this.#hidden = true;
+				// `local x = math`: from here on it can be changed under another name.
+				if (value === undefined && LIBRARIES.has(expr.name)) this.#mistrust(expr.name);
 				return value ?? UNKNOWN;
 			}
 			case 'function':
@@ -1235,13 +1261,15 @@ class InitReader extends Reader {
 				return this.#table(expr.items);
 			case 'index': {
 				const { of, key } = expr;
-				if (of.k === 'name' && of.name === 'math' && key.k === 'const' && !this.#own('math'))
-					return key.value === 'pi' ? Math.PI : UNKNOWN;
+				if (of.k === 'name' && LIBRARIES.has(of.name) && key.k === 'const' && !this.#own(of.name))
+					return of.name === 'math' && key.value === 'pi' ? Math.PI : UNKNOWN;
 				const table = this.value(of);
 				const name = this.value(key);
 				if (!(table instanceof Table)) return UNKNOWN;
-				if (typeof name !== 'string' && typeof name !== 'number') return UNKNOWN;
-				return table.entries.get(name) ?? table.entries.get(OTHERS) ?? null;
+				if (typeof name === 'symbol' || typeof name === 'object') return UNKNOWN;
+				this.#compare(name);
+				const entries: Entries = table.entries;
+				return entries.get(name) ?? entries.get(OTHERS) ?? null;
 			}
 			case 'unary':
 				if (expr.op !== '#') return super.value(expr);
@@ -1257,6 +1285,8 @@ class InitReader extends Reader {
 
 	#table(items: Extract<Expr, { k: 'table' }>['items']): Table {
 		const table = new Table();
+		// It takes far more room than other values.
+		this.host.spend(10);
 		this.#tables.add(table.entries);
 		this.#doubt?.fresh.add(table.entries);
 		let n = 1;
@@ -1289,8 +1319,14 @@ class InitReader extends Reader {
 
 	#operation(expr: Extract<Expr, { k: 'binary' }>): Value {
 		const { op } = expr;
-		if (op !== 'and' && op !== 'or' && op !== '%') return super.value(expr);
+		if (!['and', 'or', '%', '==', '~='].includes(op)) return super.value(expr);
 		const a = this.value(expr.a);
+		if (op === '==' || op === '~=') {
+			const b = this.value(expr.b);
+			if (a === UNKNOWN || b === UNKNOWN) return UNKNOWN;
+			this.#compare(a);
+			return (a === b) === (op === '==');
+		}
 		if (op === '%') {
 			const b = this.value(expr.b);
 			if (typeof a !== 'number' || typeof b !== 'number') return UNKNOWN;
@@ -1308,10 +1344,12 @@ class InitReader extends Reader {
 		if (of.k === 'name' && !this.#own(of.name)) {
 			const values = args.map((arg) => this.value(arg));
 			if (method !== null) return this.#ask(of.name, method, values);
-			const looking = LOOKING.has(of.name);
-			// `pcall(f)`
-			if (!looking && values.includes(UNKNOWN)) this.#anyFunction();
-			this.#escape(looking ? values.filter((x) => x instanceof Script) : values);
+			if (LOOKING.has(of.name)) this.#escape(values.filter((x) => x instanceof Script));
+			else if (of.name !== 'for') this.#unknownCall(values);
+			else {
+				if (values[0] === UNKNOWN && !this.#isPlain(args[0])) this.#anyFunction();
+				this.#escape(values);
+			}
 			return UNKNOWN;
 		}
 		if (method === null && of.k === 'index' && of.of.k === 'name' && !this.#own(of.of.name)) {
@@ -1322,36 +1360,62 @@ class InitReader extends Reader {
 				return work && values.every((x) => typeof x === 'number') ? work(...values) : UNKNOWN;
 			}
 			if (of.of.name === 'table') this.#list(name, values);
-			else this.#escape(values);
+			// All others of `string` neither call nor change anything.
+			else if (of.of.name === 'string' && name !== 'gsub') this.#escape(values);
+			else this.#unknownCall(values);
 			return UNKNOWN;
 		}
 		const on = method === null ? null : this.value(of);
 		let called: Value | undefined;
-		if (method !== null) called = on instanceof Table ? on.entries.get(method) : UNKNOWN;
-		else called = of.k === 'name' ? this.#home(of.name).get(of.name) : this.value(of);
+		if (method === null)
+			called = of.k === 'name' ? this.#home(of.name).get(of.name) : this.value(of);
+		else if (on instanceof Table) called = on.entries.get(method);
 		const values = args.map((arg) => this.value(arg));
 		if (called instanceof Script) {
 			this.#run(called, method === null ? values : [on, ...values]);
 			return UNKNOWN;
 		}
-		const changes = method === null ? undefined : MODULE_METHODS.get(method);
-		const known = changes && on instanceof Table && called === undefined;
-		if (!known) this.#anyFunction();
-		for (const side of changes ?? []) this.#set(on, side, UNKNOWN);
-		this.#escape(changes ? values : [on, ...values]);
+		const changes = called === undefined && method !== null && MODULE_METHODS.get(method);
+		if (!changes) {
+			this.#anyFunction();
+			this.#unknownCall([on, ...values]);
+			return UNKNOWN;
+		}
+		if (on === UNKNOWN) this.#anyFunction();
+		for (const side of changes) this.#set(on, side, UNKNOWN);
+		this.#escape(values);
 		return UNKNOWN;
 	}
 
-	/** An unknown value is called. */
+	/** Whether a `for` calls only what Lua itself has for going over a table. */
+	#isPlain(iterator: Expr | undefined): boolean {
+		const call = iterator?.k === 'call' && iterator.method === null;
+		const of = call ? iterator.of : iterator;
+		const names = call ? ['pairs', 'ipairs'] : ['next'];
+		return of?.k === 'name' && names.includes(of.name) && !this.#own(of.name);
+	}
+
+	/** Something not known gets these. An unknown value among them may be any table or function. */
+	#unknownCall(values: Value[]): void {
+		if (values.includes(UNKNOWN)) {
+			this.#anyFunction();
+			this.#set(UNKNOWN, UNKNOWN, UNKNOWN);
+		}
+		this.#escape(values);
+	}
+
+	/** An unknown value is called, which may be a function of the skin. */
 	#anyFunction(): void {
 		if (this.#hidden) throw new Lost();
 	}
 
 	#ask(object: string, method: string, values: Value[]): Value {
+		for (const value of values) this.#compare(value);
 		const answer = this.host.ask ? this.host.ask(object, method, values) : UNKNOWN;
 		if (answer === UNKNOWN) this.#escape(values);
 		if (answer instanceof Table && !this.#tables.has(answer.entries)) {
 			this.#tables.add(answer.entries);
+			answer.entries.set(OTHERS, UNKNOWN);
 			for (const key of this.#astray) this.#set(answer, key, UNKNOWN);
 		}
 		return answer;
@@ -1365,7 +1429,7 @@ class InitReader extends Reader {
 			return this.#set(list, length + 1, value);
 		if (name === 'sort' && values[1] === UNKNOWN) this.#anyFunction();
 		if (name === 'insert' || name === 'remove' || name === 'sort')
-			this.#set(list, UNKNOWN, UNKNOWN);
+			this.#set(list, UNKNOWN, (name === 'insert' && values.at(-1)) || UNKNOWN);
 		else if (name !== 'concat' && name !== 'unpack' && name !== 'pack') this.#escape(values);
 		this.#escape(values.filter((x) => x instanceof Script));
 	}

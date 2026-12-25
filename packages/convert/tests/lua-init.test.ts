@@ -1,3 +1,5 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
 	LuaError,
@@ -9,12 +11,22 @@ import {
 	type Value
 } from '../src/skin/lua.ts';
 
+setFlagsFromString('--expose-gc');
+const collect = runInNewContext('gc') as () => void;
+const heap = () => {
+	collect();
+	return process.memoryUsage().heapUsed;
+};
+
 /** Answers like the reader of a skin in which every module is 7.2 wide. */
 class Game implements Host {
 	readonly modules = new Map<string, Table>();
 	readonly asked: string[] = [];
 	vars = {};
-	#left = 1e5;
+	#left: number;
+	constructor(limit = 1e5) {
+		this.#left = limit;
+	}
 	metric = () => undefined;
 	unsure = () => {};
 	spend = (work: number) => {
@@ -30,7 +42,7 @@ class Game implements Host {
 	module(name: string): Table {
 		let module = this.modules.get(name);
 		if (!module) {
-			module = new Table(UNKNOWN);
+			module = new Table();
 			module.entries.set('Width', 7.2);
 			this.modules.set(name, module);
 		}
@@ -142,6 +154,14 @@ describe('the Init of a script', () => {
 		).toBe(5);
 	});
 
+	it('goes over a loop again when only the way of reading changed', () => {
+		// In the second round `g` is the function that the first one left.
+		expect(
+			width(`m.Width = 1 local g = Game:Mod()
+				while Game:Mod() do if g then g() end g = function() m.Width = 5 end end`)
+		).toBe(UNKNOWN);
+	});
+
 	it('keeps what uncertain parts do not touch', () => {
 		const code = `m.Width = 5 if Game:Mod() then n.Width = 6 end
 			for i = 1, Game:Mod() do local k = Module:Find('k') k.Width = 7 end`;
@@ -171,6 +191,41 @@ describe('the Init of a script', () => {
 		);
 	});
 
+	it('does not take a missing entry of a module for nil', () => {
+		expect(width('if not m.Color then m.Width = 5 end')).toBe(UNKNOWN);
+		expect(width('if m.Color == nil then m.Width = 5 end')).toBe(UNKNOWN);
+	});
+
+	it('does not know any module after an unknown method of an unknown one', () => {
+		for (const code of [
+			'for _, k in ipairs({ m, n }) do k:Resize(5) end',
+			'Module:Find(Game:Mod()):Resize(5)',
+			'local k = Module:Find(Game:Mod()) k.Resize(k, 5)',
+			'local k = Module:Find(Game:Mod()) pcall(k.Resize, k, 5)'
+		])
+			expect(width(`m.Width = 1 ${code}`), code).toBe(UNKNOWN);
+		expect(width('m.Width = 1 Module:Find(Game:Mod()):SetColor(1, 2, 3)')).toBe(1);
+		expect(width('m.Width = 1 local s = string.format("%d", Game:Mod())')).toBe(1);
+	});
+
+	it('assigns from right to left, as Lua does', () => {
+		expect(width('m.Width, m.Width = 1, 2')).toBe(1);
+		expect(width('Module:Find(Game:Mod()).Width, m.Width = 2, 1')).toBe(UNKNOWN);
+		expect(width('local a, a = 1, 2 m.Width = a')).toBe(2);
+	});
+
+	it('does not know a library that has a second name', () => {
+		expect(width('local x = math x.pi = 3 m.Width = math.pi')).toBe(UNKNOWN);
+		expect(width('local x = math x.floor = function() return 3 end m.Width = math.floor(1)')).toBe(
+			UNKNOWN
+		);
+		expect(width('local floor = math.floor m.Width = math.floor(1.5)')).toBe(1);
+	});
+
+	it('knows entries under true and false', () => {
+		expect(width('local t = { [true] = 5 } t[false] = 6 m.Width = t[true] + t[false]')).toBe(11);
+	});
+
 	it('follows a table with several names', () => {
 		expect(width('local k = m k.Width = 5 m.Width = m.Width + 1')).toBe(6);
 		expect(width('local t = { m } t[1].Width = 5')).toBe(5);
@@ -180,8 +235,16 @@ describe('the Init of a script', () => {
 		expect(width('m.Width = 5 Game:Change(m)')).toBe(UNKNOWN);
 		expect(width('m.Width = 5 change({ list = { m } })')).toBe(UNKNOWN);
 		expect(width('m.Width = 5 m:Change()')).toBe(UNKNOWN);
+		expect(width('m.Width = 5 local t = {} t[true] = m Game:Change(t)')).toBe(UNKNOWN);
+		expect(width('m.Width = 5 local t = {} t[n] = m Game:Change(t)')).toBe(UNKNOWN);
+		expect(width('m.Width = 5 local t = {} t[m] = 1 Game:Change(t)')).toBe(UNKNOWN);
+		expect(width('m.Width = 5 local t = {} t[Game:Mod()] = m Game:Change(t)')).toBe(UNKNOWN);
 		expect(width('m.Width = 5 for _, k in ipairs({ m }) do end')).toBe(5);
 		expect(width('local t = {} m.Width = 5 table.insert(t, m)')).toBe(5);
+		expect(
+			width(`local t = {} m.Width = 5
+				for v in string.gmatch(n.Text, '%a+') do table.insert(t, v) end`)
+		).toBe(5);
 		expect(width('local t = { 2, 1 } table.sort(t) m.Width = t[1]')).toBe(UNKNOWN);
 	});
 
@@ -199,6 +262,9 @@ describe('the Init of a script', () => {
 		'local k = m local function f() k.Width = 5 end local k = n f()',
 		'local t = {} function t:f(w) self.k.Width = w end t.k = m t:f(5)',
 		'pcall(function() m.Width = 5 end)',
+		'local function it() return function() m.Width = 5 return nil end end for x in it() do end',
+		'local t = { function() m.Width = 5 end } for x in t[Game:Mod()] do end',
+		'string.gsub("a", "a", Game:Mod() or function() m.Width = 5 end)',
 		'm.Width = 5 local f = Game:Mod() and Init f()',
 		'm.Width = 5 local function f() m.Width = 6 end if Game:Mod() then f = n end pcall(f)',
 		'm.Width = 5 local t = { f = function() m.Width = 6 end } t[Game:Mod()] = 1 t.f()',
@@ -212,6 +278,8 @@ describe('the Init of a script', () => {
 
 	it('keeps what a function does not assign', () => {
 		expect(width('local function f() n.Width = 5 end m.Width = 6 f()')).toBe(6);
+		expect(width('m.Width = 6 pcall(function() n.Width = 5 end)')).toBe(6);
+		expect(width('m.Width = 6 for x in function() n.Width = 5 end do end')).toBe(6);
 		expect(width('local t = { k = n } function t:f() self.k.Width = 5 end m.Width = 6 t:f()')).toBe(
 			6
 		);
@@ -268,6 +336,42 @@ describe('the Init of a script', () => {
 			expect(() => init(code)).toThrow(/too much|stack/);
 			expect(performance.now() - start).toBeLessThan(1000);
 		}
+	});
+
+	it.each([
+		[
+			'equal strings',
+			`local a, b = 'x', 'x' for i = 1, 16 do a = a .. a b = b .. b end
+				for i = 1, 1000 do if a == b then n.Width = i end end`
+		],
+		[
+			'long keys',
+			`local a, b, t = 'x', 'x', {} for i = 1, 16 do a = a .. a b = b .. b end
+				t[a] = 1 for i = 1, 1000 do n.Width = t[b] end`
+		],
+		['locals in uncertain parts', 'while Game:Mod() do for i = 1, 1e9 do local a end end'],
+		['tables in uncertain parts', 'while Game:Mod() do for i = 1, 1e9 do local a = {} end end']
+	])('stops in time and space at a million: %s', (_, code) => {
+		const game = new Game(1e6);
+		const before = heap();
+		const start = performance.now();
+		let time = 0;
+		let used = 0;
+		const { spend } = game;
+		game.spend = (work) => {
+			try {
+				spend(work);
+			} catch (error) {
+				time = performance.now() - start;
+				used = heap() - before;
+				throw error;
+			}
+		};
+		expect(() => readInit(`function Init() n = Module:Find('n') ${code} end`, game)).toThrow(
+			'too much'
+		);
+		expect(time).toBeLessThan(2000);
+		expect(used).toBeLessThan(100e6);
 	});
 
 	it('leaves no number behind when it stops', () => {
