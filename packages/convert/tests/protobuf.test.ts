@@ -99,6 +99,13 @@ describe('protobuf', () => {
 		expect(() => message.messages(2)).toThrow(ProtoError);
 	});
 
+	it('refuses a packed list of more than 100,000 numbers', () => {
+		const list = (count: number) => new Message(write.ints(1, Array(count).fill(0)));
+		expect(list(100_000).ints(1)).toHaveLength(100_000);
+		expect(list(100_000).ints(1)).toHaveLength(100_000);
+		expect(() => list(100_001).ints(1)).toThrow(ProtoError);
+	});
+
 	it('counts a nested message once however often it is asked for', () => {
 		const message = new Message(write.message(2, Array(60_000).fill(write.int(1, 1))));
 		message.message(2);

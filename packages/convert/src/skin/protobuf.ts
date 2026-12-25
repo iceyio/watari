@@ -104,6 +104,7 @@ export class Message {
 			if (v.wire === 0) ints.push(v.value);
 			if (v.wire !== 2) continue;
 			for (let at = 0; at < v.value.length;) {
+				if (ints.length >= MAX_FIELDS) throw new ProtoError('A list is too long.');
 				const number = varint(v.value, at);
 				ints.push(number.int);
 				at = number.end;
