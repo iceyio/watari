@@ -1,11 +1,12 @@
 import * as fc from 'fast-check';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { Budget, LIMITS, listArchive } from '../src/archive.ts';
+import { Folder } from '../src/skin/folder.ts';
 import { Names, safeName, safePath } from '../src/paths.ts';
 import { InputError } from '../src/types.ts';
 import { Session } from '../src/session.ts';
 import { Converter } from '../wasm/watari_maps.js';
-import { open, request, sample, session, sets, zip } from './helpers.ts';
+import { open, request, sample, session, sets, zip, type Files } from './helpers.ts';
 import { png } from './raster.ts';
 import { vAsm, vPictures } from './skins.ts';
 
@@ -53,6 +54,36 @@ describe('archives', () => {
 			await expect(session().open([{ path: 'a.osz', file: broken }])).rejects.toThrow(
 				/^a\.osz is not a readable archive/
 			);
+	});
+
+	test('names that every object has are not settings, and a fault in one skin stops no other', async () => {
+		const skins = async (files: Files) => (await open(files, 'a.zip'))[1];
+		const note = png(10, 10, [255, 0, 0, 255]);
+		const osu = await skins({
+			'skin.ini': '[constructor]\nKeys: 4\n[__proto__]\nKeys: 4\n[Mania]\nKeys: 4\n',
+			'mania-note1.png': note
+		});
+		expect(osu.skins).toHaveLength(1);
+		const quaver = await skins({
+			'skin.ini': '[4K]\nDefaultSkin = constructor\nFlipNoteImagesOnUpscroll = constructor\n',
+			'4k/HitObjects/note-hitobject-1.png': note
+		});
+		expect(quaver.skins).toHaveLength(1);
+
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const fault = vi.spyOn(Folder.prototype, 'file').mockRejectedValueOnce(new TypeError('odd'));
+		const both = await session().open([
+			{ path: 'odd.osk', file: await zip({ 'skin.ini': '[Mania]\nKeys: 4\n' }) },
+			{ path: 'good.osz', file: await zip(sets.osu) }
+		]);
+		expect(log).toHaveBeenCalledOnce();
+		fault.mockRestore();
+		log.mockRestore();
+		expect(both.songs).toHaveLength(1);
+		expect(both.skins).toHaveLength(0);
+		expect(both.skipped).toEqual([
+			{ name: 'odd.osk', reason: 'Watari ran into a fault of its own with this skin.' }
+		]);
 	});
 
 	test('damaged media is reported, the rest is converted', async () => {

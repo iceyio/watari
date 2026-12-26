@@ -54,7 +54,9 @@ export function parseOsuIni(text: string): OsuIni {
 		const header = /^\[(.+)\]$/.exec(line)?.[1]?.toLowerCase();
 		if (header !== undefined) {
 			mania = header === 'mania';
-			section = { general: ini.general, fonts: ini.fonts, mania: new Section() }[header];
+			if (mania) section = new Section();
+			else
+				section = header === 'general' ? ini.general : header === 'fonts' ? ini.fonts : undefined;
 			continue;
 		}
 		const colon = line.indexOf(':');

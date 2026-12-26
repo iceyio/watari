@@ -126,14 +126,10 @@ export class Session {
 				mapFolders.size === 0
 					? listing.sources
 					: listing.sources.filter((source) => {
-							const folder = folderOf(source.path).toLowerCase();
+							let folder = folderOf(source.path).toLowerCase();
 							if (folder === '') return !mapFolders.has('');
-							for (const mapFolder of mapFolders)
-								if (
-									mapFolder !== '' &&
-									(folder === mapFolder || folder.startsWith(`${mapFolder}/`))
-								)
-									return false;
+							for (; folder !== ''; folder = folderOf(folder))
+								if (mapFolders.has(folder)) return false;
 							return true;
 						});
 			if (remaining.length > 0)

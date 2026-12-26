@@ -181,7 +181,12 @@ class Settings {
 
 	flag(key: string, otherwise: boolean): boolean {
 		return (
-			this.#first(key, (text) => ({ true: true, false: false })[text.toLowerCase()]) ?? otherwise
+			this.#first(key, (text) =>
+				new Map([
+					['true', true],
+					['false', false]
+				]).get(text.toLowerCase())
+			) ?? otherwise
 		);
 	}
 
@@ -331,7 +336,8 @@ class Reader {
 
 	async layout(): Promise<Layout> {
 		const [keys, settings, report] = [this.#keys, this.#settings, this.#report];
-		const defaults = DEFAULTS[settings.text('DefaultSkin') as 'Bar'] ?? DEFAULTS.Bar;
+		const base = settings.text('DefaultSkin') ?? '';
+		const defaults = DEFAULTS[Object.hasOwn(DEFAULTS, base) ? (base as 'Bar') : 'Bar'];
 		const at = keys === 4 ? 0 : 1;
 		const complete = keys === 4 || keys === 7;
 		// The few settings that Quaver's own skins do not have for 4K and 7K.

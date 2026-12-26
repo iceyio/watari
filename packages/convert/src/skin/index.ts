@@ -109,8 +109,12 @@ export class Skins {
 				}
 				found.push(this.#add(result.skin, root, name, report));
 			} catch (error) {
-				if (!(error instanceof TooLarge)) throw error;
-				skipped.push({ name: label, reason: error.message });
+				if (!(error instanceof TooLarge)) console.error(error);
+				const reason =
+					error instanceof TooLarge
+						? error.message
+						: 'Watari ran into a fault of its own with this skin.';
+				skipped.push({ name: label, reason });
 			}
 		}
 		for (const { skin, root, report } of noteskins.values())
