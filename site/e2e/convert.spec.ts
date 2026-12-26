@@ -299,6 +299,33 @@ test('the preview of a map plays by itself, and a click anywhere on it stops it'
 	await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
 });
 
+test('switching difficulties resets the map preview position even when notes start together', async ({
+	page
+}) => {
+	const first = sample('osu/mania_4k.osu').replace('Version:Normal', 'Version:First');
+	const second = sample('osu/mania_4k.osu').replace('Version:Normal', 'Version:Second');
+	await page.goto('/');
+	await choose(
+		page,
+		'same-start.osz',
+		await zip({ 'a.osu': first, 'b.osu': second, 'audio.mp3': 'audio' })
+	);
+	const pause = page.getByRole('button', { name: 'Pause' });
+	await expect(pause).toBeVisible();
+	await pause.click({ position: { x: 20, y: 30 } });
+	const position = page.getByRole('slider', { name: 'Position in the map' });
+	const start = Number(await position.inputValue());
+	await position.fill(String(start + 5000));
+	expect(Number(await position.inputValue())).toBeGreaterThan(start);
+	await page
+		.getByRole('button', { name: /Preview/ })
+		.nth(1)
+		.click();
+	await expect
+		.poll(async () => Math.abs(Number(await position.inputValue()) - start))
+		.toBeLessThan(1500);
+});
+
 test('everything works from the keyboard', async ({ page, browserName }) => {
 	test.skip(browserName === 'webkit', 'Safari only tabs to buttons after a change in its settings');
 	await page.goto('/');

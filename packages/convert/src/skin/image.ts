@@ -15,12 +15,23 @@ export function imageSize(
 	if (data.length >= 24 && view.getUint32(0) === 0x89504e47 && view.getUint32(12) === 0x49484452)
 		return { width: view.getUint32(16), height: view.getUint32(20), png: true };
 	if (data.length < 4 || view.getUint16(0) !== 0xffd8) return null;
-	for (let at = 2; at + 9 < data.length; at += 2 + view.getUint16(at + 2)) {
-		const marker = view.getUint16(at);
-		if (marker >> 8 !== 0xff) return null;
+	for (let at = 2; at < data.length;) {
+		if (data[at] !== 0xff) return null;
+		while (at < data.length && data[at] === 0xff) at++;
+		if (at >= data.length) return null;
+		const code = data[at++];
+		if (code === undefined || code === 0x00 || code === 0xd9 || code === 0xda) return null;
+		// Standalone markers have no length field.
+		if (code === 0x01 || (code >= 0xd0 && code <= 0xd8)) continue;
+		if (at + 2 > data.length) return null;
+		const length = view.getUint16(at);
+		if (length < 2) return null;
 		// The start of a frame, without the markers for tables that share its range.
-		if (marker >= 0xffc0 && marker <= 0xffcf && ![0xffc4, 0xffc8, 0xffcc].includes(marker))
-			return { width: view.getUint16(at + 7), height: view.getUint16(at + 5), png: false };
+		if (code >= 0xc0 && code <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(code)) {
+			if (length < 7 || at + 7 > data.length) return null;
+			return { width: view.getUint16(at + 5), height: view.getUint16(at + 3), png: false };
+		}
+		at += length;
 	}
 	return null;
 }
@@ -176,12 +187,46 @@ export class CanvasPainter implements Painter {
 	}
 
 	/** The last sheet stays decoded, since its frames follow each other. */
-	#last: { file: Blob; image: Promise<ImageBitmap> } | undefined;
+	#last: { file: Blob; image: Promise<ImageBitmap>; users: number; stale: boolean } | undefined;
 
-	#sheet(file: Blob): Promise<ImageBitmap> {
-		if (this.#last?.file !== file)
-			this.#last = { file, image: createImageBitmap(file, { colorSpaceConversion: 'none' }) };
-		return this.#last.image;
+	#release(entry: { image: Promise<ImageBitmap>; users: number; stale: boolean }): void {
+		if (entry.users === 0 && entry.stale)
+			void entry.image.then(
+				(image) => image.close(),
+				() => {}
+			);
+	}
+
+	clear(): void {
+		const old = this.#last;
+		this.#last = undefined;
+		if (!old) return;
+		old.stale = true;
+		this.#release(old);
+	}
+
+	async #withSheet<T>(file: Blob, use: (sheet: ImageBitmap) => Promise<T>): Promise<T> {
+		if (this.#last?.file !== file) {
+			this.clear();
+			const entry = {
+				file,
+				image: createImageBitmap(file, { colorSpaceConversion: 'none' }),
+				users: 0,
+				stale: false
+			};
+			entry.image.catch(() => {
+				if (this.#last === entry) this.#last = undefined;
+			});
+			this.#last = entry;
+		}
+		const entry = this.#last;
+		entry.users++;
+		try {
+			return await use(await entry.image);
+		} finally {
+			entry.users--;
+			this.#release(entry);
+		}
 	}
 
 	async #draw(width: number, height: number, layers: Layer[]): Promise<Canvas> {
@@ -200,19 +245,25 @@ export class CanvasPainter implements Painter {
 				context.fill();
 			} else if (art.file || art.parts) {
 				let image: ImageBitmap;
+				const crop = art.crop;
 				try {
-					image = await createImageBitmap(
-						art.parts
-							? await this.#draw(art.parts.width, art.parts.height, art.parts.layers)
-							: art.crop
-								? await this.#sheet(art.file as Blob)
-								: (art.file as Blob),
-						art.crop?.x ?? 0,
-						art.crop?.y ?? 0,
-						art.width,
-						art.height,
-						{ colorSpaceConversion: 'none' }
-					);
+					image =
+						crop && !art.parts
+							? await this.#withSheet(art.file as Blob, (sheet) =>
+									createImageBitmap(sheet, crop.x, crop.y, art.width, art.height, {
+										colorSpaceConversion: 'none'
+									})
+								)
+							: await createImageBitmap(
+									art.parts
+										? await this.#draw(art.parts.width, art.parts.height, art.parts.layers)
+										: (art.file as Blob),
+									crop?.x ?? 0,
+									crop?.y ?? 0,
+									art.width,
+									art.height,
+									{ colorSpaceConversion: 'none' }
+								);
 				} catch (error) {
 					throw error instanceof InputError ? error : new InputError(`${art.name} is damaged.`);
 				}

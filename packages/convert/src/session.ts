@@ -171,7 +171,7 @@ export class Session {
 			sources,
 			byPath: new Map(sources.map((source) => [source.path.toLowerCase(), source]))
 		};
-		const songs = new Map<string, Chart[]>();
+		const songs = new Map<string, { folder: string; charts: Chart[] }>();
 		const maps = sources.filter(isMap);
 		// Etterna reads the .ssc of a folder and ignores its .sm.
 		maps.sort((a, b) => Number(isSm(a)) - Number(isSm(b)));
@@ -179,8 +179,9 @@ export class Session {
 		for (const source of maps) {
 			next();
 			const folder = folderOf(source.path);
-			folders.add(folder.toLowerCase());
-			if (isSm(source) && songs.has(`${folder}\0etterna`)) {
+			const lower = folder.toLowerCase();
+			folders.add(lower);
+			if (isSm(source) && songs.has(`${lower}\0etterna`)) {
 				skipped.push({
 					name: source.path,
 					reason: 'Its folder has a .ssc file, which Etterna uses instead.'
@@ -202,8 +203,10 @@ export class Session {
 					reason
 				});
 			for (const chart of result.charts) {
-				const key = `${folder}\0${chart.game}`;
-				songs.set(key, [...(songs.get(key) ?? []), chart]);
+				const key = `${lower}\0${chart.game}`;
+				const entry = songs.get(key);
+				if (entry) entry.charts.push(chart);
+				else songs.set(key, { folder, charts: [chart] });
 			}
 		}
 		if (maps.length === 0)
@@ -215,8 +218,8 @@ export class Session {
 					reason:
 						'An archive inside an archive is not opened. Unpack the outer one, then choose all files in it.'
 				});
-		for (const [key, charts] of songs) {
-			const [folder = '', game] = key.split('\0') as [string, Game];
+		for (const [key, { folder, charts }] of songs) {
+			const game = key.slice(key.indexOf('\0') + 1) as Game;
 			charts.sort((a, b) => a.keys - b.keys || density(a) - density(b));
 			const song: Song = { id: this.#songs.length, game, folder, charts, bytes: 0 };
 			song.bytes = new Media(song, group).bytes();
@@ -511,7 +514,8 @@ class Media {
 		return this.#group.sources
 			.filter(
 				({ path }) =>
-					folderOf(path) === this.#folder.slice(0, -1) && AUDIO.includes(extensionOf(path))
+					folderOf(path).toLowerCase() === this.#folder.slice(0, -1).toLowerCase() &&
+					AUDIO.includes(extensionOf(path))
 			)
 			.sort((a, b) => (a.path.toLowerCase() < b.path.toLowerCase() ? -1 : 1));
 	}

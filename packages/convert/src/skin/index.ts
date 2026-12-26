@@ -59,7 +59,7 @@ interface Entry {
 
 /** The skins of the input. */
 export class Skins {
-	#painter: Painter & { check?(): Promise<void> };
+	#painter: Painter & { check?(): Promise<void>; clear?(): void };
 	#entries: Entry[] = [];
 	#checked = false;
 
@@ -212,7 +212,12 @@ export class Skins {
 		const { skin } = this.#entry(id);
 		const layout = skin.layouts.find((layout) => layout.keys === keys);
 		if (!layout) throw new InputError('The skin has no such key count.');
-		return lookAt(skin, layout, rhythm, await this.#ready());
+		const painter = await this.#ready();
+		try {
+			return await lookAt(skin, layout, rhythm, painter);
+		} finally {
+			this.#painter.clear?.();
+		}
 	}
 
 	async convert(request: SkinRequest): Promise<Converted> {
@@ -255,35 +260,39 @@ export class Skins {
 			});
 		if (layouts.length === 0) throw new InputError('Choose at least one key count.');
 		const output = new Output(await this.#ready());
-		const name = plain(request.name) || 'Skin';
-		const author = plain(request.author) || 'Unknown';
-		const rhythm = Math.min(RHYTHMS.length - 1, Math.max(0, Math.trunc(request.rhythm) || 0));
-		const { sizes = OWN_SIZES, hitSounds } = request;
-		const [least, most] = SIZE_LIMITS;
-		for (const size of [sizes.judgement, sizes.combo])
-			if (!(size >= least && size <= most))
-				throw new InputError('A slider has a value that is not possible.');
-		const sounds = chosenSounds(skin, hitSounds);
-		const tuned = resized({ ...skin, layouts, sounds }, sizes);
-		if (target === 'malody' && request.malody === 'V') {
-			const stem = file ?? safeName(name, 'Skin');
-			const files = await writePackages(tuned, name, author, rhythm, stem, output);
-			const [only] = files;
+		try {
+			const name = plain(request.name) || 'Skin';
+			const author = plain(request.author) || 'Unknown';
+			const rhythm = Math.min(RHYTHMS.length - 1, Math.max(0, Math.trunc(request.rhythm) || 0));
+			const { sizes = OWN_SIZES, hitSounds } = request;
+			const [least, most] = SIZE_LIMITS;
+			for (const size of [sizes.judgement, sizes.combo])
+				if (!(size >= least && size <= most))
+					throw new InputError('A slider has a value that is not possible.');
+			const sounds = chosenSounds(skin, hitSounds);
+			const tuned = resized({ ...skin, layouts, sounds }, sizes);
+			if (target === 'malody' && request.malody === 'V') {
+				const stem = file ?? safeName(name, 'Skin');
+				const files = await writePackages(tuned, name, author, rhythm, stem, output);
+				const [only] = files;
+				return {
+					fileName: only && files.length === 1 ? only.path : `${stem}.zip`,
+					files,
+					finished: true
+				};
+			}
+			if (target === 'osu') await writeOsu(tuned, name, author, rhythm, output);
+			else if (target === 'quaver') await writeQuaver(tuned, name, author, output);
+			else if (target === 'malody') await writeMalody(tuned, name, author, rhythm, output);
+			else await writeEtterna(tuned, name, author, output, file);
 			return {
-				fileName: only && files.length === 1 ? only.path : `${stem}.zip`,
-				files,
-				finished: true
+				fileName: `${file ?? safeName(name, 'Skin')}.${EXTENSIONS[target]}`,
+				files: filesOf(output),
+				finished: false
 			};
+		} finally {
+			this.#painter.clear?.();
 		}
-		if (target === 'osu') await writeOsu(tuned, name, author, rhythm, output);
-		else if (target === 'quaver') await writeQuaver(tuned, name, author, output);
-		else if (target === 'malody') await writeMalody(tuned, name, author, rhythm, output);
-		else await writeEtterna(tuned, name, author, output, file);
-		return {
-			fileName: `${file ?? safeName(name, 'Skin')}.${EXTENSIONS[target]}`,
-			files: filesOf(output),
-			finished: false
-		};
 	}
 }
 
@@ -335,14 +344,19 @@ interface Found {
 
 /** Folders that hold a skin, and the game it is for. */
 function roots(sources: Source[], input: Files): Map<string, Game> {
-	const found = new Map<string, Game>();
+	const found = new Map<string, { root: string; game: Game }>();
+	const hasChild = new Set<string>();
 	// A folder inside of a skin belongs to it.
-	const isKnown = (root: string) =>
-		[...found.keys()].some(
-			(known) => known === '' || root === known || root.startsWith(`${known}/`)
-		);
+	const isKnown = (lower: string) => {
+		if (found.has('')) return true;
+		for (let at = lower; at !== ''; at = folderOf(at)) if (found.has(at)) return true;
+		return false;
+	};
 	const add = (root: string, game: Game) => {
-		if (!isKnown(root)) found.set(root, game);
+		const lower = root.toLowerCase();
+		if (isKnown(lower)) return;
+		found.set(lower, { root, game });
+		for (let at = lower; at !== ''; at = folderOf(at)) hasChild.add(folderOf(at));
 	};
 	// Outer folders first. The names of pictures are a guess, this file is not.
 	const rank = (path: string) => path.split('/').length - (isInfo(path) ? 0.5 : 0);
@@ -353,12 +367,12 @@ function roots(sources: Source[], input: Files): Map<string, Game> {
 		const file = nameOf(path).toLowerCase();
 		if (isInfo(path) || /^script-key-\d+k\.mui$/.test(file)) add(root, 'malody');
 		else if (extensionOf(file) === 'mui') scripts.push(root);
-		else if (file === 'skin.ini' && !isKnown(root))
-			found.set(root, input.has(root, QUAVER) ? 'quaver' : 'osu');
+		else if (file === 'skin.ini' && !isKnown(root.toLowerCase()))
+			add(root, input.has(root, QUAVER) ? 'quaver' : 'osu');
 		else if (
 			file === 'noteskin.lua' ||
 			// A variant may have nothing but pictures for the scripts of the skin it builds on.
-			(file === 'metrics.ini' && !isKnown(root) && !input.has(root, THEME)) ||
+			(file === 'metrics.ini' && !isKnown(root.toLowerCase()) && !input.has(root, THEME)) ||
 			/^(left|down|up|right|key\d?|fallback) (tap note|receptor)/.test(file)
 		)
 			add(root, 'etterna');
@@ -369,10 +383,8 @@ function roots(sources: Source[], input: Files): Map<string, Game> {
 		}
 	}
 	// Scripts for other modes, or nobody's. They only count where there is no other skin.
-	for (const root of scripts)
-		if (![...found.keys()].some((known) => root === '' || known.startsWith(`${root}/`)))
-			add(root, 'malody');
-	return found;
+	for (const root of scripts) if (!hasChild.has(root.toLowerCase())) add(root, 'malody');
+	return new Map([...found.values()].map(({ root, game }) => [root, game]));
 }
 
 /** What a skin for Malody V is in. */

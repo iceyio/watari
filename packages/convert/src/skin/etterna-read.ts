@@ -39,7 +39,7 @@ export const ETTERNA_MODES: readonly Mode[] = [
 ];
 const BUTTONS = ETTERNA_MODES.flatMap(({ buttons }) => buttons.map((name) => name.toLowerCase()));
 /** Etterna lays out in a screen 480 high, with columns 64 wide. */
-export const ETTERNA_UNIT = 768 / 480;
+const ETTERNA_UNIT = 768 / 480;
 export const ETTERNA_COLUMN = 64;
 /** Where its themes put the middle of the receptors when notes fall down. */
 const RECEPTOR_Y = (240 + 164) * ETTERNA_UNIT;

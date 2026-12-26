@@ -51,6 +51,7 @@ const startOf = (root: string): string => (root === '' ? '' : `${root.toLowerCas
 /** The files of a skin by path, whatever the case. */
 export class Folder {
 	#files: Map<string, Source>;
+	#paths: string[] | undefined;
 	#arts = new Map<string, Promise<Art | null>>();
 	#texts = new Map<string, Promise<string | undefined>>();
 
@@ -62,8 +63,8 @@ export class Folder {
 		return this.#files.has(path.toLowerCase());
 	}
 
-	paths(): string[] {
-		return [...this.#files.keys()];
+	paths(): readonly string[] {
+		return (this.#paths ??= [...this.#files.keys()]);
 	}
 
 	/** The file, unpacked. Null if it is missing or damaged. */

@@ -18,20 +18,15 @@ export class Output {
 		// A picture that is too large for a graphics card keeps its proportions.
 		const factor = shrink(sw, sh);
 		const [w, h] = [Math.max(1, Math.round(sw * factor)), Math.max(1, Math.round(sh * factor))];
-		const key = JSON.stringify([w, h, layers.map((layer) => ({ ...layer, art: look(layer.art) }))]);
-		const painted =
-			this.#painted.get(key) ??
-			this.painter.paint(
-				w,
-				h,
-				layers.map((layer) => ({
-					...layer,
-					x: (layer.x * w) / sw,
-					y: (layer.y * h) / sh,
-					width: (layer.width * w) / sw,
-					height: (layer.height * h) / sh
-				}))
-			);
+		const scaled = layers.map((layer) => ({
+			...layer,
+			x: (layer.x * w) / sw,
+			y: (layer.y * h) / sh,
+			width: (layer.width * w) / sw,
+			height: (layer.height * h) / sh
+		}));
+		const key = JSON.stringify([w, h, scaled.map((layer) => ({ ...layer, art: look(layer.art) }))]);
+		const painted = this.#painted.get(key) ?? this.painter.paint(w, h, scaled);
 		this.#painted.set(key, painted);
 		try {
 			this.files.set(path, await painted);

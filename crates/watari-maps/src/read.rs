@@ -187,8 +187,7 @@ fn read_qua(data: &[u8]) -> Result<Map, String> {
         .iter()
         .filter(|ho| ho.hit_sound.0 & 0b1110 != 0)
         .map(|ho| {
-            #[allow(clippy::cast_possible_truncation)] // a float to int cast saturates
-            let time = (ho.start_time * 1000.0).round() as i64;
+            let time = qua::decoder::us(ho.start_time);
             ((time, ho.lane.saturating_sub(1)), ho.hit_sound.0 & 0b1111)
         })
         .collect();

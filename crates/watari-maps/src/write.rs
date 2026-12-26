@@ -77,7 +77,7 @@ impl Job<'_> {
     fn preview_us(&self) -> Option<i64> {
         self.map
             .preview_us
-            .map(|time| (time + self.offset_us).max(0))
+            .map(|time| time.saturating_add(self.offset_us).max(0))
     }
 }
 
@@ -127,17 +127,17 @@ fn job<'a>(map: &'a Map, chart: &'a ChartRequest, name: String, request: &Reques
     let offset_us = i64::from(request.offset_ms) * 1000;
     let mut rox = map.chart.clone();
     for note in &mut rox.notes {
-        note.time_us += offset_us;
+        note.time_us = note.time_us.saturating_add(offset_us);
     }
     for tp in &mut rox.timing_points {
         let (TimingPoint::Bpm { time_us, .. } | TimingPoint::Sv { time_us, .. }) = tp;
-        *time_us += offset_us;
+        *time_us = time_us.saturating_add(offset_us);
     }
     // The others have whole milliseconds or hardly more. Etterna has rows, and moves a note to the next.
     let mut seen = BTreeSet::new();
     if request.target != Game::Etterna {
         rox.notes.retain(|note| {
-            let ms = (note.time_us + 500).div_euclid(1000);
+            let ms = note.time_us.saturating_add(500).div_euclid(1000);
             seen.insert((ms, note.column, note.is_mine()))
         });
     }
@@ -190,7 +190,10 @@ fn connect_sounds(chart: &mut RoxChart, files: &BTreeMap<String, String>) {
 
 /// The sounds of a note that an osu! map brings along, with the hit sound that each of them replaces.
 fn samples(job: &Job, time_us: i64, column: u8) -> Vec<(u8, Hitsound)> {
-    let found = job.map.samples.get(&(time_us - job.offset_us, column));
+    let found = job
+        .map
+        .samples
+        .get(&(time_us.saturating_sub(job.offset_us), column));
     found
         .into_iter()
         .flatten()
@@ -230,7 +233,7 @@ fn one_sample_each(job: &mut Job) {
 fn flags(job: &Job, time_us: i64, column: u8) -> u8 {
     job.map
         .hit_sounds
-        .get(&(time_us - job.offset_us, column))
+        .get(&(time_us.saturating_sub(job.offset_us), column))
         .copied()
         .unwrap_or(0)
 }
@@ -320,7 +323,7 @@ fn slots(jobs: &[Job]) -> Vec<&'static str> {
             let notes = &job.map.chart.notes;
             let start = notes.iter().map(|note| note.time_us).min().unwrap_or(0);
             let end = notes.iter().map(rox::Note::end_time_us).max().unwrap_or(0);
-            let length_ms = (end - start) / 1000;
+            let length_ms = end.saturating_sub(start) / 1000;
             notes.len() as f64 / length_ms.max(1000) as f64
         })
         .collect();

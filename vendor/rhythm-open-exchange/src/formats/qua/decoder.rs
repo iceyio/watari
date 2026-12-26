@@ -29,10 +29,17 @@ pub fn from_qua(qua: &QuaChart) -> RoxChart {
     chart
 }
 
-fn us(ms: f64) -> i64 {
+const MAX_US: i64 = i32::MAX as i64 * 1000;
+
+/// Converts milliseconds to microseconds, bounded to `[-MAX_US, MAX_US]`.
+#[must_use]
+pub fn us(ms: f64) -> i64 {
+    if !ms.is_finite() {
+        return 0;
+    }
     #[allow(clippy::cast_possible_truncation)] // ms→µs i64: a float to int cast saturates
     let us = (ms * 1000.0).round() as i64;
-    us
+    us.clamp(-MAX_US, MAX_US)
 }
 
 fn build_metadata(qua: &QuaChart) -> Metadata {
@@ -142,26 +149,20 @@ fn common_bpm(qua: &QuaChart) -> f32 {
         .map(|tp| (us(tp.start_time), tp.bpm))
         .collect();
     points.sort_by_key(|point| point.0);
-    let mut lengths: Vec<(f32, i64)> = Vec::new();
+    let mut lengths: HashMap<u32, (usize, f32, i64)> = HashMap::new();
     for (index, &(time, bpm)) in points.iter().enumerate() {
         // The first BPM also covers what comes before it.
         let start = if index == 0 { 0 } else { time };
         let next = points.get(index + 1).map_or(end, |point| point.0.min(end));
-        let length = (next - start).max(0);
-        match lengths
-            .iter_mut()
-            .find(|(known, _)| known.to_bits() == bpm.to_bits())
-        {
-            Some((_, total)) => *total += length,
-            None => lengths.push((bpm, length)),
-        }
+        let length = next.saturating_sub(start).max(0);
+        let entry = lengths.entry(bpm.to_bits()).or_insert((index, bpm, 0));
+        entry.2 = entry.2.saturating_add(length);
     }
     // The first of equals, not the last as `max_by_key` would give.
     lengths
-        .iter()
-        .rev()
-        .max_by_key(|(_, length)| *length)
-        .map_or(120.0, |(bpm, _)| *bpm)
+        .values()
+        .max_by_key(|&&(first, _, length)| (length, core::cmp::Reverse(first)))
+        .map_or(120.0, |&(_, bpm, _)| bpm)
 }
 
 fn build_notes(qua: &QuaChart, chart: &mut RoxChart) {
@@ -171,7 +172,9 @@ fn build_notes(qua: &QuaChart, chart: &mut RoxChart) {
         let column = ho.lane.saturating_sub(1); // Quaver lanes are 1-indexed
         let mut note = match (ho.kind, ho.hold_end()) {
             (QuaHitObjectType::Mine, _) => Note::mine(time_us, column),
-            (QuaHitObjectType::Normal, Some(end)) => Note::hold(time_us, us(end) - time_us, column),
+            (QuaHitObjectType::Normal, Some(end)) => {
+                Note::hold(time_us, us(end).saturating_sub(time_us), column)
+            }
             (QuaHitObjectType::Normal, None) => Note::tap(time_us, column),
         };
         // ROX keeps one sound per note.

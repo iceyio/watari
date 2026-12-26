@@ -78,6 +78,11 @@ describe('nodes', () => {
 		expect(nodes.get('c')!.path('tex')).toBeUndefined();
 		expect(nodes.get('c')!.path('tex2')).toBeUndefined();
 	});
+
+	test('ranges above Number.MAX_SAFE_INTEGER are rejected without hanging', async () => {
+		const { nodes } = await parse('a[9007199254740992]\nb[9007199254740992-9007199254740995]');
+		expect(nodes.size).toBe(0);
+	});
 });
 
 describe('directives', () => {

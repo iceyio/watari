@@ -63,9 +63,9 @@ impl RoxChart {
         #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
         // µs of any realistic chart are exact in f64
         {
-            let measures = ((*time_us - first_note) as f64 / measure).ceil();
+            let measures = (time_us.saturating_sub(first_note) as f64 / measure).ceil();
             // Rounded down: the point must not end up after the note.
-            *time_us -= (measures * measure).ceil() as i64;
+            *time_us = time_us.saturating_sub((measures * measure).ceil() as i64);
         }
         self.timing_points.sort_by_key(TimingPoint::time_us);
         true

@@ -213,7 +213,10 @@ export async function readQuaver(
 	const layouts: Layout[] = [];
 	for (const keys of keyCounts) layouts.push(await new Reader(folder, ini, keys).layout());
 
-	const first = new Settings([ini.get(`${keyCounts[0]}K`)]);
+	const complete = keyCounts[0] === 4 || keyCounts[0] === 7;
+	const own = ini.get(`${keyCounts[0]}K`);
+	const fallback = !complete && new Settings([own]).flag('UseFallback', true);
+	const first = new Settings([own, fallback ? ini.get('SHAREDK') : undefined]);
 	const judgements: Skin['judgements'] = new Map();
 	const size = first.whole('JudgementHitBurstScale', 100);
 	const height = size >= 0 && size <= 255 ? size : 100;

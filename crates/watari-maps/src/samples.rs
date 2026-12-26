@@ -51,7 +51,7 @@ fn sounds(note: &OsuHitObject, points: &[&OsuTimingPoint], default: u8) -> Vec<(
         sounds.push((NORMAL, Hitsound::with_volume(file, volume)));
     }
     // Without a number the others are those of the skin.
-    let index = index.or(point.map(|point| point.sample_index.into()));
+    let index = index.or(point.map(|point| point.sample_index));
     let Some(index @ 1..) = index else {
         return sounds;
     };

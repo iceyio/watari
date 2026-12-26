@@ -170,7 +170,7 @@ impl Layout {
                     NoteType::Burst { .. } => '4',
                 };
                 self.put(row, column, head);
-                free = row + 1;
+                free = row.saturating_add(1);
                 if !matches!(
                     note.note_type,
                     NoteType::Hold { .. } | NoteType::Burst { .. }
@@ -181,15 +181,15 @@ impl Layout {
                 let (nearest_end, error) = nearest_row(segments, end_us);
                 let next = notes.get(index + 1).map(|next| next.time_us);
                 // The next note keeps its row; the tail gives way.
-                let limit = next.map_or(i64::MAX, |time| nearest_row(segments, time).0 - 1);
-                let tail = nearest_end.min(limit).max(row + 1);
+                let limit = next.map_or(i64::MAX, |time| nearest_row(segments, time).0.saturating_sub(1));
+                let tail = nearest_end.min(limit).max(row.saturating_add(1));
                 if next.is_some_and(|time| time < end_us) {
                     self.shortened += 1;
                 } else if tail == nearest_end {
                     self.max_error_us = self.max_error_us.max(error);
                 }
                 self.put(tail, column, '3');
-                free = tail + 1;
+                free = tail.saturating_add(1);
             }
         }
     }

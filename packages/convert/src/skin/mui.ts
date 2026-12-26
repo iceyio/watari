@@ -282,7 +282,13 @@ class Parser {
 		const names: string[] = ranges === undefined ? [line] : [];
 		for (const range of ranges?.split(',') ?? []) {
 			const [from = NaN, to = from] = range.split('-').map(Number);
-			if (!(from <= to) || to - from + names.length >= MOST_IN_GROUP) return [];
+			if (
+				!Number.isSafeInteger(from) ||
+				!Number.isSafeInteger(to) ||
+				!(from <= to) ||
+				to - from + names.length >= MOST_IN_GROUP
+			)
+				return [];
 			for (let n = from; n <= to; n++) names.push(`${start}${n}`);
 		}
 		const nodes: MuiNode[] = [];

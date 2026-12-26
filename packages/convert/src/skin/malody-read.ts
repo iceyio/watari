@@ -180,8 +180,12 @@ class Pictures {
 		const start = node?.path(key)?.replace(/\/[\d-]+$/, '');
 		if (name === undefined) return [];
 		const found: (Art | null)[] = [];
-		const last = Math.min(Number(to), Number(from) + MOST_FRAMES - 1);
-		for (let n = Number(from); n <= last; n++) {
+		const first = Number(from);
+		const end = Number(to);
+		if (!Number.isSafeInteger(first) || !Number.isSafeInteger(end) || first > end) return [];
+		const count = Math.min(end - first + 1, MOST_FRAMES);
+		for (let i = 0; i < count; i++) {
+			const n = first + i;
 			let art: Art | null = null;
 			// The numbers of the files may be filled up with zeros or not.
 			for (const digits of new Set([String(n), String(n).padStart(from.length, '0')]))
@@ -562,7 +566,7 @@ class Reader {
 		const posed = this.#posed(node, type === 4 ? this.#sliced(node, art, own) : art, own);
 		const box = this.#tilted(node) ? this.#straight(posed.box) : posed.box;
 		const z = node.number('zindex', 0);
-		return { box, z, art: posed.art, inFront: z >= NOTES };
+		return { box, z, art: posed.art };
 	}
 
 	/** A picture whose middle is stretched while its sides keep their size. */

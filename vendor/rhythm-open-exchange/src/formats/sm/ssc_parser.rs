@@ -125,14 +125,16 @@ pub(super) fn metadata(song: &[Tag]) -> SmMetadata {
     }
 }
 
+pub(super) const MAX_US: i64 = i32::MAX as i64 * 1000;
+
 pub(super) fn offset_us(tags: &[Tag]) -> Option<i64> {
     number(tags, "OFFSET")
         .filter(|offset| offset.is_finite())
         .map(|offset| {
             #[allow(clippy::cast_possible_truncation)]
-            // seconds→µs i64: safe for any realistic offset
+            // seconds→µs i64: clamped to MAX_US
             let us = (offset * 1_000_000.0).round() as i64;
-            us
+            us.clamp(-MAX_US, MAX_US)
         })
 }
 

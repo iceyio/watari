@@ -32,27 +32,6 @@ pub enum SmNoteType {
     Fake,
 }
 
-impl SmNoteType {
-    #[must_use]
-    pub fn from_char(c: char) -> Self {
-        match c {
-            '1' => Self::Tap,
-            '2' => Self::HoldHead,
-            '3' => Self::Tail,
-            '4' => Self::RollHead,
-            'M' | 'm' => Self::Mine,
-            'L' | 'l' => Self::Lift,
-            'F' | 'f' => Self::Fake,
-            _ => Self::Empty,
-        }
-    }
-
-    #[must_use]
-    pub fn is_note(self) -> bool {
-        !matches!(self, Self::Empty | Self::Fake)
-    }
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct SmFile {
     pub metadata: SmMetadata,
@@ -127,15 +106,6 @@ impl Default for SmChart {
 }
 
 impl SmChart {
-    #[must_use]
-    pub fn column_count_from_stepstype(stepstype: &str) -> u8 {
-        match stepstype.trim().to_ascii_lowercase().as_str() {
-            "dance-double" | "pump-double" | "dance-couple" => 8,
-            "dance-solo" | "pump-halfdouble" => 6,
-            _ => 4,
-        }
-    }
-
     /// The name the chart is listed under: its difficulty, or for an `Edit` its description
     /// (Edit charts are told apart by it).
     #[must_use]
@@ -157,23 +127,4 @@ pub struct SmNote {
 
 pub mod timing {
     pub const ROWS_PER_BEAT: f64 = 48.0;
-    pub const ROWS_PER_MEASURE: f64 = 192.0;
-
-    #[must_use]
-    pub fn rows_to_us(rows: f64, bpm: f32) -> i64 {
-        let beats = rows / ROWS_PER_BEAT;
-        let seconds = beats / (f64::from(bpm) / 60.0);
-        #[allow(clippy::cast_possible_truncation)]
-        // ms→µs i64: safe for any realistic timestamp or duration
-        let result = (seconds * 1_000_000.0) as i64;
-        result
-    }
-
-    #[must_use]
-    pub fn us_to_rows(us: i64, bpm: f32) -> f64 {
-        #[allow(clippy::cast_precision_loss)]
-        // i64→f64: precision loss acceptable for timing values
-        let seconds = us as f64 / 1_000_000.0;
-        seconds * (f64::from(bpm) / 60.0) * ROWS_PER_BEAT
-    }
 }

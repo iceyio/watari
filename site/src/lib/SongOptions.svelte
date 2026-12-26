@@ -50,7 +50,7 @@
 {#if shown}
 	<section class="panel" aria-label="Preview">
 		<h2 class="mb-3">{shown.name}</h2>
-		{#if notes}<Preview chart={shown} {notes} />{/if}
+		{#if notes}{#key shown}<Preview chart={shown} {notes} />{/key}{/if}
 	</section>
 {/if}
 

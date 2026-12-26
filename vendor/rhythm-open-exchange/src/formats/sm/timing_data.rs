@@ -236,9 +236,12 @@ fn sweep(first_bpm: f64, events: &[(f64, Event)]) -> Vec<Anchor> {
 }
 
 fn micros(seconds: f64) -> i64 {
-    #[allow(clippy::cast_possible_truncation)] // seconds→µs i64: safe for any realistic timestamp
+    if !seconds.is_finite() {
+        return 0;
+    }
+    #[allow(clippy::cast_possible_truncation)] // seconds→µs i64: clamped to MAX_US
     let us = (seconds * 1_000_000.0).round() as i64;
-    us
+    us.clamp(-super::ssc_parser::MAX_US, super::ssc_parser::MAX_US)
 }
 
 #[cfg(test)]

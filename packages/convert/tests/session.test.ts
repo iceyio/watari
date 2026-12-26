@@ -374,6 +374,74 @@ describe('what stops a batch', () => {
 		await batch.discard();
 	});
 
+	test('releases the lock and removes the file when createSyncAccessHandle fails', async () => {
+		const removed: string[] = [];
+		let lockSettled = false;
+		const root = {
+			getFileHandle: async () => ({
+				createSyncAccessHandle: async () => {
+					throw new Error('denied');
+				}
+			}),
+			removeEntry: async (name: string) => {
+				removed.push(name);
+			}
+		};
+		vi.stubGlobal('navigator', {
+			storage: { getDirectory: async () => root },
+			locks: {
+				request: async (_: string, held: () => Promise<void>) => {
+					await held();
+					lockSettled = true;
+				}
+			}
+		});
+		const batch = await BatchFile.create();
+		expect(removed).toHaveLength(1);
+		expect(lockSettled).toBe(true);
+		await batch.discard();
+	});
+
+	test('releases the lock on discard()', async () => {
+		let lockSettled = false;
+		const handle = {
+			createSyncAccessHandle: async () => ({ write: () => 0, close() {}, flush() {} })
+		};
+		const root = { getFileHandle: async () => handle, removeEntry: async () => {} };
+		vi.stubGlobal('navigator', {
+			storage: { getDirectory: async () => root },
+			locks: {
+				request: async (_: string, held: () => Promise<void>) => {
+					await held();
+					lockSettled = true;
+				}
+			}
+		});
+		const batch = await BatchFile.create();
+		expect(lockSettled).toBe(false);
+		await batch.discard();
+		expect(lockSettled).toBe(true);
+	});
+
+	test('groups mixed-case song folders and skips .sm when .ssc exists', async () => {
+		const ssc =
+			'#TITLE:Test;\n#BPMS:0=120;\n#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Challenge;\n#METER:1;\n#NOTES:\n1000\n0000\n0000\n0000\n;\n';
+		const sm = sample('stepmania/4k.sm');
+		const [, opened] = await open({
+			'Song/chart.ssc': ssc,
+			'song/chart.sm': sm,
+			'SONG/audio.mp3': 'audio'
+		});
+		expect(opened.songs).toHaveLength(1);
+		expect(opened.songs[0]?.folder).toBe('Song');
+		expect(
+			opened.skipped.some(
+				(item) =>
+					item.name.endsWith('song/chart.sm') && item.reason.includes('Its folder has a .ssc file')
+			)
+		).toBe(true);
+	});
+
 	test('sweep keeps unrelated, young and locked files and skips failing entries', async () => {
 		const now = Date.now();
 		const old = now - 2 * 60 * 60 * 1000;

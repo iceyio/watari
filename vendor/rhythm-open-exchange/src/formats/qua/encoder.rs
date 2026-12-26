@@ -1,4 +1,6 @@
 #![warn(clippy::pedantic)]
+use std::collections::HashMap;
+
 use rox::codec::Encoder;
 use rox::codec::scroll::to_resetting;
 use rox::error::{RoxError, RoxResult};
@@ -55,18 +57,16 @@ fn hit_object(note: &Note) -> QuaHitObject {
 /// The distinct files of `hitsounds`, and the key sound of each of them.
 fn key_sounds(hitsounds: &[Hitsound]) -> (Vec<QuaAudioSample>, Vec<QuaKeySound>) {
     let mut samples: Vec<QuaAudioSample> = Vec::new();
+    let mut known: HashMap<&str, usize> = HashMap::new();
     let sounds = hitsounds
         .iter()
         .map(|sound| {
-            let index = samples
-                .iter()
-                .position(|sample| sample.path == sound.file.as_str())
-                .unwrap_or_else(|| {
-                    samples.push(QuaAudioSample {
-                        path: sound.file.to_string(),
-                    });
-                    samples.len() - 1
+            let index = *known.entry(sound.file.as_str()).or_insert_with(|| {
+                samples.push(QuaAudioSample {
+                    path: sound.file.to_string(),
                 });
+                samples.len() - 1
+            });
             QuaKeySound {
                 sample: index + 1,
                 volume: i32::from(sound.volume.unwrap_or(100).max(1)),

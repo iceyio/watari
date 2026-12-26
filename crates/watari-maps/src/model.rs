@@ -127,14 +127,15 @@ impl Map {
             holds: self.notes_of(|kind| matches!(kind, NoteType::Hold { .. })),
             rolls: self.rolls(),
             mines: self.mines(),
-            length_ms: (end - start) / 1000,
+            length_ms: end.saturating_sub(start) / 1000,
             bpm_min: bpms().fold(f32::MAX, f32::min),
             bpm_max: bpms().fold(0.0, f32::max),
         }
     }
 
     pub(crate) fn drawable(&self) -> Vec<i32> {
-        let ms = |us: i64| i32::try_from(us / 1000).unwrap_or(i32::MAX);
+        #[allow(clippy::cast_possible_truncation)] // clamped to i32 range
+        let ms = |us: i64| (us / 1000).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         self.chart
             .notes
             .iter()
@@ -153,5 +154,31 @@ impl Map {
                 ]
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rox::model::Note;
+
+    #[test]
+    fn drawable_clamps_both_ends_to_i32() {
+        let mut chart = rox::model::RoxChart::new(4);
+        chart.notes.push(Note::tap(i64::MIN, 0));
+        chart.notes.push(Note::tap(i64::MAX, 1));
+        let map = Map {
+            game: Game::Osu,
+            title_original: String::new(),
+            artist_original: String::new(),
+            banner: None,
+            preview_us: None,
+            hit_sounds: BTreeMap::new(),
+            samples: BTreeMap::new(),
+            chart,
+        };
+        let drawn = map.drawable();
+        assert_eq!(drawn[0], i32::MIN);
+        assert_eq!(drawn[4], i32::MAX);
     }
 }

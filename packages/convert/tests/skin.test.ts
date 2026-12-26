@@ -1,13 +1,17 @@
 import { BlobReader, BlobWriter, ZipReader } from '@zip.js/zip.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Converter } from '../wasm/watari_maps.js';
 import { LIMITS, type Source } from '../src/archive.ts';
 import { Session } from '../src/session.ts';
 import { Files as Input, Folder } from '../src/skin/folder.ts';
-import { imageSize } from '../src/skin/image.ts';
-import { parseOsuIni } from '../src/skin/ini.ts';
+import { CanvasPainter, drawn, imageSize } from '../src/skin/image.ts';
+import { parseOsuIni, parseQuaverIni } from '../src/skin/ini.ts';
+import { readMalody } from '../src/skin/malody-read.ts';
 import { TUNABLE } from '../src/skin/model.ts';
+import { Output } from '../src/skin/output.ts';
+import { readQuaver } from '../src/skin/quaver-read.ts';
 import {
+	InputError,
 	MAP_DEFAULTS,
 	type Converted,
 	type Game,
@@ -818,9 +822,193 @@ describe('image headers', () => {
 		const jpeg = [0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xc4, 0, 2, 0xff, 0xc0, 0, 17, 8];
 		const file = new Uint8Array([...jpeg, 0, 30, 0, 40, 3, 0, 0, 0]);
 		expect(imageSize(file)).toEqual({ width: 40, height: 30, png: false });
+		// Fill bytes (0xFF) and standalone markers (0xFF01, 0xFFD0) before SOF0.
+		const padded = new Uint8Array([
+			0xff, 0xd8, 0xff, 0xff, 0xff, 0x01, 0xff, 0xd0, 0xff, 0xff, 0xc0, 0, 17, 8, 0, 30, 0, 40, 3,
+			0, 0, 0
+		]);
+		expect(imageSize(padded)).toEqual({ width: 40, height: 30, png: false });
 		for (const cut of [0, 3, 8, 14, 20]) expect(imageSize(file.slice(0, cut))).toBeNull();
 		expect(imageSize(new TextEncoder().encode('GIF89a and more text to be long'))).toBeNull();
-		// A segment without a length must not hang the search.
+		// A segment without a length or with length < 2 must not hang the search.
 		expect(imageSize(new Uint8Array([0xff, 0xd8, ...Array(400).fill(0xff)]))).toBeNull();
+		expect(imageSize(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]))).toBeNull();
+	});
+});
+
+describe('audit regressions', () => {
+	it('CanvasPainter.check() rejects noisy canvas output and accepts clean output', async () => {
+		const painter = new CanvasPainter();
+		const spy = vi.spyOn(painter, 'average');
+		try {
+			spy.mockResolvedValueOnce([200, 100, 50, 255]);
+			await expect(painter.check()).resolves.toBeUndefined();
+			spy.mockResolvedValueOnce([150, 100, 50, 255]);
+			await expect(painter.check()).rejects.toThrow(InputError);
+			spy.mockResolvedValueOnce([150, 100, 50, 255]);
+			await expect(painter.check()).rejects.toThrow(/tracking/i);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it('CanvasPainter closes replaced sheets after concurrent draws finish and on clear()', async () => {
+		let nextId = 1;
+		const closed: number[] = [];
+		const gates: (() => void)[] = [];
+		const fakeContext = {
+			imageSmoothingQuality: 'high',
+			save() {},
+			restore() {},
+			translate() {},
+			scale() {},
+			rotate() {},
+			fillRect() {},
+			beginPath() {},
+			lineTo() {},
+			fill() {},
+			drawImage() {},
+			globalAlpha: 1,
+			globalCompositeOperation: 'source-over',
+			fillStyle: ''
+		};
+		class FakeCanvas {
+			width: number;
+			height: number;
+			constructor(width: number, height: number) {
+				this.width = width;
+				this.height = height;
+			}
+			getContext() {
+				return fakeContext;
+			}
+			async convertToBlob() {
+				return new Blob(['png']);
+			}
+		}
+		const bitmap = (id: number) => ({
+			id,
+			width: 10,
+			height: 10,
+			close() {
+				closed.push(id);
+			}
+		});
+		const create = vi.fn((source: unknown) => {
+			if (source instanceof Blob) {
+				const id = nextId++;
+				return new Promise((resolve) => {
+					gates.push(() => resolve(bitmap(id)));
+				});
+			}
+			return Promise.resolve(bitmap(nextId++));
+		});
+		vi.stubGlobal('OffscreenCanvas', FakeCanvas);
+		vi.stubGlobal('createImageBitmap', create);
+		try {
+			const painter = new CanvasPainter();
+			const fileA = new Blob(['a']);
+			const fileB = new Blob(['b']);
+			const artA = {
+				name: 'a',
+				width: 5,
+				height: 5,
+				density: 1,
+				file: fileA,
+				crop: { x: 0, y: 0 }
+			};
+			const artB = {
+				name: 'b',
+				width: 5,
+				height: 5,
+				density: 1,
+				file: fileB,
+				crop: { x: 0, y: 0 }
+			};
+			const p1 = painter.paint(5, 5, [{ art: artA, x: 0, y: 0, width: 5, height: 5 }]);
+			const p2 = painter.paint(5, 5, [{ art: artB, x: 0, y: 0, width: 5, height: 5 }]);
+			// Switching to sheet B while A is still decoding must not close A until p1 finishes.
+			expect(closed).toEqual([]);
+			gates[0]?.();
+			gates[1]?.();
+			await Promise.all([p1, p2]);
+			expect(closed).toContain(1);
+			painter.clear();
+			await Promise.resolve();
+			expect(closed).toContain(2);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('Output.paint does not collide cache entries shrunk from different source sizes', async () => {
+		const calls: unknown[] = [];
+		const painter = {
+			paint: async (_w: number, _h: number, layers: unknown[]) => {
+				calls.push(layers);
+				return new Blob([String(calls.length)]);
+			},
+			bitmap: async () => {
+				throw new Error('unused');
+			},
+			average: async () => [0, 0, 0, 0] as [number, number, number, number]
+		};
+		const output = new Output(painter);
+		const art = drawn('box', 'fill', [255, 0, 0, 255], 100, 100);
+		const layer = { art, x: 0, y: 0, width: 1000, height: 1000 };
+		await output.paint('a.png', 8192, 8192, [layer]);
+		await output.paint('b.png', 16384, 16384, [layer]);
+		expect(calls).toHaveLength(2);
+	});
+
+	it('Quaver [SharedK] scales apply when UseFallback is on and not when False', async () => {
+		const makeFolder = (ini: string) =>
+			new Folder(
+				new Input(
+					Object.entries({
+						'skin.ini': ini,
+						'Judgements/judge-marv.png': png(100, 40, RED),
+						'Numbers/combo-0.png': png(20, 40, RED),
+						'Numbers/score-0.png': png(20, 40, RED)
+					}).map(([path, data]) => ({
+						path,
+						size: typeof data === 'string' ? data.length : data.length,
+						read: async () => new Blob([data])
+					}))
+				),
+				''
+			);
+		const onIni =
+			'[SharedK]\nJudgementHitBurstScale = 123\nComboDisplayScale = 50\nScoreDisplayScale = 25\n';
+		const on = await readQuaver(makeFolder(onIni), parseQuaverIni(onIni), [5]);
+		expect(on.judgements.get('marvellous')?.height).toBe(123);
+		expect(on.combo?.glyphs.get('0')?.height).toBe(20);
+		expect(on.score?.glyphs.get('0')?.height).toBe(10);
+
+		const offIni = `${onIni}[5K]\nUseFallback = False\n`;
+		const off = await readQuaver(makeFolder(offIni), parseQuaverIni(offIni), [5]);
+		expect(off.judgements.get('marvellous')?.height).toBe(100);
+		expect(off.combo?.glyphs.get('0')?.height).toBe(18);
+		expect(off.score?.glyphs.get('0')?.height).toBeCloseTo(7.2);
+	});
+
+	it('mixed-case skin folders produce a single skin', async () => {
+		const [, opened] = await open({
+			'MySkin/skin.ini': osuIni('Keys: 4\n'),
+			'myskin/mania-note1.png': png(64, 32, RED)
+		});
+		expect(opened.skins).toHaveLength(1);
+	});
+
+	it('Malody frames above Number.MAX_SAFE_INTEGER return cleanly without hanging', async () => {
+		const sources: Source[] = [
+			{
+				path: 'script-key-4k.mui',
+				size: 64,
+				read: async () => new Blob(['note-1\nframe=x/9007199254740992\n'])
+			}
+		];
+		const result = await readMalody(new Folder(new Input(sources), ''), [4]);
+		expect(result.refused).toHaveLength(1);
 	});
 });

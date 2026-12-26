@@ -84,17 +84,28 @@ export class BatchFile {
 async function storedFile() {
 	const root = await navigator.storage.getDirectory();
 	const name = `${PREFIX}${crypto.randomUUID()}`;
-	// Held until this worker ends. It tells other windows that the file is in use.
+	let release: (() => void) | undefined;
+	// Held until this worker ends (or the file is removed). It tells other windows that the file is in use.
 	await new Promise<void>((resolve, reject) => {
 		navigator.locks
 			.request(name, () => {
 				resolve();
-				return new Promise(() => {});
+				return new Promise<void>((done) => {
+					release = done;
+				});
 			})
 			.catch(reject);
 	});
-	const handle = await root.getFileHandle(name, { create: true });
-	const access = await handle.createSyncAccessHandle();
+	let handle: FileSystemFileHandle;
+	let access: FileSystemSyncAccessHandle;
+	try {
+		handle = await root.getFileHandle(name, { create: true });
+		access = await handle.createSyncAccessHandle();
+	} catch (error) {
+		await root.removeEntry(name).catch(() => {});
+		release?.();
+		throw error;
+	}
 	let open = true;
 	let size = 0;
 	const close = () => {
@@ -127,6 +138,7 @@ async function storedFile() {
 		async remove() {
 			close();
 			await root.removeEntry(name).catch(() => {});
+			release?.();
 		}
 	};
 }

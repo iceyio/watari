@@ -26,18 +26,18 @@ impl Decoder for SmDecoder {
 /// moved by that, so `metadata.audio_offset_us` is 0: nothing is left for a consumer to apply.
 #[must_use]
 pub fn from_chart(sm: &SmFile, chart: &SmChart) -> RoxChart {
-    let shift_us = -chart.offset_us.unwrap_or(sm.offset_us);
+    let shift_us = chart.offset_us.unwrap_or(sm.offset_us).saturating_neg();
     let mut rox = RoxChart::new(chart.column_count);
     rox.metadata = build_metadata(sm, chart);
     for (time_us, bpm) in chart.bpms.as_ref().unwrap_or(&sm.bpms) {
         rox.timing_points
-            .push(TimingPoint::bpm(time_us + shift_us, *bpm));
+            .push(TimingPoint::bpm(time_us.saturating_add(shift_us), *bpm));
     }
     rox.timing_points.extend(
         chart
             .scrolls
             .iter()
-            .map(|(time_us, ratio)| TimingPoint::sv(time_us + shift_us, *ratio)),
+            .map(|(time_us, ratio)| TimingPoint::sv(time_us.saturating_add(shift_us), *ratio)),
     );
     rox.timing_points.sort_by_key(TimingPoint::time_us);
     convert_notes(chart, shift_us, &mut rox);
@@ -69,10 +69,20 @@ fn build_metadata(sm: &SmFile, chart: &SmChart) -> Metadata {
             None } else { Some(sm.metadata.background.clone().into()) },
         // The offset is applied to the times themselves, see `from_chart`.
         audio_offset_us: 0,
-        #[allow(clippy::cast_possible_truncation)] // ms→µs i64: safe for any realistic timestamp or duration
-        preview_time_us: (sm.metadata.sample_start * 1_000_000.0) as i64,
-        #[allow(clippy::cast_possible_truncation)] // ms→µs i64: safe for any realistic timestamp or duration
-        preview_duration_us: (sm.metadata.sample_length * 1_000_000.0) as i64,
+        #[allow(clippy::cast_possible_truncation)] // seconds→µs i64: clamped to MAX_US
+        preview_time_us: if sm.metadata.sample_start.is_finite() {
+            ((sm.metadata.sample_start * 1_000_000.0) as i64)
+                .clamp(-super::ssc_parser::MAX_US, super::ssc_parser::MAX_US)
+        } else {
+            0
+        },
+        #[allow(clippy::cast_possible_truncation)] // seconds→µs i64: clamped to MAX_US
+        preview_duration_us: if sm.metadata.sample_length.is_finite() {
+            ((sm.metadata.sample_length * 1_000_000.0) as i64)
+                .clamp(-super::ssc_parser::MAX_US, super::ssc_parser::MAX_US)
+        } else {
+            0
+        },
         ..Metadata::default()
     }
 }
@@ -81,7 +91,7 @@ fn convert_notes(chart: &SmChart, shift_us: i64, rox: &mut RoxChart) {
     let mut sorted = chart.notes.clone();
     sorted.sort_by(|a, b| a.time_us.cmp(&b.time_us).then(a.column.cmp(&b.column)));
     for note in &mut sorted {
-        note.time_us += shift_us;
+        note.time_us = note.time_us.saturating_add(shift_us);
     }
     let mut pending_holds: Vec<(i64, u8)> = Vec::new();
     let mut pending_rolls: Vec<(i64, u8)> = Vec::new();
@@ -116,10 +126,12 @@ fn resolve_tail(
 ) {
     if let Some(idx) = holds.iter().position(|(_, c)| *c == col) {
         let (start, column) = holds.remove(idx);
-        rox.notes.push(Note::hold(start, time_us - start, column));
+        rox.notes
+            .push(Note::hold(start, time_us.saturating_sub(start), column));
     } else if let Some(idx) = rolls.iter().position(|(_, c)| *c == col) {
         let (start, column) = rolls.remove(idx);
-        rox.notes.push(Note::burst(start, time_us - start, column));
+        rox.notes
+            .push(Note::burst(start, time_us.saturating_sub(start), column));
     }
 }
 

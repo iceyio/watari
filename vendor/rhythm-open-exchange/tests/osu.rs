@@ -152,3 +152,28 @@ fn one_keysound_at_two_volumes_stays_two() {
         [Hitsound::with_volume("a.wav", 40), Hitsound::with_volume("a.wav", 80)]
     );
 }
+
+#[test]
+fn early_timing_lines_without_uninherited_field_keep_their_bpm() {
+    let two_field = "osu file format v3\n\n[General]\nMode: 3\n\n[Difficulty]\nCircleSize:4\n\n[TimingPoints]\n1000,500\n\n[HitObjects]\n64,192,1000,1,0\n";
+    let read = OsuDecoder::decode(two_field.as_bytes()).unwrap();
+    assert_eq!(read.timing_points.len(), 1);
+    assert_eq!(read.timing_points[0].bpm_value(), Some(120.0));
+
+    let six_field = "osu file format v5\n\n[General]\nMode: 3\n\n[Difficulty]\nCircleSize:4\n\n[TimingPoints]\n1000,333.333,4,1,0,100\n2000,-50,4,1,0,100\n\n[HitObjects]\n64,192,1000,1,0\n";
+    let read = OsuDecoder::decode(six_field.as_bytes()).unwrap();
+    let bpms: Vec<_> = read
+        .timing_points
+        .iter()
+        .filter_map(TimingPoint::bpm_value)
+        .collect();
+    assert_eq!(bpms.len(), 1);
+    assert!((bpms[0] - 180.0).abs() < 0.01);
+    let svs: Vec<_> = read
+        .timing_points
+        .iter()
+        .filter_map(TimingPoint::scroll_speed)
+        .collect();
+    assert_eq!(svs.len(), 1);
+    assert!((svs[0] - 2.0).abs() < 0.01);
+}

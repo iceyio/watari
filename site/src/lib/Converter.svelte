@@ -289,6 +289,7 @@
 
 	async function convert(event: SubmitEvent) {
 		event.preventDefault();
+		if (status === 'converting') return;
 		if (editing !== undefined) return leave();
 		if (!entry && !several) return;
 		if (!target) return;

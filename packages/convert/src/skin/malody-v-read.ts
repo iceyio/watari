@@ -556,7 +556,7 @@ class Reader {
 				if (!shown) continue;
 				this.#used.add(module);
 				const { art, box } = shown;
-				found.push({ art, box, z: layer * 2 ** 33 + order, inFront: layer > 2 });
+				found.push({ art, box, z: layer * 2 ** 33 + order });
 			}
 		}
 		return found;

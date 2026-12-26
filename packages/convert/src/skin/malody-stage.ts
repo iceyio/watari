@@ -55,8 +55,6 @@ export interface Decoration {
 	art: Art;
 	box: Box;
 	z: number;
-	/** Whether it covers the notes. */
-	inFront: boolean;
 }
 
 /** `#rrggbb`. */

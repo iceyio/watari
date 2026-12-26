@@ -99,7 +99,7 @@ impl Note {
 
     #[must_use]
     pub fn end_time_us(&self) -> i64 {
-        self.time_us + self.duration_us()
+        self.time_us.saturating_add(self.duration_us())
     }
 }
 

@@ -428,3 +428,39 @@ fn a_scratch_lane_becomes_a_column() {
     assert_eq!(osu.chart.key_count, 8);
     assert_eq!(notes(&osu), notes(&map));
 }
+
+#[test]
+fn sample_index_above_255_is_preserved() {
+    let text = "osu file format v14\n\n[General]\nMode: 3\nSampleSet: Normal\n\n[Metadata]\nTitle:a\nVersion:b\n\n[Difficulty]\nCircleSize:4\n\n[TimingPoints]\n0,500,4,1,300,100,1,0\n\n[HitObjects]\n64,192,500,1,0,0:0:0:0:\n";
+    assert_eq!(
+        one("x.osu", text).summary().sounds,
+        ["normal-hitnormal300.wav"]
+    );
+}
+
+#[test]
+fn extreme_offsets_and_timestamps_do_not_overflow() {
+    let sm = "#TITLE:x;\n#OFFSET:-1e30;\n#BPMS:0=120;\n#NOTES:\n dance-single:\n :\n Challenge:\n 1:\n 0,0,0,0,0:\n1000\n0000\n0000\n0000\n;\n";
+    let maps = read("x.sm", sm.as_bytes()).maps;
+    assert_eq!(maps.len(), 1);
+    let _ = maps[0].summary();
+    let mut req = request(Game::Osu, &maps);
+    req.offset_ms = i32::MAX;
+    let _ = write(&maps, &req);
+
+    let qua_text = "Mode: Keys4\nBPMDoesNotAffectScrollVelocity: true\nTimingPoints:\n- {StartTime: 0, Bpm: 120}\n- {StartTime: 1000, Bpm: 180}\nHitObjects:\n- {StartTime: -1e30, EndTime: 1e30, Lane: 1}\n";
+    let qua_maps = read("x.qua", qua_text.as_bytes()).maps;
+    assert_eq!(qua_maps.len(), 1);
+    let _ = qua_maps[0].summary();
+    assert!(write(&qua_maps, &request(Game::Etterna, &qua_maps)).is_err());
+}
+
+#[test]
+fn common_bpm_tie_picks_first_seen_bpm() {
+    let text = "Mode: Keys4\nBPMDoesNotAffectScrollVelocity: true\nTimingPoints:\n- {StartTime: 0, Bpm: 120}\n- {StartTime: 1000, Bpm: 180}\nHitObjects:\n- {StartTime: 2000, Lane: 1}\n";
+    let map = one("tie.qua", text);
+    let speeds = (speed(&map, 500.0), speed(&map, 1500.0));
+    // First BPM (120) wins the equal-duration tie as base, so SV at 120 is 1.0 and at 180 is 120/180.
+    assert!((speeds.0 - 120.0).abs() < 0.01, "{speeds:?}");
+    assert!((speeds.1 - 120.0).abs() < 0.01, "{speeds:?}");
+}

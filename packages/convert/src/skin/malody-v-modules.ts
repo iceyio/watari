@@ -1,5 +1,6 @@
 /** What a skin for Malody V is made of: the modules in its `info.asm`, and what its script changes. */
-import { LuaError, readInit, Table, UNKNOWN, type Value } from './lua.ts';
+import { LuaError, Table, UNKNOWN, type Value } from './lua.ts';
+import { readInit } from './lua-init.ts';
 import { hexColour } from './malody-stage.ts';
 import type { Colour } from './model.ts';
 import { Message } from './protobuf.ts';
@@ -50,13 +51,11 @@ export interface Picture {
 	/** Edges that keep their size, in pixels: left, top, right, bottom. */
 	slice: number[];
 	colour: Colour | null;
-	/** One of the pictures of the game itself, which are in no file. */
-	builtIn: boolean;
 }
 
 const NO_PICTURE: Picture = {
 	...{ file: '', base: '', start: 0, count: 0, fps: 0, width: null, height: null },
-	...{ flipX: false, flipY: false, slice: [], colour: null, builtIn: false }
+	...{ flipX: false, flipY: false, slice: [], colour: null }
 };
 
 /** Lengths are in units, and y goes up. */
@@ -166,9 +165,7 @@ function readModule(module: Message): Module {
 		flipX: image.int(8) !== 0,
 		flipY: image.int(9) !== 0,
 		slice: image.ints(10).slice(0, 4),
-		colour: hexColour(image.text(15)),
-		// A file of its own goes first.
-		builtIn: image.int(2) !== 0 && image.text(1) === '' && image.text(11) === ''
+		colour: hexColour(image.text(15))
 	});
 	const number = module.message(10);
 	const value = module.message(12);

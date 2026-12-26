@@ -59,13 +59,16 @@ async function shrunk(file: Blob, width: number, height: number): Promise<ImageB
 	const whole = await createImageBitmap(file).catch(() => null);
 	if (!whole) return null;
 	const scale = Math.min(1, width / whole.width, height / whole.height);
-	const small = await createImageBitmap(whole, {
-		resizeWidth: Math.max(1, Math.round(whole.width * scale)),
-		resizeHeight: Math.max(1, Math.round(whole.height * scale)),
-		resizeQuality: 'medium'
-	});
-	whole.close();
-	return small;
+	if (scale === 1) return whole;
+	try {
+		return await createImageBitmap(whole, {
+			resizeWidth: Math.max(1, Math.round(whole.width * scale)),
+			resizeHeight: Math.max(1, Math.round(whole.height * scale)),
+			resizeQuality: 'medium'
+		});
+	} finally {
+		whole.close();
+	}
 }
 
 self.onmessage = async ({ data }: MessageEvent<Request & { id: number }>) => {

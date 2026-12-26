@@ -1,15 +1,8 @@
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import {
-	LuaError,
-	readInit,
-	readLua,
-	Table,
-	UNKNOWN,
-	type Host,
-	type Value
-} from '../src/skin/lua.ts';
+import { LuaError, readLua, Table, UNKNOWN, type Host, type Value } from '../src/skin/lua.ts';
+import { readInit } from '../src/skin/lua-init.ts';
 
 setFlagsFromString('--expose-gc');
 const collect = runInNewContext('gc') as () => void;
