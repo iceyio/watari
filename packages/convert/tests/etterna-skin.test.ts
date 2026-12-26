@@ -550,7 +550,7 @@ it('keeps the columns apart from Etterna to Etterna and back', async () => {
 describe('reading scripts', () => {
 	it('knows the patterns of Lua that redirects use', () => {
 		const redirect = (body: string, text: string) => {
-			const host = { vars: {}, metric: () => undefined, unsure: () => {}, spend: () => {} };
+			const host = { vars: {}, metric: () => undefined, spend: () => {} };
 			const { value } = readLua(`return function(a) return ${body} end`, host);
 			return redirected(value as Script, [text], host)[0];
 		};
@@ -601,7 +601,6 @@ return Def.Sprite {
 	const host: Host = {
 		vars: { Button: 'Left' },
 		metric: () => undefined,
-		unsure: () => {},
 		spend: () => {}
 	};
 	const value = (text: string) => readLua(text, host).value;

@@ -115,7 +115,7 @@ pub(crate) fn read_mc(data: &[u8]) -> Result<Map, String> {
     let start = song.and_then(|at| entries[at].offset).map_or(0.0, |ms| -ms);
     let sections = sections(file.time.unwrap_or_default(), start)?;
     add_timing(&mut chart, &sections, file.effect.unwrap_or_default());
-    add_notes(&mut chart, &sections, &entries, song);
+    add_notes(&mut chart, &sections, &entries);
 
     // A map can have only one of the two titles.
     let titles = |latin: Option<String>, original: Option<String>| {
@@ -224,11 +224,10 @@ fn add_timing(chart: &mut RoxChart, sections: &[Section], effects: Vec<Effect>) 
         .sort_by_key(|point| (point.time_us(), point.is_sv()));
 }
 
-fn add_notes(chart: &mut RoxChart, sections: &[Section], entries: &[Entry], song: Option<usize>) {
+fn add_notes(chart: &mut RoxChart, sections: &[Section], entries: &[Entry]) {
     let mut sounds = HashMap::new();
-    for (at, entry) in entries.iter().enumerate() {
+    for entry in entries {
         if entry.kind != 0 {
-            let _ = at == song.unwrap_or(usize::MAX);
             continue;
         }
         let time = |beat: Option<Beat>| time_us(sections, beats(beat?)?);

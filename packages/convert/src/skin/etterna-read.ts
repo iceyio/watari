@@ -378,13 +378,7 @@ class Noteskin {
 			// A skin with a loader of its own takes nothing over, unless it calls the earlier one.
 			const loader = /\.\s*Load\s*=/.test(text) || /function\s+\w+[.:]Load\b/.test(text);
 			const calls = /=\s*\w+\s*\.\s*(Load|CommonLoad)\b/.test(text);
-			const read = this.#read(
-				'NoteSkin.lua',
-				text,
-				this.#some,
-				'Tap Note',
-				loader && !calls ? new Table() : below
-			);
+			const read = this.#read(text, this.#some, 'Tap Note', loader && !calls ? new Table() : below);
 			if (!read) continue;
 			this.#rules = tablesOf(text, read);
 			below = read.value instanceof Table ? read.value : new Table();
@@ -393,7 +387,7 @@ class Noteskin {
 		}
 	}
 
-	#host(file: string, button: string, element: string): Host {
+	#host(button: string, element: string): Host {
 		const colour = () => ((this.byColour = true), this.colour);
 		return {
 			vars: {
@@ -404,14 +398,13 @@ class Noteskin {
 				}
 			},
 			metric: (group, key) => this.metric(group, key),
-			unsure: () => {},
 			spend: (work) => this.#spend(work)
 		};
 	}
 
-	#read(_file: string, text: string, button: string, element: string, argument?: Value) {
+	#read(text: string, button: string, element: string, argument?: Value) {
 		try {
-			return readLua(text, this.#host(_file, button, element), argument);
+			return readLua(text, this.#host(button, element), argument);
 		} catch (error) {
 			// Nesting without end runs out of stack.
 			if (!(error instanceof LuaError || error instanceof RangeError)) throw error;
@@ -462,7 +455,7 @@ class Noteskin {
 		if (blank.get(key)) return node();
 		const other = containing.find(([part]) => key.includes(part));
 		const [toButton, toElement] = redir
-			? redirected(redir, [button, element], this.#host('NoteSkin.lua', button, element))
+			? redirected(redir, [button, element], this.#host(button, element))
 			: [];
 		const text = (value: Value | undefined) => (typeof value === 'string' ? value : undefined);
 		const place = this.#place(
@@ -494,7 +487,7 @@ class Noteskin {
 			const target = this.#find(text.trim(), [...IMAGES, '.lua', '.redir']);
 			return target ? this.#open(target, button, element, argument, depth + 1) : node();
 		}
-		const read = this.#read(path, text, button, element, argument);
+		const read = this.#read(text, button, element, argument);
 		if (!read) return node();
 		return this.#build(read.value, place, button, element, depth);
 	}
@@ -651,7 +644,7 @@ class Noteskin {
 		const script = node.commands.get(command);
 		if (!script || depth > 8) return;
 		this.#spend(1);
-		const host = this.#host('', this.#some, '');
+		const host = this.#host(this.#some, '');
 		for (const { method, args } of callsOf(script, host)) {
 			if (method === 'playcommand' || method === 'queuecommand') {
 				if (typeof args[0] === 'string') this.#play(node, args[0].toLowerCase(), pose, depth + 1);

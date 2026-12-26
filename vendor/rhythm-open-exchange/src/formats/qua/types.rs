@@ -235,19 +235,10 @@ pub struct QuaChart {
     pub initial_scroll_velocity: f32,
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
     pub custom_audio_samples: Vec<QuaAudioSample>,
-    /// Sounds not tied to a note: read, never written.
-    #[serde(deserialize_with = "or_default", skip_serializing)]
-    pub sound_effects: Vec<Value>,
     #[serde(deserialize_with = "or_default")]
     pub timing_points: Vec<QuaTimingPoint>,
     #[serde(deserialize_with = "or_default")]
     pub slider_velocities: Vec<QuaSliderVelocity>,
-    /// Smooth scroll speed changes: read, never written.
-    #[serde(deserialize_with = "or_default", skip_serializing)]
-    pub scroll_speed_factors: Vec<Value>,
-    /// Groups of notes that scroll on their own: read, never written.
-    #[serde(deserialize_with = "or_default", skip_serializing)]
-    pub timing_groups: serde_yaml::Mapping,
     #[serde(deserialize_with = "or_default")]
     pub hit_objects: Vec<QuaHitObject>,
 }
@@ -274,11 +265,8 @@ impl Default for QuaChart {
             bpm_does_not_affect_sv: false,
             initial_scroll_velocity: 1.0,
             custom_audio_samples: Vec::new(),
-            sound_effects: Vec::new(),
             timing_points: Vec::new(),
             slider_velocities: Vec::new(),
-            scroll_speed_factors: Vec::new(),
-            timing_groups: serde_yaml::Mapping::new(),
             hit_objects: Vec::new(),
         }
     }
@@ -332,9 +320,6 @@ pub struct QuaHitObject {
     pub hit_sound: QuaHitSounds,
     #[serde(deserialize_with = "or_default", skip_serializing_if = "Vec::is_empty")]
     pub key_sounds: Vec<QuaKeySound>,
-    /// The timing group of the note; read, never written.
-    #[serde(skip_serializing)]
-    pub timing_group: Option<String>,
 }
 
 impl QuaHitObject {

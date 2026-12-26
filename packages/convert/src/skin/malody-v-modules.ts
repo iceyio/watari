@@ -290,7 +290,6 @@ export function readScript(source: string, skin: SkinFile, modules: Module[]): n
 	readInit(source, {
 		vars: {},
 		metric: () => undefined,
-		unsure: () => {},
 		spend(more) {
 			work += more;
 			if (work > MOST_WORK) throw new LuaError('It takes too many steps.');

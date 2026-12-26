@@ -73,8 +73,6 @@ export interface Host {
 	/** `Var "Button"` and the like. */
 	vars: Record<string, string>;
 	metric(group: string, key: string): string | undefined;
-	/** Called for parts that were not understood. */
-	unsure(what: string): void;
 	/** Counts the work a script makes. Throws once it is too much, since branches can multiply it. */
 	spend(work: number): void;
 	/**
@@ -591,13 +589,12 @@ class Reader {
 				return this.returned[0] ?? null;
 			} else if (stat.k === 'do') result = this.block(stat.body);
 			else if (stat.k === 'call') this.value(stat.call);
-			else if (stat.k === 'loop' || stat.k === 'count') this.host.unsure('a loop');
+			else if (stat.k === 'loop' || stat.k === 'count') continue;
 			else if (stat.k === 'if') {
 				// What only the game knows counts as not being so.
 				const arm = stat.arms.find(({ test }) => {
 					if (!test) return true;
 					const value = this.value(test);
-					if (value === UNKNOWN) this.host.unsure('a condition');
 					return value !== UNKNOWN && truth(value);
 				});
 				if (arm) result = this.block(arm.body);
@@ -799,7 +796,6 @@ class Reader {
 					return commandsOf(text);
 				} catch (error) {
 					if (!(error instanceof LuaError)) throw error;
-					this.host.unsure(text);
 					return null;
 				}
 			}

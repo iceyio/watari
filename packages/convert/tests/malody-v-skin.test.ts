@@ -1243,6 +1243,7 @@ describe('writing', () => {
 		});
 		expect(stageOf(asm).int(8)).toBe(1500);
 		expect(layout.hitY).toBeGreaterThan(before.hitY + 100);
+		expect(layout.glow.y).toBeCloseTo(before.glow.y, 0);
 		const { receptor } = layout.columns[0]!;
 		expect(receptor.bottom - layout.hitY).toBeCloseTo(10, 0);
 	});

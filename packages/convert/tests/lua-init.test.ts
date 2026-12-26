@@ -28,7 +28,6 @@ class Game implements Host {
 		this.#left = limit;
 	}
 	metric = () => undefined;
-	unsure = () => {};
 	spend = (work: number) => {
 		this.#left -= work;
 		if (this.#left < 0) throw new Error('too much');

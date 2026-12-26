@@ -143,8 +143,9 @@ class Writer {
 	#judgePos: number;
 	/** Units of the model for one on the track. */
 	#unit: number;
-	/** Where the middle of a note is when it should be hit. */
+	/** Where the middle of a note is when it should be hit, and how far the format moves that down. */
 	#line: number;
+	#shift: number;
 
 	constructor(layout: Layout, rhythm: number, out: Output) {
 		this.#layout = layout;
@@ -161,6 +162,7 @@ class Writer {
 		const one = this.#scale * TO_UNITS;
 		const wish = Math.round((768 - this.#line) / one - HIT_LINE);
 		this.#judgePos = clamp(wish, JUDGE_POS);
+		this.#shift = 768 - (this.#judgePos + HIT_LINE) * one - this.#line;
 	}
 
 	/** Columns of one width without gaps, in the middle of the screen, with notes that fall down. */
@@ -494,7 +496,7 @@ class Writer {
 				const frames = boxed(box, scale, width, height);
 				const base = await this.#pictures.frames(`${name}-${i + 1}`, frames);
 				const { place, sides } = this.#put(
-					{ x: this.#middle(i) + glow.x, y: hitY + glow.y, width, height },
+					{ x: this.#middle(i) + glow.x, y: hitY + this.#shift + glow.y, width, height },
 					{ layer: LAYER.front, order: ORDER.glow }
 				);
 				this.#module(

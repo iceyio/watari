@@ -197,7 +197,7 @@ class Parser {
 				node.set(key, {
 					text: STEPPED.test(key) ? stepped(plain, i) : plain,
 					folder,
-					point: POINT.test(key) ? this.#point(node, key, plain, i, base) : undefined
+					point: POINT.test(key) ? this.#point(key, plain, i, base) : undefined
 				});
 		}
 	}
@@ -299,7 +299,6 @@ class Parser {
 	}
 
 	#point(
-		_node: MuiNode,
 		key: string,
 		text: string,
 		step: number,
