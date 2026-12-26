@@ -10,22 +10,22 @@ https://github.com/user-attachments/assets/57334ffe-d9bd-49b8-afb7-4015b18abb5a
 
 ## Features
 
-| Game | Reads | Writes |
-|---|---|---|
-| osu!mania | `.osz`, `.osu`, `.osk` | `.osz`, `.osk` |
-| Quaver | `.qp`, `.qua`, `.qs` | `.qp`, `.qs` |
-| Etterna | `.ssc`, `.sm`, `.zip` | `.zip`   |
-| Malody | `.mcz`, `.mc`, `.msz`, `.msp` | `.mcz`, `.msz`, `.msp` |
+<table>
+<tr><td>osu!mania</td><td><code>.osz</code>, <code>.osu</code>, <code>.osk</code></td></tr>
+<tr><td>Quaver</td><td><code>.qp</code>, <code>.qua</code>, <code>.qs</code></td></tr>
+<tr><td>Etterna</td><td><code>.ssc</code>, <code>.sm</code>, <code>.zip</code></td></tr>
+<tr><td>Malody</td><td><code>.mcz</code>, <code>.mc</code>, <code>.msz</code>, <code>.msp</code></td></tr>
+</table>
 
-**Maps** can have 1 to 10 keys, in Etterna 4 to 8. You can change the title, artist, creator,
-difficulty names, offset, background and banner first, and look at the notes in a preview.
+**Maps:** SV, BPM changes, hit sounds, keysounds, mines, backgrounds and banners
 
-**Skins** can have 1 to 10 keys, in Etterna 4 or 7. For Malody you choose between version 4.3.7
-(`.msz`) and V (`.msp`, from 4 keys). The preview shows the stage to scale. For all games but Etterna,
-you can move and resize the judgements and the combo, set the hit position, the columns and the place of
-the stage, and choose the scroll direction and the hit sounds, as far as the game has them in its skins.
+**Skins:** notes, receptors, lighting, judgements, combo and hit sounds
 
-**Several files**, or a whole pack, become one `.zip`. Each of them can be edited first.
+**Batches:** convert many maps and skins at once
+
+**Keys:** 1K to 10K, in Etterna 4K to 8K for maps, and 4K and 7K for skins
+
+What a game does not have is left out. Nothing is uploaded: it all runs in your browser.
 
 ## Screenshots
 
