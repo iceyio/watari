@@ -352,13 +352,16 @@ for (const storage of ['the storage of the browser', 'memory'])
 		await expect(page.getByRole('heading', { name: '4 of 4 chosen' })).toBeVisible();
 		await expect(page.getByText('broken.osz')).toHaveCount(0);
 		await page.getByRole('radio', { name: /Etterna/ }).check();
+		await expect(
+			page.getByRole('checkbox', { name: /Etterna only has 4K to 8K maps/ })
+		).toBeDisabled();
+		await expect(page.getByRole('heading', { name: '3 of 4 chosen' })).toBeVisible();
 		await page.getByRole('checkbox', { name: /Song 1/ }).uncheck();
 		await page.getByRole('textbox', { name: 'Pack' }).fill('Mine');
 		const download = page.waitForEvent('download');
-		await page.getByRole('button', { name: 'Convert 3 to Etterna' }).click();
-		const outcome = page.getByRole('region', { name: '2 of 3 converted for Etterna' });
+		await page.getByRole('button', { name: 'Convert 2 to Etterna' }).click();
+		const outcome = page.getByRole('region', { name: '2 of 2 converted for Etterna' });
 		await expect(outcome).toBeFocused();
-		await expect(outcome.getByText('Etterna has no mode with 9 keys.')).toBeVisible();
 
 		const file = await download;
 		expect(file.suggestedFilename()).toBe('Watari for Etterna.zip');
@@ -380,7 +383,7 @@ for (const storage of ['the storage of the browser', 'memory'])
 		await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
 		await page.getByRole('checkbox', { name: /Song 0/ }).uncheck();
 		const second = page.waitForEvent('download');
-		await page.getByRole('button', { name: 'Convert 2 to Etterna' }).click();
+		await page.getByRole('button', { name: 'Convert 1 to Etterna' }).click();
 		expect(await names(await second)).toEqual([
 			'Songs/Mine/Watari - Mine/Watari - Mine.ssc',
 			'Songs/Mine/Watari - Mine/audio.mp3'
@@ -393,6 +396,24 @@ for (const storage of ['the storage of the browser', 'memory'])
 		await expect(page.getByRole('checkbox', { name: /Mine/ })).toBeDisabled();
 		await expect(page.getByText('No difficulty is chosen')).toBeVisible();
 	});
+
+test('what fails in a batch is listed after it', async ({ page }) => {
+	await page.addInitScript(() => {
+		const { postMessage } = Worker.prototype;
+		Worker.prototype.postMessage = function (data: { item?: { song?: number } }) {
+			if (data.item?.song === 1) data.item.song = 99;
+			postMessage.call(this, data);
+		};
+	});
+	await page.goto('/');
+	await choose(page, 'pack.zip', await pack(2));
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await page.getByRole('button', { name: 'Convert 2 to Etterna' }).click();
+	const outcome = page.getByRole('region', { name: '1 of 2 converted for Etterna' });
+	await expect(outcome.getByRole('listitem').filter({ hasText: 'Song 1' })).toContainText(
+		'This song is not open.'
+	);
+});
 
 test('the background and the banner can be chosen and removed', async ({ page }) => {
 	await page.goto('/');

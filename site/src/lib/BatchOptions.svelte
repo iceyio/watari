@@ -1,12 +1,13 @@
 <script lang="ts">
-	import type { Game } from '@watari/convert';
-	import { about, bytes, nameOf, refuses, type Entry } from './text.ts';
+	import type { Game, MalodyVersion } from '@watari/convert';
+	import { about, bytes, nameOf, problemOf, refuses, type Entry } from './text.ts';
 
 	interface Props {
 		entries: Entry[];
 		/** Which of the entries are chosen. */
 		picks: boolean[];
 		target: Game | undefined;
+		malody: MalodyVersion;
 		/** How many bytes the result can have, once that is known. */
 		space: number | undefined;
 		disabled: boolean;
@@ -14,15 +15,20 @@
 		onedit: (index: number) => void;
 	}
 
-	let { entries, picks = $bindable(), target, space, disabled, onchange, onedit }: Props = $props();
+	let {
+		entries,
+		picks = $bindable(),
+		target,
+		malody,
+		space,
+		disabled,
+		onchange,
+		onedit
+	}: Props = $props();
 
 	/** Why an entry cannot be converted now. */
 	const against = $derived(
-		entries.map((entry) => {
-			const refusal = target && refuses(entry, target);
-			if (refusal || entry.edit.picked.length > 0) return refusal ?? '';
-			return entry.song ? 'No difficulty is chosen' : 'No key count is chosen';
-		})
+		entries.map((entry) => (target ? problemOf(entry, target, malody) : ''))
 	);
 	const count = $derived(picks.filter((pick, i) => pick && !against[i]).length);
 	const size = $derived(
@@ -77,7 +83,7 @@
 						</small>
 					</span>
 				</label>
-				{#if !target || !refuses(entry, target)}
+				{#if !target || !refuses(entry, target, malody)}
 					<button id="edit-{i}" type="button" class="btn" onclick={() => onedit(i)}>
 						Edit<span class="sr-only"> {nameOf(entry)}</span>
 					</button>

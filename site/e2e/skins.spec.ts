@@ -322,6 +322,38 @@ test('several files have one version of Malody, if a skin is among them', async 
 	]);
 });
 
+test('a skin without a key count for the chosen version cannot be chosen', async ({ page }) => {
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	const file = async (name: string, files: Files) => ({
+		name,
+		mimeType: '',
+		buffer: Buffer.from(await (await zip(files)).arrayBuffer())
+	});
+	await page
+		.getByLabel('Map or skin files')
+		.setInputFiles([
+			await file('two.osk', { 'skin.ini': '[General]\nName: Two\n[Mania]\nKeys: 2\n' }),
+			await file('skin.osk', osuSkin)
+		]);
+	const two = page.getByRole('checkbox', { name: /Two/ });
+	const versions = page.getByRole('group', { name: 'Malody version' });
+	await page.getByRole('radio', { name: /Malody/ }).check();
+	await expect(page.getByRole('button', { name: 'Convert 2 to Malody' })).toBeEnabled();
+	await versions.getByRole('radio', { name: 'V (.msp)' }).check();
+	await expect(two).toBeDisabled();
+	await expect(page.getByText('Watari makes 4K to 10K skins for Malody V.')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Convert 1 to Malody' })).toBeEnabled();
+
+	// The version can still be changed if it refuses everything that is left.
+	await page.getByRole('checkbox', { name: /Sample/ }).uncheck();
+	await expect(page.getByRole('button', { name: 'Convert 0 to Malody' })).toBeDisabled();
+	await versions.getByRole('radio', { name: '4.3.7 (.msz)' }).check();
+	await expect(page.getByRole('button', { name: 'Convert 1 to Malody' })).toBeEnabled();
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await expect(two).toBeDisabled();
+});
+
 test('the sliders change the picture and the result, and go back', async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.goto('/');

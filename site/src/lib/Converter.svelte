@@ -4,7 +4,6 @@
 		InputError,
 		MAP_DEFAULTS,
 		MAP_KEYS,
-		skinKeys,
 		type Batch,
 		type Converted,
 		type Game,
@@ -27,7 +26,7 @@
 	import { filesOf } from './drop.ts';
 	import { SkinEdit, SongEdit } from './edits.svelte.ts';
 	import { games, malodySkins } from './games.ts';
-	import { about, nameOf, refuses, skinKeysOf, type Entry } from './text.ts';
+	import { about, nameOf, problemOf, refuses, skinKeysOf, type Entry } from './text.ts';
 	import { view } from './view.svelte.ts';
 
 	interface Props {
@@ -98,18 +97,13 @@
 		!skin ? games[game].output : game === 'malody' ? malodySkins[malody] : games[game].skin?.output;
 	const has = (keys: number) => !target || MAP_KEYS[target].includes(keys);
 	const chosenEntries = $derived(
-		entries.filter(
-			(entry, i) => picks[i] && !(target && refuses(entry, target)) && entry.edit.picked.length > 0
-		)
+		entries.filter((entry, i) => picks[i] && target && !problemOf(entry, target, malody))
 	);
-	const nothingPicked = $derived.by(() => {
-		if (several) return chosenEntries.length === 0;
-		if (entry?.skin)
-			return !entry.edit.picked.some(
-				({ keys }) => !target || skinKeys(target, malody).includes(keys)
-			);
-		return !entry?.edit.picked.some(({ chart }) => has(chart.keys));
-	});
+	const nothingPicked = $derived(chosenEntries.length === 0);
+	/** Also if the version that is chosen refuses all of them, as another one may not. */
+	const skinForMalody = $derived(
+		target === 'malody' && entries.some(({ skin, game }, i) => picks[i] && skin && game !== target)
+	);
 	const working = $derived(progress && chosenEntries[progress.done]);
 	/** What is missing before the conversion can start. */
 	const lacking = $derived.by(() => {
@@ -200,7 +194,8 @@
 			// The page of a conversion has its target. Elsewhere it is the first game that takes everything.
 			if (to && targets.includes(to)) chosen = to;
 			else if (!target)
-				chosen = targets.find((to) => entries.every((entry) => !refuses(entry, to))) ?? targets[0];
+				chosen =
+					targets.find((to) => entries.every((entry) => !refuses(entry, to, malody))) ?? targets[0];
 			client.room().then(
 				(bytes) => (space = bytes),
 				() => {}
@@ -567,7 +562,7 @@
 								<MapOptions {target} bind:settings />
 							</fieldset>
 						{/if}
-						{#if target === 'malody' && chosenEntries.some(({ skin }) => skin)}
+						{#if skinForMalody}
 							<MalodyOption
 								bind:version={malody}
 								disabled={status === 'converting'}
@@ -578,6 +573,7 @@
 							{entries}
 							bind:picks
 							{target}
+							{malody}
 							{space}
 							disabled={status === 'converting'}
 							onchange={forget}

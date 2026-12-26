@@ -1,4 +1,11 @@
-import type { Game, MalodyVersion, SkinInfo, Song } from '@watari/convert';
+import {
+	MAP_KEYS,
+	skinKeys,
+	type Game,
+	type MalodyVersion,
+	type SkinInfo,
+	type Song
+} from '@watari/convert';
 import type { SkinEdit, SongEdit } from './edits.svelte.ts';
 import { games } from './games.ts';
 
@@ -8,8 +15,26 @@ export type Entry =
 	| { song: undefined; skin: SkinInfo; game: Game; edit: SkinEdit };
 
 /** Why it cannot be converted for a game, whatever is chosen. Empty if it can. */
-export function refuses({ game }: Entry, target: Game): string {
-	return game === target ? `Is for ${games[game].name} already` : '';
+export function refuses({ song, skin, game }: Entry, target: Game, malody: MalodyVersion): string {
+	if (game === target) return `Is for ${games[game].name} already`;
+	const possible = song ? MAP_KEYS[target] : skinKeys(target, malody);
+	if ((song?.charts ?? skin?.layouts ?? []).some(({ keys }) => possible.includes(keys))) return '';
+	return song
+		? `${games[target].name} only has ${possible[0]}K to ${possible.at(-1)}K maps.`
+		: skinKeysOf(target, malody);
+}
+
+/** Why it cannot be converted with what is chosen now. Empty if it can. */
+export function problemOf(entry: Entry, target: Game, malody: MalodyVersion): string {
+	const refusal = refuses(entry, target, malody);
+	if (refusal) return refusal;
+	if (entry.song)
+		return entry.edit.picked.some(({ chart }) => MAP_KEYS[target].includes(chart.keys))
+			? ''
+			: 'No difficulty is chosen';
+	return entry.edit.picked.some(({ keys }) => skinKeys(target, malody).includes(keys))
+		? ''
+		: 'No key count is chosen';
 }
 
 /** Which key counts skins have in a game that does not take all of them. */
