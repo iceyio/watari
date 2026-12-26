@@ -5,7 +5,6 @@ import { Session } from '../src/session.ts';
 import { TUNABLE, type Tuning } from '../src/skin/model.ts';
 import { isArchive, listArchive } from '../src/archive.ts';
 import {
-	SKIN_KEYS,
 	skinKeys,
 	type ConvertRequest,
 	type Game,
@@ -220,21 +219,6 @@ describe.each(skinDirections)('a skin from $from to $name', ({ from, to, malody 
 	});
 });
 
-test('the report has the receptor size for Etterna, for every key count', async () => {
-	const session = new Session(new Converter(), new NodePainter());
-	const { skins } = await session.open([{ path: 'a.qs', file: await zip(quaverSkin) }]);
-	const { id, name, author, layouts } = skins[0]!;
-	const { report } = await session.convertSkin({
-		...{ skin: id, target: 'etterna', name, author, layouts, rhythm: 0 }
-	});
-	for (const keys of SKIN_KEYS.etterna) {
-		const line = report.find(
-			({ what, chart }) => what === 'Column width and hit position' && chart === keys
-		);
-		expect(line?.why).toMatch(/set the receptor size to [1-9]\d*%\./);
-	}
-});
-
 test('without a version a skin for Malody is an .msz for 4.3.7', async () => {
 	expect(skinKeys('malody')).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 	expect(skinKeys('malody', 'V')).toEqual([4, 5, 6, 7, 8, 9, 10]);
@@ -249,7 +233,7 @@ test('without a version a skin for Malody is an .msz for 4.3.7', async () => {
 		await session.convertSkin({ ...plain, malody: '4.3.7' })
 	];
 	expect(first.fileName).toBe('Sample skin.msz');
-	expect(second).toMatchObject({ fileName: first.fileName, report: first.report });
+	expect(second.fileName).toBe(first.fileName);
 	const files = await unzip(first.file);
 	expect([...files.keys()]).toContain('script-key-4K.mui');
 	expect(await unzip(second.file)).toEqual(files);

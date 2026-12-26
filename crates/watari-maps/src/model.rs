@@ -12,45 +12,6 @@ pub enum Game {
     Malody,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, PartialOrd, Ord)]
-#[serde(rename_all = "lowercase")]
-pub enum Level {
-    Converted,
-    Approximated,
-    Dropped,
-}
-
-/// One line of the report. `chart` is `None` when it is about the whole song.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Item {
-    pub level: Level,
-    pub what: String,
-    pub why: String,
-    pub chart: Option<usize>,
-}
-
-impl Item {
-    pub(crate) fn new(level: Level, what: impl Into<String>, why: impl Into<String>) -> Self {
-        Self {
-            level,
-            what: what.into(),
-            why: why.into(),
-            chart: None,
-        }
-    }
-}
-
-/// `3 mines`, `1 mine`.
-pub(crate) fn count(n: usize, singular: &str) -> String {
-    if n == 1 {
-        format!("1 {singular}")
-    } else {
-        format!("{n} {singular}s")
-    }
-}
-
-/// A chart in the neutral model: a ROX chart, whose title and artist are the ones in Latin
-/// letters if the source has both, and what a ROX chart has no place for.
 #[derive(Debug, Clone)]
 pub struct Map {
     pub game: Game,
@@ -63,8 +24,6 @@ pub struct Map {
     /// Whistle (2), finish (4) and clap (8) per note, by start time and column. osu! and Quaver
     /// use the same bits.
     pub hit_sounds: BTreeMap<(i64, u8), u8>,
-    /// What could not be read into the model, whatever the target.
-    pub losses: Vec<Item>,
 }
 
 /// What the page shows about a chart.

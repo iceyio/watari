@@ -2,7 +2,7 @@
 mod common;
 
 use common::*;
-use watari_maps::{Game, Level, Map, read, write};
+use watari_maps::{Game, Map, read, write};
 
 #[test]
 fn six_directions_in_every_key_count() {
@@ -65,27 +65,6 @@ fn six_directions_in_every_key_count() {
             }
         }
     }
-}
-
-#[test]
-fn what_a_game_lacks_is_reported() {
-    let map = one("x.ssc", &ssc(4, &song(4, true)));
-    let (_, result) = convert(&map, Game::Osu);
-    let has = |level: Level, what: &str| {
-        result
-            .report
-            .iter()
-            .any(|item| item.level == level && item.what == what)
-    };
-    assert!(has(Level::Dropped, "18 mines"), "{:?}", result.report);
-    assert!(has(Level::Approximated, "18 rolls"));
-    let (_, result) = convert(&map, Game::Quaver);
-    assert!(
-        !result
-            .report
-            .iter()
-            .any(|item| item.what.contains("mine") && item.level == Level::Dropped)
-    );
 }
 
 #[test]
@@ -174,29 +153,6 @@ fn osu_gets_the_chosen_judgement_settings() {
                 .text
                 .contains(&format!("HPDrainRate:{hp}\n"))
         );
-        let line = format!("Judgement settings: OD {od}, HP {hp}");
-        assert!(result.report.iter().any(|item| item.what == line));
-    }
-}
-
-#[test]
-fn notes_that_the_offset_moves_before_the_music_are_reported() {
-    let maps = [one("x.osu", &osu(4, &song(4, false)))];
-    let first = 1000;
-    assert!((notes(&maps[0])[0].0 - f64::from(first)).abs() < 1e-6);
-    for target in [Game::Quaver, Game::Etterna] {
-        let mut request = request(target, &maps);
-        let mut early = |offset_ms| {
-            request.offset_ms = offset_ms;
-            let report = write(&maps, &request).unwrap().report;
-            report
-                .into_iter()
-                .filter(|item| item.what.contains("before the music"))
-                .map(|item| item.what)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(early(-first).len(), 0);
-        assert_eq!(early(-first - 1), ["1 note before the music"]);
     }
 }
 
@@ -258,18 +214,13 @@ fn unsnapped_charts_stay_within_the_limit() {
 }
 
 #[test]
-fn notes_that_fall_onto_each_other_are_reported() {
+fn notes_that_fall_onto_each_other_are_merged() {
     // Rows of a BPM so high that they all get the same millisecond. The mine is no such note.
     let text = "#TITLE:a;#BPMS:0=150,4=9999999,6=150;#NOTES:dance-single:::1::\n1000\n0100\n0010\n0001\n,\n1000\n1000\n0100\n0M00\n0001\n0001\n1000\n0100;";
     let map = one("x.sm", text);
     for (target, left) in [(Game::Osu, 10), (Game::Quaver, 11), (Game::Malody, 10)] {
         let maps = [map.clone()];
         let result = write(&maps, &request(target, &maps)).unwrap();
-        let said = |what: &str| {
-            let mut items = result.report.iter();
-            items.any(|item| item.what == what && item.why.starts_with("On top of another"))
-        };
-        assert!(said("1 note"), "{:?}", result.report);
         let text = &result.files[0].text;
         let written = match target {
             Game::Osu => text
@@ -361,16 +312,11 @@ fn an_etterna_preview_has_a_length() {
 }
 
 #[test]
-fn etterna_says_which_game_type_and_refuses_the_rest() {
-    for (keys, game) in [(5, "pump"), (6, "solo"), (7, "kb7")] {
+fn etterna_writes_supported_game_types_and_refuses_the_rest() {
+    for (keys, step_type) in [(5, "pump-single"), (6, "dance-solo"), (7, "kb7-single")] {
         let map = one("x.osu", &osu(keys, &song(keys, false)));
         let (_, result) = convert(&map, Game::Etterna);
-        let item = result
-            .report
-            .iter()
-            .find(|item| item.what == format!("{keys}K in Etterna"))
-            .unwrap();
-        assert!(item.why.contains(&format!("\"{game}\"")), "{}", item.why);
+        assert!(result.files[0].text.contains(step_type));
     }
     let maps = [one("x.osu", &osu(9, &song(9, false)))];
     let error = write(&maps, &request(Game::Etterna, &maps)).unwrap_err();
@@ -378,30 +324,10 @@ fn etterna_says_which_game_type_and_refuses_the_rest() {
 }
 
 #[test]
-fn etterna_reports_differing_banners() {
-    let mut first = one("a.qua", &qua(4, &song(4, false)));
-    let mut second = one("b.qua", &qua(4, &song(4, false)));
-    first.banner = Some("bn1.jpg".into());
-    second.banner = Some("bn2.jpg".into());
-    let maps = [first, second];
-    let mut req = request(Game::Etterna, &maps);
-    req.charts[0].banner = Some("bn1.jpg".into());
-    req.charts[1].banner = Some("bn2.jpg".into());
-    let result = write(&maps, &req).unwrap();
-    assert!(
-        result
-            .report
-            .iter()
-            .any(|item| item.level == Level::Dropped && item.what == "Banner of this difficulty")
-    );
-}
-
-#[test]
-fn a_scratch_lane_becomes_a_column_and_is_reported() {
+fn a_scratch_lane_becomes_a_column() {
     let text = qua(7, &song(8, false)).replace("Mode: Keys7", "Mode: Keys7\nHasScratchKey: true");
     let map = one("x.qua", &text);
-    let (osu, result) = convert(&map, Game::Osu);
+    let (osu, _) = convert(&map, Game::Osu);
     assert_eq!(osu.chart.key_count, 8);
     assert_eq!(notes(&osu), notes(&map));
-    assert!(result.report.iter().any(|item| item.what == "Scratch lane"));
 }

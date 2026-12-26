@@ -31,12 +31,11 @@ describe('places and sizes', () => {
 		expect(await point('a\nsize=60', 'a', 'size')).toEqual([64, 64]);
 	});
 
-	test('what is no number is not given, and is reported', async () => {
-		const { nodes, problems } = await parse('a\npos=foo,1\nsize=1,1');
+	test('what is no number is not given', async () => {
+		const { nodes } = await parse('a\npos=foo,1\nsize=1,1');
 		expect(nodes.get('a')!.point('pos')).toBeUndefined();
 		expect(nodes.get('a')!.point('size')).toBeDefined();
 		expect(nodes.get('a')!.point('size2')).toBeUndefined();
-		expect(problems).toHaveLength(1);
 	});
 
 	test('steps from node to node', async () => {
@@ -118,10 +117,8 @@ describe('directives', () => {
 			'a/b.mui': '@include main.mui'
 		});
 		expect([...loop.nodes.keys()]).toEqual(['a', 'c']);
-		expect(loop.problems).toHaveLength(1);
 		const outside = await parse('@include ../../x.mui\na\n@include none.mui');
 		expect(outside.nodes.has('a')).toBe(true);
-		expect(outside.problems).toHaveLength(2);
 	});
 
 	test('atlases, sounds, tilt, author and version', async () => {
@@ -133,20 +130,16 @@ describe('directives', () => {
 		expect((await parse('@angle 45\n@apply 3d')).tilt).toBe(45);
 		const newer = await parse('@version 4.0.0\na\n@version 9.0\nb');
 		expect([...newer.nodes.keys()]).toEqual(['a']);
-		expect(newer.problems).toHaveLength(1);
 	});
 });
 
 test('limits', async () => {
 	const wide = await parse('a\nnote-[1-999999]\nb');
 	expect([...wide.nodes.keys()]).toEqual(['a', 'b']);
-	expect(wide.problems).toHaveLength(1);
 	const many = await parse(Array.from({ length: 10_000 }, (_, i) => `n${i}`).join('\n'));
 	expect(many.nodes.size).toBe(6000);
-	expect(many.problems).toHaveLength(1);
 	const long = await parse(`a-[1-1000]\n${'pos=1,1\n'.repeat(300)}b`);
 	expect(long.nodes.has('b')).toBe(false);
-	expect(long.problems).toHaveLength(1);
 	const deep = await parse(`a\npos=${'('.repeat(5000)}1,1`);
 	expect(deep.nodes.get('a')!.point('pos')).toBeUndefined();
 });
@@ -168,7 +161,6 @@ test('lines made to be slow are read at once', async () => {
 test('the length of a script counts each time it is included', async () => {
 	const files = { 'a/main.mui': '@include b.mui\n'.repeat(50_000), 'a/b.mui': 'x'.repeat(1e6) };
 	const start = performance.now();
-	const { problems } = await parse(files);
-	expect(problems).toContain('The script is too long, so only its start is read.');
+	await parse(files);
 	expect(performance.now() - start).toBeLessThan(2000);
 });

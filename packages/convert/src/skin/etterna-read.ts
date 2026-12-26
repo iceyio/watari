@@ -1,6 +1,6 @@
 import { TooLarge, type Source } from '../archive.ts';
 import { InputError } from '../types.ts';
-import { Folder, MOST_FRAMES, Report, reportUnused } from './folder.ts';
+import { Folder, MOST_FRAMES } from './folder.ts';
 import { drawn, type Layer } from './image.ts';
 import { number, Section } from './ini.ts';
 import {
@@ -323,34 +323,27 @@ const TOO_MUCH = 'The scripts of this noteskin take too much work to read.';
 const node = (): Node => ({ frames: null, commands: new Map(), kids: [], turn: 0 });
 
 class Noteskin {
-	readonly report: Report;
 	#mode: Mode;
 	/** Any column, for what is the same in all of them. */
 	#some: string;
 	#chain: Folder[];
 	#metrics: Map<string, Section>[];
 	#rules: Rules;
-	/** Files that could only be read in part. */
-	readonly unsure = new Set<string>();
-	readonly missing = new Set<string>();
 	/** The skin is for another game. */
 	other = false;
 	/** The note value scripts are asked about. Some have a file for each. */
 	colour: (typeof RHYTHMS)[number] = '4th';
 	/** A script asked for the note value. */
 	byColour = false;
-	/** Some commands move, blink or glow. */
-	moves = false;
 	/** Some parts are drawn in 3D. */
 	models = false;
 	#work = 0;
 
-	constructor(mode: Mode, chain: Folder[], metrics: Map<string, Section>[], report: Report) {
+	constructor(mode: Mode, chain: Folder[], metrics: Map<string, Section>[]) {
 		this.#mode = mode;
 		this.#some = mode.buttons[1] ?? '';
 		this.#chain = chain;
 		this.#metrics = metrics;
-		this.report = report;
 		this.#rules = noRules();
 	}
 
@@ -411,18 +404,17 @@ class Noteskin {
 				}
 			},
 			metric: (group, key) => this.metric(group, key),
-			unsure: () => file && this.unsure.add(file),
+			unsure: () => {},
 			spend: (work) => this.#spend(work)
 		};
 	}
 
-	#read(file: string, text: string, button: string, element: string, argument?: Value) {
+	#read(_file: string, text: string, button: string, element: string, argument?: Value) {
 		try {
-			return readLua(text, this.#host(file, button, element), argument);
+			return readLua(text, this.#host(_file, button, element), argument);
 		} catch (error) {
 			// Nesting without end runs out of stack.
 			if (!(error instanceof LuaError || error instanceof RangeError)) throw error;
-			this.unsure.add(file);
 			return null;
 		}
 	}
@@ -492,10 +484,7 @@ class Noteskin {
 	): Promise<Node> {
 		this.#spend(1);
 		const { folder, path } = place;
-		if (depth > 12) {
-			this.unsure.add(path);
-			return node();
-		}
+		if (depth > 12) return node();
 		if (IMAGES.some((extension) => path.endsWith(extension))) {
 			const frames = await this.#frames(place, null, element);
 			return { ...node(), frames };
@@ -503,12 +492,10 @@ class Noteskin {
 		const text = (await folder.text(path)) ?? '';
 		if (path.endsWith('.redir')) {
 			const target = this.#find(text.trim(), [...IMAGES, '.lua', '.redir']);
-			if (!target) this.missing.add(text.trim().slice(0, 80));
 			return target ? this.#open(target, button, element, argument, depth + 1) : node();
 		}
 		const read = this.#read(path, text, button, element, argument);
 		if (!read) return node();
-		if (!(read.value instanceof Table)) this.unsure.add(path);
 		return this.#build(read.value, place, button, element, depth);
 	}
 
@@ -539,8 +526,6 @@ class Noteskin {
 							? this.#find(path, [...IMAGES, '.lua', '.redir'], place)
 							: null;
 				if (file) found = await this.#open(file, button, element, argument, depth + 1);
-				else if (path === UNKNOWN) this.unsure.add(place.path);
-				else if (typeof path === 'string') this.missing.add(path.slice(0, 80));
 			}
 			result = found ?? result;
 		} else if (actor === 'Sprite') {
@@ -553,13 +538,7 @@ class Noteskin {
 						: null;
 			if (file && IMAGES.some((extension) => file.path.endsWith(extension)))
 				result.frames = await this.#frames(file, order(value), element);
-			else if (typeof texture === 'string') this.missing.add(texture.slice(0, 80));
-			else if (texture instanceof SkinPath)
-				this.missing.add(`${texture.button} ${texture.element}`.trim().slice(0, 80));
-			else this.unsure.add(place.path);
 		} else if (actor === 'Model') this.models = true;
-		else if (actor !== null && !['Actor', 'ActorFrame'].includes(actor))
-			this.unsure.add(place.path);
 		for (const [key, entry] of entries) {
 			if (typeof key === 'number')
 				result.kids.push(await this.#build(entry, place, button, element, depth + 1));
@@ -595,13 +574,6 @@ class Noteskin {
 			Math.max(1, number(this.metric('NoteDisplay', `${part}NoteColorCount`)) ?? 8)
 		);
 		const byBeat = this.metric('NoteDisplay', `${part}NoteColorType`)?.toLowerCase() === 'progress';
-		if (byBeat && (stepX !== 0 || stepY !== 0))
-			this.report.add(
-				'approximated',
-				'Note colours',
-				'The skin colours notes by their place in the beat. The other games cannot, so all notes get the first colour.',
-				this.#mode.keys
-			);
 		// The steps are parts of the texture, whose sides are the next powers of two unless stretched.
 		const [wide, high] = [sheet.width, sheet.height].map((side) =>
 			path.includes('stretch') ? side : 2 ** Math.ceil(Math.log2(side))
@@ -683,7 +655,7 @@ class Noteskin {
 		for (const { method, args } of callsOf(script, host)) {
 			if (method === 'playcommand' || method === 'queuecommand') {
 				if (typeof args[0] === 'string') this.#play(node, args[0].toLowerCase(), pose, depth + 1);
-			} else if (!pose.apply(method, args)) this.moves = true;
+			} else pose.apply(method, args);
 		}
 	}
 }
@@ -857,7 +829,7 @@ function compose(name: string, list: Shown[], half: number, rhythm = 0): Art {
 }
 
 /** The skin a noteskin falls back to, with what stands in when it is not in the archive. */
-async function chainOf(mode: Mode, sources: Source[], root: string, report: Report) {
+async function chainOf(mode: Mode, sources: Source[], root: string) {
 	const { known: skins, metrics: base } = baseOf(mode);
 	const slash = root.lastIndexOf('/');
 	const parent = root.slice(0, slash + 1);
@@ -868,7 +840,7 @@ async function chainOf(mode: Mode, sources: Source[], root: string, report: Repo
 	let onDefault = false;
 	let name = root.slice(slash + 1);
 	for (let depth = 0; depth < 20; depth++) {
-		let folder = new Folder(sources, `${parent}${name}`, depth === 0 ? report : new Report());
+		let folder = new Folder(sources, `${parent}${name}`);
 		const known = name.toLowerCase();
 		const files = Object.hasOwn(skins, known) && skins[known];
 		if (depth > 0 && folder.paths().length === 0 && files) {
@@ -878,7 +850,7 @@ async function chainOf(mode: Mode, sources: Source[], root: string, report: Repo
 				size: text.length,
 				read: async () => new Blob([text])
 			}));
-			folder = new Folder(own, '', new Report());
+			folder = new Folder(own, '');
 		}
 		const text = await folder.text('metrics.ini');
 		if (depth > 0 && folder.paths().length === 0) {
@@ -905,11 +877,7 @@ async function chainOf(mode: Mode, sources: Source[], root: string, report: Repo
  * Reads a noteskin for the game types it is for. Its folder says which one, and without that what is
  * in it. Says why if there is no picture of a note that Watari can find.
  */
-export async function readEtterna(
-	sources: Source[],
-	root: string,
-	report: Report
-): Promise<Skin | string> {
+export async function readEtterna(sources: Source[], root: string): Promise<Skin | string> {
 	const folder = /(?:^|\/)(dance|kb7|pump|beat|popn|solo)\/[^/]*$/i.exec(root)?.[1]?.toLowerCase();
 	const modes = ETTERNA_MODES.filter((mode) => mode.folder === (folder ?? mode.folder));
 	if (modes.length === 0)
@@ -918,18 +886,14 @@ export async function readEtterna(
 	let problem = '';
 	for (const mode of modes) {
 		if (!folder && mode.keys !== 4 && !(await namesKeys(sources, root))) continue;
-		const own = new Report();
-		const layout = await readMode(mode, sources, root, own).catch((error: unknown) => {
+		const layout = await readMode(mode, sources, root).catch((error: unknown) => {
 			if (error instanceof TooLarge) throw error;
 			// Commands that nest without end run out of stack.
 			if (error instanceof InputError || error instanceof RangeError) return TOO_MUCH;
 			throw error;
 		});
 		if (typeof layout === 'string') problem = layout;
-		else {
-			layouts.push(layout);
-			for (const { level, what, why, chart } of own.items) report.add(level, what, why, chart);
-		}
+		else layouts.push(layout);
 	}
 	if (layouts.length === 0) return problem;
 	return {
@@ -948,24 +912,19 @@ export async function readEtterna(
 
 /** Whether a noteskin has anything for the columns of 7K. */
 async function namesKeys(sources: Source[], root: string): Promise<boolean> {
-	const folder = new Folder(sources, root, new Report());
+	const folder = new Folder(sources, root);
 	if (folder.paths().some((path) => /^_?key\d? /.test(path))) return true;
 	const text = await folder.text('noteskin.lua');
 	return /\bkey1\b/i.test(text ?? '');
 }
 
-async function readMode(
-	mode: Mode,
-	sources: Source[],
-	root: string,
-	report: Report
-): Promise<Layout | string> {
+async function readMode(mode: Mode, sources: Source[], root: string): Promise<Layout | string> {
 	const { keys, buttons } = mode;
-	const { chain, metrics, onDefault, lacking } = await chainOf(mode, sources, root, report);
+	const { chain, metrics, onDefault, lacking } = await chainOf(mode, sources, root);
 	const [own] = chain;
 	const nothing = `Watari found no ${keys}K notes in this noteskin. Its script may be of a kind Watari cannot read.`;
 	if (!own) return nothing;
-	const skin = new Noteskin(mode, chain, metrics, report);
+	const skin = new Noteskin(mode, chain, metrics);
 	await skin.rules(onDefault);
 	if (skin.other)
 		return 'This noteskin is of a kind that only StepMania 5.1 had. Etterna cannot load it either.';
@@ -978,12 +937,6 @@ async function readMode(
 		turn: number,
 		shape: 'fill' | 'bar' | 'arrow'
 	): Art => {
-		report.add(
-			'approximated',
-			what,
-			'The skin has no picture for some columns, or has them drawn by a script. Etterna would use its own there, which may not be copied, so Watari drew a plain one.',
-			keys
-		);
 		const grey = [225, 230, 235, shape === 'fill' ? 160 : 255] as const;
 		return { ...drawn(what, shape, grey, 256, Math.round(256 * height)), turn };
 	};
@@ -1032,7 +985,6 @@ async function readMode(
 	};
 
 	let found = 0;
-	let stage = false;
 	for (const button of buttons) {
 		const angle = ANGLES[button];
 		const plain = (what: string) =>
@@ -1053,13 +1005,6 @@ async function readMode(
 			flips ? list.map((shown) => ({ ...shown, flip: !shown.flip })) : list;
 		skin.byColour = false;
 		const bodyList = over((await parts('Hold Body Inactive')) ?? []).slice(0, 1);
-		if (skin.byColour)
-			report.add(
-				'approximated',
-				'Colours of holds',
-				'The skin has a body for every note value. The other games have one, so all holds get that of the 4th.',
-				keys
-			);
 		const body = bodyList[0]
 			? strip(`${button} Hold Body`, bodyList, bodyList[0].height / 2)
 			: still(plainArt('Hold bodies', 0.4, 0, 'fill'));
@@ -1072,22 +1017,13 @@ async function readMode(
 			...cap.slice(0, 1).map((shown) => ({ ...shown, y: -(offset + shown.height / 2) })),
 			...((await parts('Hold Tail Inactive')) ?? [])
 		].filter(({ frame }) => frame.width > 2 && frame.height > 2);
-		if (ends.length > 0 && offset !== 0)
-			report.add(
-				'approximated',
-				'Ends of holds',
-				`The skin ends the body ${Math.abs(offset)} ${offset < 0 ? 'before' : 'after'} the hold. The body cannot be cut there in the other games.`,
-				keys
-			);
 
 		const actor = await skin.element(button, 'Receptor');
 		const inside = (list: Shown[]) =>
-			list.filter((shown) => {
+			list.filter(
 				// Pictures of the whole stage hang on the receptor of one column.
-				const fits = Math.abs(shown.x) <= ETTERNA_COLUMN / 2 && shown.width <= ETTERNA_COLUMN * 1.5;
-				if (!fits) stage = true;
-				return fits;
-			});
+				(shown) => Math.abs(shown.x) <= ETTERNA_COLUMN / 2 && shown.width <= ETTERNA_COLUMN * 1.5
+			);
 		const idle = inside(actor ? skin.shown(actor, STAND) : []);
 		const held = inside(actor ? skin.shown(actor, [...STAND, 'press']) : []);
 		const placed = (name: string, list: Shown[]) => {
@@ -1134,7 +1070,7 @@ async function readMode(
 	}
 
 	/** Lighting is one picture for all columns in the other games. */
-	const lighting = async (elements: string[], what: string): Promise<[Strip, number] | null> => {
+	const lighting = async (elements: string[]): Promise<[Strip, number] | null> => {
 		for (const element of elements) {
 			const each = [];
 			for (const button of buttons) {
@@ -1143,15 +1079,7 @@ async function readMode(
 			}
 			const [shown] = each[0] ?? [];
 			if (!shown) continue;
-			if (each.some((list) => (list[0]?.turn ?? 0) % 360 !== shown.turn % 360)) {
-				report.add(
-					'dropped',
-					what,
-					'The skin turns it for every column. The other games have one picture for all of them.',
-					keys
-				);
-				return null;
-			}
+			if (each.some((list) => (list[0]?.turn ?? 0) % 360 !== shown.turn % 360)) return null;
 			const { frame, frames, turn, flip } = shown;
 			return [
 				{
@@ -1163,67 +1091,12 @@ async function readMode(
 		}
 		return null;
 	};
-	const tap = await lighting(['Tap Explosion Bright', 'Tap Explosion Dim'], 'Hit lighting');
-	const hold = await lighting(['Hold Explosion'], 'Hold lighting');
+	const tap = await lighting(['Tap Explosion Bright', 'Tap Explosion Dim']);
+	const hold = await lighting(['Hold Explosion']);
 	for (const column of columns) {
 		column.tapScale = tap?.[1] ?? column.tapScale;
 		column.holdScale = hold?.[1] ?? column.holdScale;
 	}
-
-	if (stage)
-		report.add(
-			'dropped',
-			'Pictures of the stage',
-			'The skin draws them with the script of a receptor. Only what is inside of the columns is read.',
-			keys
-		);
-	if (skin.models)
-		report.add(
-			'dropped',
-			'3D models',
-			'Some parts of the skin are models. Watari converts pictures only.',
-			keys
-		);
-	if (skin.moves)
-		report.add(
-			'dropped',
-			'Movement and glow',
-			'Scripts of the skin animate the pictures. The other games show them as they are at rest.',
-			keys
-		);
-	if (skin.unsure.size > 0)
-		report.add(
-			'approximated',
-			'Scripts',
-			`Watari reads scripts as text and never runs them. Parts of these could not be read, so compare the result with the original: ${some(skin.unsure)}.`,
-			keys
-		);
-	if (skin.missing.size > 0)
-		report.add(
-			'dropped',
-			'Missing files',
-			`The skin names files it does not have: ${some(skin.missing)}.`,
-			keys
-		);
-	if (lacking.length > 0)
-		report.add(
-			'approximated',
-			'Fallback noteskin',
-			`This skin builds on ${lacking.join(' and ')}, but the archive does not have ${lacking.length > 1 ? 'them' : 'it'}. Put all folders into one archive for a better result.`,
-			keys
-		);
-	report.add(
-		'approximated',
-		'Layout',
-		'Column width, hit position, judgements and combo belong to the theme and the settings of the player in Etterna. The sliders start at the full size of Etterna.',
-		keys
-	);
-	reportUnused(own, report, [
-		[/roll/, 'Rolls', 'The other games have no rolls.'],
-		[/mine/, 'Mines', 'Watari does not convert the look of mines.'],
-		[/noteskin\.lua|metrics\.ini/, 'Settings', 'They could not be read.'],
-		[/\.(lua|redir)$/, 'Other scripts', 'They are for parts that the other games do not have.']
-	]);
 
 	const noteHeight =
 		(columns[0]?.note[0].frames[0].height ?? 1) / (columns[0]?.note[0].frames[0].width ?? 1);
@@ -1255,6 +1128,3 @@ async function readMode(
 		glow: { x: 0, y: RECEPTOR_Y - hitY }
 	};
 }
-
-const some = (names: Set<string>): string =>
-	[...names].slice(0, 4).join(', ') + (names.size > 4 ? ` and ${names.size - 4} more` : '');

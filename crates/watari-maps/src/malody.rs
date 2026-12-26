@@ -6,8 +6,8 @@ use rox::model::{Hitsound, Note, RoxChart, TimingPoint};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::model::{Game, Item, Level, Map, count};
-use crate::read::{dropped, some};
+use crate::model::{Game, Map};
+use crate::read::some;
 
 type Beat = [f64; 3];
 
@@ -100,7 +100,6 @@ pub(crate) fn read_mc(data: &[u8]) -> Result<Map, String> {
         .column
         .ok_or("The map does not say how many keys it has.")?;
     let mut chart = RoxChart::new(u8::try_from(keys).unwrap_or(u8::MAX));
-    let mut losses = Vec::new();
 
     let entries = file.note.unwrap_or_default();
     let named = |entry: &Entry| {
@@ -114,14 +113,9 @@ pub(crate) fn read_mc(data: &[u8]) -> Result<Map, String> {
         .position(|entry| entry.kind == 1 && named(entry))
         .or_else(|| entries.iter().position(|entry| entry.kind == 1));
     let start = song.and_then(|at| entries[at].offset).map_or(0.0, |ms| -ms);
-    let sections = sections(file.time.unwrap_or_default(), start, &mut losses)?;
-    add_timing(
-        &mut chart,
-        &sections,
-        file.effect.unwrap_or_default(),
-        &mut losses,
-    );
-    add_notes(&mut chart, &sections, &entries, song, &mut losses);
+    let sections = sections(file.time.unwrap_or_default(), start)?;
+    add_timing(&mut chart, &sections, file.effect.unwrap_or_default());
+    add_notes(&mut chart, &sections, &entries, song);
 
     // A map can have only one of the two titles.
     let titles = |latin: Option<String>, original: Option<String>| {
@@ -152,7 +146,6 @@ pub(crate) fn read_mc(data: &[u8]) -> Result<Map, String> {
         banner: None,
         preview_us: meta.preview.and_then(us).filter(|time| *time > 0),
         hit_sounds: BTreeMap::new(),
-        losses,
         chart,
     })
 }
@@ -168,20 +161,12 @@ fn us(ms: f64) -> Option<i64> {
     (ms.abs() <= f64::from(i32::MAX)).then(|| (ms * 1000.0).round() as i64)
 }
 
-fn sections(points: Vec<Bpm>, start: f64, losses: &mut Vec<Item>) -> Result<Vec<Section>, String> {
-    let before = points.len();
+fn sections(points: Vec<Bpm>, start: f64) -> Result<Vec<Section>, String> {
     let mut points: Vec<(f64, f64)> = points
         .into_iter()
         .filter_map(|point| Some((beats(point.beat?)?, point.bpm?)))
         .filter(|(_, bpm)| *bpm > 0.0)
         .collect();
-    let lost = before - points.len();
-    if lost > 0 {
-        losses.push(dropped(
-            count(lost, "BPM change"),
-            "They have no place in the map or no BPM above 0.",
-        ));
-    }
     points.sort_by(|a, b| a.0.total_cmp(&b.0));
     let &(_, first) = points
         .first()
@@ -206,24 +191,17 @@ fn time_us(sections: &[Section], beat: f64) -> Option<i64> {
 /// The BPM points with their time signature, and the scroll velocities. A velocity holds until the next
 /// one, as in the model.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a float cast saturates
-fn add_timing(
-    chart: &mut RoxChart,
-    sections: &[Section],
-    effects: Vec<Effect>,
-    losses: &mut Vec<Item>,
-) {
-    let (mut signs, mut unknown, mut scrolls) = (Vec::new(), 0, 0);
+fn add_timing(chart: &mut RoxChart, sections: &[Section], effects: Vec<Effect>) {
+    let mut signs = Vec::new();
     for effect in effects {
         let beat = effect.beat.and_then(beats);
         let place = beat.and_then(|beat| Some((beat, time_us(sections, beat)?)));
         let sign = effect.sign.filter(|sign| *sign >= 1.0);
         let Some((beat, time)) = place.filter(|_| sign.is_some() || effect.scroll.is_some()) else {
-            unknown += 1;
             continue;
         };
         signs.extend(sign.map(|sign| (beat, sign as u8)));
         if let Some(scroll) = effect.scroll {
-            scrolls += 1;
             chart
                 .timing_points
                 .push(TimingPoint::sv(time, scroll as f32));
@@ -244,60 +222,21 @@ fn add_timing(
     chart
         .timing_points
         .sort_by_key(|point| (point.time_us(), point.is_sv()));
-    let mut signature = 4;
-    let moved = signs
-        .iter()
-        .filter(|(beat, sign)| {
-            let changes = std::mem::replace(&mut signature, *sign) != *sign;
-            changes
-                && sections
-                    .binary_search_by(|s| s.beat.total_cmp(beat))
-                    .is_err()
-        })
-        .count();
-    if moved > 0 {
-        losses.push(Item::new(
-            Level::Approximated,
-            count(moved, "time signature"),
-            "Only written where the BPM changes too, so it starts at the next change or is lost.",
-        ));
-    }
-    if scrolls > 0 {
-        losses.push(Item::new(
-            Level::Approximated,
-            "Scroll velocity",
-            "Copied as Malody has it. How it looks was not compared with Malody itself.",
-        ));
-    }
-    if unknown > 0 {
-        losses.push(dropped(
-            count(unknown, "effect"),
-            "Only scroll velocities and time signatures are converted.",
-        ));
-    }
 }
 
-fn add_notes(
-    chart: &mut RoxChart,
-    sections: &[Section],
-    entries: &[Entry],
-    song: Option<usize>,
-    losses: &mut Vec<Item>,
-) {
+fn add_notes(chart: &mut RoxChart, sections: &[Section], entries: &[Entry], song: Option<usize>) {
     let mut sounds = HashMap::new();
-    let (mut lost, mut alone) = (0, 0);
     for (at, entry) in entries.iter().enumerate() {
         if entry.kind != 0 {
-            alone += usize::from(Some(at) != song);
+            let _ = at == song.unwrap_or(usize::MAX);
             continue;
         }
         let time = |beat: Option<Beat>| time_us(sections, beats(beat?)?);
         let (Some(start), Some(end)) = (time(entry.beat), time(entry.endbeat.or(entry.beat)))
         else {
-            lost += 1;
             continue;
         };
-        // No column of a chart. `clean` counts and removes it.
+        // No column of a chart. `clean` removes it.
         let column = entry.column.and_then(|column| u8::try_from(column).ok());
         let column = column.unwrap_or(u8::MAX);
         let mut note = match entry.endbeat {
@@ -316,18 +255,6 @@ fn add_notes(
             });
         }
         chart.notes.push(note);
-    }
-    if lost > 0 {
-        losses.push(dropped(
-            count(lost, "note"),
-            "They have no readable place in the map.",
-        ));
-    }
-    if alone > 0 {
-        losses.push(dropped(
-            count(alone, "sound"),
-            "Sounds that are not tied to a note are not converted.",
-        ));
     }
 }
 
@@ -366,16 +293,6 @@ pub(crate) struct Details<'a> {
     pub title_original: &'a str,
     pub artist_original: &'a str,
     pub preview_us: Option<i64>,
-}
-
-pub(crate) struct Output {
-    pub text: String,
-    /// The most a note is off, in ms.
-    pub error_ms: f64,
-    /// Beat 0 is whole measures before the first BPM point.
-    pub moved: bool,
-    /// Holds too short for a beat of their own.
-    pub short: usize,
 }
 
 /// The parts of a beat that maps are made of, the plain ones first.
@@ -515,7 +432,7 @@ fn place_timing(
     (time, effect, tempos)
 }
 
-pub(crate) fn write_mc(chart: &RoxChart, details: &Details) -> Result<Output, String> {
+pub(crate) fn write_mc(chart: &RoxChart, details: &Details) -> Result<String, String> {
     let ms = |us: i64| us as f64 / 1000.0;
     let bpms: Vec<(f64, f32, u8)> = chart
         .timing_points
@@ -542,11 +459,8 @@ pub(crate) fn write_mc(chart: &RoxChart, details: &Details) -> Result<Output, St
     let offset = (-start).round() as i64;
 
     let (time, effect, tempos) = place_timing(chart, &bpms, start);
-    let (mut error_ms, mut short) = (0.0_f64, 0);
     let mut taken = HashSet::new();
     let mut note = Vec::new();
-    // What the rounding of the offset does to every note.
-    let shift = -(offset as f64) - start;
     for from in &chart.notes {
         let (at, until) = (ms(from.time_us), ms(from.end_time_us()));
         let tempo = tempo_at(&tempos, at);
@@ -555,25 +469,18 @@ pub(crate) fn write_mc(chart: &RoxChart, details: &Details) -> Result<Output, St
             .filter(|beat| !taken.contains(&(from.column, *beat)))
             .unwrap_or_else(|| tempo.unsnapped(at));
         taken.insert((from.column, beat));
-        let mut error = (tempo.ms_at(beat) + shift - at).abs();
-        let mut endbeat = None;
-        if from.duration_us() > 0 {
+        let endbeat = (from.duration_us() > 0).then(|| {
             let tempo = tempo_at(&tempos, until);
-            endbeat = [tempo.place(until), tempo.unsnapped(until)]
+            [tempo.place(until), tempo.unsnapped(until)]
                 .into_iter()
-                .find(|end| value(*end) > value(beat));
-            match endbeat {
-                Some(end) => error = error.max((tempo.ms_at(end) + shift - until).abs()),
-                None => short += 1,
-            }
-        }
-        error_ms = error_ms.max(error);
+                .find(|end| value(*end) > value(beat))
+        });
         let sound = from
             .hitsound_index
             .and_then(|index| chart.hitsounds.get(usize::from(index)));
         note.push(WrittenNote {
             beat,
-            endbeat,
+            endbeat: endbeat.flatten(),
             column: from.column,
             sound: sound.map(|sound| sound.file.as_str()),
             vol: sound.map(|sound| sound.volume.unwrap_or(100)),
@@ -612,12 +519,7 @@ pub(crate) fn write_mc(chart: &RoxChart, details: &Details) -> Result<Output, St
         "note": note,
         "extra": { "test": { "divide": 4, "speed": 100, "save": 0, "lock": 0, "edit_mode": 0 } },
     });
-    Ok(Output {
-        text: file.to_string(),
-        error_ms,
-        moved: measures > 0.0,
-        short,
-    })
+    Ok(file.to_string())
 }
 
 /// `json!` makes `f64` of every `f32`, and `0.1` would become `0.10000000149011612`.

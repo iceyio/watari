@@ -3,7 +3,7 @@ import { decodeChinese } from '../archive.ts';
 import { nameOf } from '../paths.ts';
 import { InputError } from '../types.ts';
 import { parsePlist, type Frame } from './atlas.ts';
-import { MOST_FRAMES, reportUnused, type Folder, type Report } from './folder.ts';
+import { MOST_FRAMES, type Folder } from './folder.ts';
 import { checkSize, drawn, stretched, type Layer } from './image.ts';
 import { plain } from './ini.ts';
 import {
@@ -29,7 +29,6 @@ import {
 	SCREEN_WIDTH,
 	stageWidth,
 	type Art,
-	type Colour,
 	type Column,
 	type Digits,
 	type Layout,
@@ -59,7 +58,6 @@ export function malodyScripts(folder: Folder): Map<number, string> {
 
 export async function readMalody(
 	folder: Folder,
-	report: Report,
 	keyCounts: Some<number>
 ): Promise<{ skin: Skin | null; refused: { keys: number; reason: string }[] }> {
 	const scripts = malodyScripts(folder);
@@ -75,12 +73,11 @@ export async function readMalody(
 	let skin: Skin | null = null;
 	for (const keys of keyCounts) {
 		const mui = await parseMui(text, scripts.get(keys) ?? '', keys);
-		for (const problem of mui.problems) report.add('dropped', 'Layout script', problem, keys);
-		const pictures = new Pictures(folder, report, keys);
+		const pictures = new Pictures(folder);
 		for (const path of folder.paths())
 			if (/^[^/]+\.plist$/.test(path)) await pictures.addAtlas(path);
 		for (const path of mui.atlases) await pictures.addAtlas(path);
-		const reader = new Reader(mui, keys, pictures, report);
+		const reader = new Reader(mui, keys, pictures);
 		const layout = await reader.layout();
 		if (typeof layout === 'string') {
 			refused.push({ keys, reason: layout });
@@ -94,7 +91,7 @@ export async function readMalody(
 			layouts: [],
 			...(await reader.shared()),
 			extras: new Map(),
-			sounds: await sounds(folder, mui, report),
+			sounds: await sounds(folder, mui),
 			cursorCentred: true
 		};
 		skin.layouts.push(layout);
@@ -122,7 +119,7 @@ async function preview(folder: Folder): Promise<{ name: string; author: string }
 	return { name: text('title'), author: text('creator') };
 }
 
-async function sounds(folder: Folder, mui: Mui, report: Report): Promise<Skin['sounds']> {
+async function sounds(folder: Folder, mui: Mui): Promise<Skin['sounds']> {
 	const found: Skin['sounds'] = new Map();
 	const paths = ['best', 'cool', 'good'].map((grade) => mui.sounds.get(grade));
 	for (const [sound, path] of [
@@ -133,50 +130,33 @@ async function sounds(folder: Folder, mui: Mui, report: Report): Promise<Skin['s
 		const file = path && extension && (await folder.file(path));
 		if (file) found.set(sound, { file, extension });
 	}
-	if (new Set(paths.filter(Boolean)).size > 1)
-		report.add(
-			'dropped',
-			'Sounds of judgements',
-			'The other games have one hit sound for all judgements, so only the best is kept.'
-		);
 	return found;
 }
 
 /** The pictures of a skin, loose or in an atlas. */
 class Pictures {
 	#folder: Folder;
-	#report: Report;
-	#keys: number;
 	#frames = new Map<string, Art>();
 	#atlases = new Set<string>();
 
-	constructor(folder: Folder, report: Report, keys: number) {
+	constructor(folder: Folder) {
 		this.#folder = folder;
-		this.#report = report;
-		this.#keys = keys;
 	}
 
 	async addAtlas(path: string): Promise<void> {
 		if (this.#atlases.has(path.toLowerCase())) return;
 		this.#atlases.add(path.toLowerCase());
 		const text = await this.#folder.text(path);
-		if (text === undefined) {
-			this.#report.add('dropped', path, 'The skin names this atlas but does not have it.');
-			return;
-		}
+		if (text === undefined) return;
 		const { image, frames } = parsePlist(text);
 		const beside = image && path.slice(0, path.length - nameOf(path).length) + image;
 		const sheet =
 			(await this.#folder.art(path.replace(/plist$/i, 'png'))) ??
 			(beside ? await this.#folder.art(beside) : null);
-		if (!sheet) {
-			this.#report.add('dropped', path, 'The picture of this atlas is missing.');
-			return;
-		}
+		if (!sheet) return;
 		for (const [name, frame] of frames) {
 			const art = cut(sheet, name, frame);
 			if (art) this.#frames.set(name.toLowerCase(), art);
-			else this.#report.add('dropped', name, 'It lies outside of the picture of its atlas.');
 		}
 	}
 
@@ -188,17 +168,9 @@ class Pictures {
 		return this.#frames.get(name) ?? this.#frames.get(nameOf(name)) ?? null;
 	}
 
-	#missing(text: string): void {
-		const why = 'The skin names it but does not have it, or it is damaged.';
-		this.#report.add('dropped', `Picture ${text.slice(0, 200)}`, why, this.#keys);
-	}
-
 	async art(node: MuiNode | undefined, key: string): Promise<Art | null> {
 		const text = node?.get(key);
-		if (!text) return null;
-		const art = await this.#find(node?.path(key), text);
-		if (!art) this.#missing(text);
-		return art;
+		return text ? this.#find(node?.path(key), text) : null;
 	}
 
 	/** `name/0-9` stands for `name-0.png` to `name-9.png`. */
@@ -206,10 +178,7 @@ class Pictures {
 		const text = node?.get(key) ?? '';
 		const [, name, from = '', to = from] = /^(.*)\/(\d+)(?:-(\d+))?$/.exec(text) ?? [];
 		const start = node?.path(key)?.replace(/\/[\d-]+$/, '');
-		if (name === undefined) {
-			if (text) this.#missing(text);
-			return [];
-		}
+		if (name === undefined) return [];
 		const found: (Art | null)[] = [];
 		const last = Math.min(Number(to), Number(from) + MOST_FRAMES - 1);
 		for (let n = Number(from); n <= last; n++) {
@@ -219,7 +188,6 @@ class Pictures {
 				art ??= await this.#find(start && `${start}-${digits}.png`, `${name}-${digits}.png`);
 			found.push(art);
 		}
-		if (found.includes(null)) this.#missing(text);
 		return found;
 	}
 
@@ -260,20 +228,8 @@ function visible(node: MuiNode): number {
 	return Math.min(100, Math.max(0, node.number('opacity', 100))) / 100;
 }
 
-function colourOf(node: MuiNode): Colour | null {
+function colourOf(node: MuiNode) {
 	return hexColour(node.get('color') ?? '');
-}
-
-/** Whether a node shows its picture in another way than it is. */
-function changed(node: MuiNode): boolean {
-	const colour = colourOf(node);
-	return (
-		Math.trunc(node.number('rotate', 0)) % 360 !== 0 ||
-		// The game itself does not turn over notes, and shows judgements in full.
-		(!node.name.startsWith('note-') && [0, 1].includes(node.number('flip', -1))) ||
-		(node.name !== 'judge-1' && visible(node) < 1) ||
-		(colour?.some((part) => part !== 255) ?? false)
-	);
 }
 
 /** Where the middle of a picture in three parts starts and ends, in pixels. */
@@ -298,20 +254,14 @@ class Reader {
 	#mui: Mui;
 	#keys: number;
 	#pictures: Pictures;
-	#report: Report;
 	/** The factor that a tilted stage has at its hit line, and what is there. */
 	#tilt = { scale: 1, from: 0, to: 0 };
 	#up = false;
 
-	constructor(mui: Mui, keys: number, pictures: Pictures, report: Report) {
+	constructor(mui: Mui, keys: number, pictures: Pictures) {
 		this.#mui = mui;
 		this.#keys = keys;
 		this.#pictures = pictures;
-		this.#report = report;
-	}
-
-	#say(level: 'approximated' | 'dropped', what: string, why: string): void {
-		this.#report.add(level, what, why, this.#keys);
 	}
 
 	#box(node: MuiNode, art: Art | null, anchor = 4, pos = 'pos', size = 'size'): Pivoted {
@@ -339,12 +289,6 @@ class Reader {
 
 	/** The picture as the node shows it: turned over, turned around its anchor, coloured and see-through. */
 	#posed(node: MuiNode, art: Art, own: Pivoted): { art: Art; box: Box } {
-		if (node.number('blend', 0) !== 0 && !node.name.startsWith('hit-'))
-			this.#say(
-				'approximated',
-				'Pictures that glow',
-				'Malody adds their light to what is behind them. Here they cover it.'
-			);
 		const flip = node.number('flip', -1);
 		return posed(art, own, own.pivot, {
 			degrees: Math.trunc(node.number('rotate', 0)) % 360,
@@ -422,26 +366,8 @@ class Reader {
 		const edge = ({ y, height }: Box) => (this.#up ? y + height : y);
 		const edges = notes.map(({ near }) => edge(near));
 		const from = edges.reduce((a, b) => a + b, 0) / keys;
-		if (Math.max(...edges) - Math.min(...edges) > 2)
-			this.#say(
-				'approximated',
-				'Hit line',
-				'It is not the same for all columns, so they get the mean.'
-			);
 		const { y: to, scale } = this.#mui.tilt === null ? { y: from, scale: 1 } : this.#seen(from);
 		this.#tilt = { scale, from, to };
-		if (this.#mui.tilt !== null)
-			this.#say(
-				'approximated',
-				'Tilted stage',
-				'The other games have none, so it stands straight, as wide as it is at the hit line.'
-			);
-		else if (notes.some(({ near, far }) => Math.abs(middle(far) - middle(near)) > 4))
-			this.#say(
-				'approximated',
-				'Fanned columns',
-				'The other games have straight ones, so they are as wide as at the hit line.'
-			);
 
 		const boxes = notes.map(({ near }) => this.#straight(near));
 		const lefts = boxes.map(({ x }) => x);
@@ -495,12 +421,6 @@ class Reader {
 			glow: { x: 0, y: 0 }
 		};
 		layout.centre = left + stageWidth(layout) / 2 - SCREEN_WIDTH / 2;
-		if (layout.barLine === WHITE)
-			this.#say(
-				'approximated',
-				'Bar line',
-				'The other games draw a plain line and no picture, so it is white.'
-			);
 		await this.#lights(layout, boxes);
 		await this.#stage(layout, left);
 		const judge = nodes.get('judge-1');
@@ -512,9 +432,8 @@ class Reader {
 		if (combo) {
 			const box = this.#box(combo, null, 0, 'pos', 'fsize');
 			layout.comboY = this.#middle(combo, box).y;
-			if (burst) stack(layout, burst, box, this.#report);
+			if (burst) stack(layout, burst, box);
 		}
-		this.#leftOver();
 		return layout;
 	}
 
@@ -528,12 +447,6 @@ class Reader {
 		// Any other type makes the whole hold out of the picture of the note.
 		const single = type !== 2 && type !== 3;
 		const read = async (key: string) => (single ? null : this.#pictures.art(node, key));
-		if (!tap)
-			this.#say(
-				'approximated',
-				'Notes',
-				'The skin has no picture for some columns, so Watari drew a plain one.'
-			);
 		const shape = drawn('Notes', 'bar', [235, 238, 242, 255], 256, 256 * (box.height / box.width));
 		// Both sizes of a long note are those of the column, so the head and the end follow the note.
 		const size = (art: Art) => {
@@ -543,34 +456,10 @@ class Reader {
 			return stretched(art, height / noteBase);
 		};
 		const note = size(tap ?? shape);
-		if (single)
-			this.#say(
-				'approximated',
-				'Holds of one picture',
-				'Malody stretches the middle of the note. Here that is the body, between two whole notes.'
-			);
-		if (node.get('tex4'))
-			this.#say(
-				'dropped',
-				'Notes hit together',
-				'The other games have no picture of their own for them.'
-			);
 		const headArt = await read('tex5');
 		const head = headArt ? size(headArt) : note;
 		const tailArt = await read('tex3');
 		const body = single ? tap && middleOf(node, tap) : await read('tex2');
-		if (type === 2 && node.get('part'))
-			this.#say(
-				'approximated',
-				'Ends of hold bodies',
-				'Malody keeps their size. The other games stretch or repeat the whole picture.'
-			);
-		if (!body)
-			this.#say(
-				'approximated',
-				'Hold bodies',
-				'The skin has no picture for some columns, so they stay empty.'
-			);
 		const still = (art: Art): Some<Strip> => [{ frames: [art], ms: 60 }];
 		return {
 			note: still(note),
@@ -599,20 +488,7 @@ class Reader {
 		const posed = this.#posed(node, art, own).box;
 		const box = this.#tilted(node) ? this.#straight(posed) : posed;
 		const shared = Math.min(box.x + box.width, column.x + column.width) - Math.max(box.x, column.x);
-		if (shared < column.width / 4) {
-			this.#say(
-				'dropped',
-				'Keys beside the columns',
-				'The other games draw keys inside of their column only.'
-			);
-			return { receptor: none(), pressed: none() };
-		}
-		if (box.width > column.width + 1)
-			this.#say(
-				'approximated',
-				'Receptors',
-				'Some are wider than their column. The other games keep them inside, so their sides are cut off.'
-			);
+		if (shared < column.width / 4) return { receptor: none(), pressed: none() };
 		const place = (art: Art) => onColumn(this.#posed(node, art, own).art, box, column, this.#up);
 		const receptor = up ? place(up) : { ...place(art), art: none().art };
 		return { receptor, pressed: down ? place(down) : receptor };
@@ -622,26 +498,16 @@ class Reader {
 	async #lights(layout: Layout, columns: Box[]): Promise<void> {
 		const { nodes } = this.#mui;
 		const turned = this.#up ? { flip: true } : {};
-		const names = new Set<string>();
 		for (const [i, column] of columns.entries()) {
 			const node = nodes.get(`press-${i + 1}`);
 			const frames = (await this.#pictures.strip(node, 'frame', 0))?.frames;
 			const own = layout.columns[i];
 			if (!node || !frames || !own) continue;
-			if (frames.length > 1) this.#motion();
-			names.add(frames[0].name);
 			own.light = WHITE;
 			const { art, box: posed } = this.#posed(node, frames[0], this.#box(node, frames[0]));
 			const box = this.#tilted(node) ? this.#straight(posed) : posed;
 			layout.light ??= onColumn(art, box, column, this.#up);
 		}
-		if (names.size > 1)
-			this.#say(
-				'approximated',
-				'Column lights',
-				'The other games have one picture for all columns, so they get that of the first.'
-			);
-		const differ = new Set<string>();
 		for (const [i, column] of columns.entries()) {
 			const node = nodes.get(`hit-${i + 1}`);
 			const own = layout.columns[i];
@@ -659,7 +525,6 @@ class Reader {
 				const { art, box: posed } = this.#posed(node, start, plainBox);
 				const box = this.#tilted(node) ? this.#straight(posed) : posed;
 				own[scale] = box.width / art.width;
-				differ.add(`${kind} ${start.name}`);
 				if (layout[kind]) continue;
 				const frames = mapSome(strip.frames, (frame) => {
 					// All frames have the scale of the first.
@@ -676,29 +541,13 @@ class Reader {
 					y: fromTop(box, this.#up).middle - layout.hitY
 				};
 			}
-			if (node.get('frame3'))
-				this.#say(
-					'dropped',
-					'Light at the end of holds',
-					'The other games have no picture for it.'
-				);
 		}
-		lightAll(layout, this.#report);
-		if (differ.size > 2)
-			this.#say(
-				'approximated',
-				'Hit lighting',
-				'The other games have one picture for all columns, so they get that of the first.'
-			);
+		lightAll(layout);
 	}
 
 	async #decoration(node: MuiNode): Promise<Decoration | null> {
 		const type = node.number('type', 0);
-		if (visible(node) === 0) return null;
-		if (type === 1 || type > 5) {
-			this.#say('dropped', 'Texts and videos', 'The other games have no place for them in a skin.');
-			return null;
-		}
+		if (visible(node) === 0 || type === 1 || type > 5) return null;
 		let art: Art | null;
 		if (type === 2) {
 			const colour = colourOf(node);
@@ -706,7 +555,6 @@ class Reader {
 			art = drawn(node.name, 'fill', colour, 1, 1);
 		} else {
 			const frames = (await this.#pictures.strip(node, 'frame', 0))?.frames;
-			if (frames && frames.length > 1) this.#motion();
 			art = frames?.[0] ?? null;
 		}
 		if (!art) return null;
@@ -731,67 +579,7 @@ class Reader {
 			const found = node.name.startsWith('_') && (await this.#decoration(node));
 			if (found) all.push(found);
 		}
-		decorate(layout, left, all, this.#report);
-	}
-
-	#motion(): void {
-		this.#say(
-			'dropped',
-			'Motion',
-			'Lights of columns and pictures of the stage stand still in the other games.'
-		);
-	}
-
-	/** Says what the script has besides. */
-	#leftOver(): void {
-		const all = [...this.#mui.nodes.values()];
-		// Nodes that others are placed in show nothing themselves.
-		const parents = new Set(all.map((node) => node.get('parent')?.toLowerCase()));
-		const others = new Set<string>();
-		for (const node of all) {
-			const { name } = node;
-			const own = /^(_|(note|key|press|hit)-\d+$|judge-1$|score-(combo|score|acc)$|bar$)/.exec(
-				name
-			);
-			if (/^(_|key-|press-)/.test(name) && node.get('motion')) this.#motion();
-			if (own && node.get('skew'))
-				this.#say('dropped', 'Slanted parts', 'The other games have none, so they stand straight.');
-			if (/^(note-|judge-1$|score-(combo|score|acc)$)/.test(name) && changed(node))
-				this.#say(
-					'dropped',
-					'Turned or coloured parts',
-					'Watari takes over the turn, colour and opacity of keys, lights and pictures of the stage only. Notes, judgements and digits look like their pictures.'
-				);
-			if (/^score-(score|acc)$/.test(name))
-				this.#say(
-					'dropped',
-					'Places of score and accuracy',
-					'The other games have them in a place of their own.'
-				);
-			else if (/^(score-hp|hp)/.test(name))
-				this.#say('dropped', 'Health bar', 'The other games place and turn it differently.');
-			else if (/^hit-(fast|slow)/.test(name))
-				this.#say(
-					'dropped',
-					'Marks for early and late hits',
-					'The other games have none in a skin.'
-				);
-			else if (/^(musicbar|progress|bga|pause|skip)/.test(name))
-				this.#say(
-					'dropped',
-					'Progress, buttons and other parts of the screen',
-					'The other games have them in a place of their own.'
-				);
-			else if (!own && !parents.has(name)) others.add(name.replace(/-\d+$/, '').slice(0, 60));
-		}
-		if (others.size === 0) return;
-		const named = [...others].slice(0, 5).join(', ');
-		const more = others.size > 5 ? ` and ${others.size - 5} more` : '';
-		this.#say(
-			'dropped',
-			'Other parts of the layout',
-			`The other games have nothing that stands for them (${named}${more}).`
-		);
+		decorate(layout, left, all);
 	}
 
 	/** Judgements and digits, which are the same for all key counts elsewhere. */
@@ -818,12 +606,6 @@ class Reader {
 				const height = (box.height * own.height) / (scaler ?? own).height;
 				judgements.set(rank, { strip, height: height * this.#middle(judge, box).scale });
 			}
-			if (judgements.size > 0)
-				this.#report.add(
-					'approximated',
-					'Judgements',
-					'Malody has four. Best is used for the two highest, Good also for the one below it.'
-				);
 		}
 		const combo = await this.#digits(nodes.get('score-combo'));
 		const accuracy = await this.#digits(nodes.get('score-acc'));
@@ -849,17 +631,4 @@ class Reader {
 		const advance = step ? step.x / TO_UNITS : 1;
 		return { glyphs, overlap: (1 - advance) * zero.width * scale };
 	}
-}
-
-export function reportUnusedMalody(folder: Folder, report: Report): void {
-	for (const path of folder.paths()) if (/(^|\/)preview\.json$/.test(path)) folder.use(path);
-	reportUnused(folder, report, [
-		[/\.(mui|bak)$/, 'Other scripts', 'They are for other modes, or no script uses them.'],
-		[
-			/^(cover|preview|main)\.(png|jpe?g)$/,
-			'Preview picture',
-			'The other games show none in their list of skins.'
-		],
-		[/\.(wav|mp3|ogg)$/, 'Other sounds', 'The other games have no matching sound in a skin.']
-	]);
 }

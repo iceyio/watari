@@ -1,9 +1,8 @@
 import { safeName } from '../paths.ts';
 import { InputError } from '../types.ts';
-import { ETTERNA_COLUMN, ETTERNA_MODES, ETTERNA_UNIT, type Mode } from './etterna-read.ts';
+import { ETTERNA_COLUMN, ETTERNA_MODES, type Mode } from './etterna-read.ts';
 import type { Layer } from './image.ts';
 import { meanWidth, type Art, type Layout, type Placed, type Skin, type Strip } from './model.ts';
-import type { Report } from './folder.ts';
 import { centred, first, Output } from './output.ts';
 
 /** Etterna moves the texture by a fixed part of its height for each note value. */
@@ -47,9 +46,6 @@ function scaleOf(layout: Layout): number {
 	return ETTERNA_COLUMN / Math.max(1, meanWidth(layout) + gap);
 }
 
-/** The receptor size a player sets in Etterna to see the columns as wide as here, in percent. */
-const receptorSize = (layout: Layout): number => Math.round(100 / (scaleOf(layout) * ETTERNA_UNIT));
-
 /**
  * Writes a noteskin that builds on the one named `common`, which every Etterna has. Etterna also
  * looks in `default`, whose files for Down go before anything named Fallback, so every column has
@@ -62,45 +58,14 @@ export async function writeEtterna(
 	out: Output,
 	folder = noteskinName(name)
 ): Promise<void> {
-	const { report } = out;
 	const chosen = skin.layouts.flatMap((layout) => {
 		const mode = ETTERNA_MODES.find(({ keys }) => keys === layout.keys);
-		if (mode) return [{ layout, mode }];
-		const why = 'Watari writes skins with 4K and 7K for Etterna.';
-		report.add('dropped', `${layout.keys}K`, why, layout.keys);
-		return [];
+		return mode ? [{ layout, mode }] : [];
 	});
 	if (chosen.length === 0)
 		throw new InputError('Etterna skins can be written for 4K and 7K only. Choose one of them.');
-	if (folder !== safeName(name, 'Skin'))
-		report.add(
-			'approximated',
-			`Name: ${folder}`,
-			'Etterna cannot choose a noteskin whose name has spaces or commas, or is one of its options.'
-		);
-	for (const { layout, mode } of chosen) {
+	for (const { layout, mode } of chosen)
 		await new Writer(layout, mode, `NoteSkins/${mode.folder}/${folder}`, out).write(name, author);
-		reportTheme(skin, layout, report);
-	}
-}
-
-function reportTheme(skin: Skin, layout: Layout, report: Report): void {
-	const theme = [
-		skin.judgements.size > 0 && 'judgements',
-		skin.combo && 'combo digits',
-		skin.score && 'score digits',
-		(layout.backdrop || layout.left || layout.right || layout.lines) && 'stage',
-		(layout.hint || layout.hitLine) && 'hit line',
-		skin.extras.size > 0 && 'cursor, pause screen, grades and health bar',
-		skin.sounds.size > 0 && 'sounds'
-	].filter(Boolean);
-	if (theme.length > 0)
-		report.add(
-			'dropped',
-			'Everything around the notes',
-			`In Etterna this belongs to the theme, not to the noteskin: ${theme.join(', ')}.`,
-			layout.keys
-		);
 }
 
 class Writer {
@@ -156,19 +121,9 @@ class Writer {
 	}
 
 	async write(name: string, author: string): Promise<void> {
-		const { keys, columns, noteBase, bodyRepeats, flipNotes, flipTails, receptorsOnTop } =
-			this.#layout;
-		const { report } = this.#out;
+		const { columns, noteBase, bodyRepeats, flipNotes, flipTails } = this.#layout;
 		const unit = this.#unit;
 		const coloured = columns.some(({ note, head }) => note.length > 1 || head.length > 1);
-		const widths = columns.map(({ width }) => width);
-		if (Math.max(...widths) - Math.min(...widths) > 0.5)
-			report.add(
-				'approximated',
-				'Column widths',
-				'Etterna has one width for all columns. The pictures keep their widths inside of it.',
-				keys
-			);
 
 		const receptors: string[] = [];
 		const lights: string[] = [];
@@ -181,8 +136,6 @@ class Writer {
 				['Note', column.note],
 				['Head', column.head]
 			] as const) {
-				if (strips.some(({ frames }) => frames.length > 1))
-					report.add('approximated', 'Animated notes', 'They stand still in Etterna.', keys);
 				const arts = coloured
 					? Array.from({ length: COLOURS }, (_, rhythm) => first(strips[rhythm] ?? strips[0]))
 					: [first(strips[0])];
@@ -223,20 +176,6 @@ class Writer {
 				lights.push(`\t${button} = { y = ${y}, colour = { ${colour} } },`);
 			}
 		}
-		if (columns.some(({ note }) => note.length > COLOURS))
-			report.add(
-				'approximated',
-				'Note colours',
-				'Etterna gets eight. Notes finer than 64ths take the colour of the 64ths.',
-				keys
-			);
-		if (receptorsOnTop)
-			report.add(
-				'approximated',
-				'Order',
-				'Etterna draws notes over the receptors, never below.',
-				keys
-			);
 
 		const tails = columns.some(({ tail }) => tail);
 		const sheet = ['TapNote', 'HoldHead'].map(
@@ -310,26 +249,9 @@ class Writer {
 				]);
 		this.#receptor(receptors, lights);
 		await this.#explosion();
-
-		report.add('converted', 'Notes and holds', '', keys);
-		report.add('converted', 'Receptors', '', keys);
-		if (lights.length > 0) report.add('converted', 'Column lights', '', keys);
-		report.add(
-			'dropped',
-			'Column width and hit position',
-			`They are settings of the player in Etterna. For the size of the original, set the receptor size to ${receptorSize(this.#layout)}%.`,
-			keys
-		);
 	}
 
 	async #body(button: string, body: Strip, width: number): Promise<void> {
-		if (body.frames.length > 1)
-			this.#out.report.add(
-				'approximated',
-				'Animated holds',
-				'They stand still in Etterna.',
-				this.#layout.keys
-			);
 		const art = first(body);
 		const height = Math.max(1, (art.height / art.width) * width);
 		// The file is the way up it is when notes rise.
@@ -391,9 +313,9 @@ class Writer {
 		const middle = hitY - ((art.height / art.width) * noteBase) / 2;
 		const place = `self:x(${lua(glow.x * unit)}):y(${lua((hitY + glow.y - middle) * unit)} * side):blend("BlendMode_Add")`;
 		lines.push(`local side = ${REVERSE} and 1 or -1`);
-		for (const [strip, file, scale, what] of [
-			[tap, '_Tap Light', column.tapScale, 'Hit lighting'],
-			[hold, '_Hold Light', column.holdScale, 'Hold lighting']
+		for (const [strip, file, scale] of [
+			[tap, '_Tap Light', column.tapScale],
+			[hold, '_Hold Light', column.holdScale]
 		] as const) {
 			// Quaver skins switch the lighting off with a size of nothing.
 			if (!strip || first(strip).width * scale * unit < 1) continue;
@@ -440,7 +362,6 @@ class Writer {
 						`\t${kind}OffCommand = function(self) self:finishtweening():diffusealpha(0) end,`
 					);
 			lines.push('}');
-			this.#out.report.add('converted', what, '', this.#layout.keys);
 		}
 		this.#text('Fallback Explosion.lua', [...lines, 'return t']);
 	}

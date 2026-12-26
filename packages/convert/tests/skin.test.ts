@@ -86,8 +86,6 @@ const ini = (files: Map<string, Uint8Array>): string =>
 	new TextDecoder().decode(files.get('skin.ini'));
 const mania = (files: Map<string, Uint8Array>, keys: number) =>
 	parseOsuIni(ini(files)).mania.get(keys)!;
-const found = (result: Converted, level: string) =>
-	result.report.filter((item) => item.level === level).map(({ what }) => what);
 
 /** The places and sizes of a preview, which every conversion has to keep. */
 function measures(look: Look) {
@@ -248,13 +246,12 @@ describe('osu!mania to Quaver', () => {
 	});
 
 	it('joins animations into sheets', async () => {
-		const { out, result } = await convert(osuSkin, 'quaver');
+		const { out } = await convert(osuSkin, 'quaver');
 		const sheet = picture(out, '4k/Lighting/hitlighting@1x3.png');
 		expect([sheet.width, sheet.height]).toEqual([60, 20]);
 		expect([10, 30, 50].map((x) => pixel(sheet, x, 10))).toEqual([[...RED], [...GREEN], [...BLUE]]);
 		expect(ini(out)).toContain('HitLightingFps = 18');
 		expect([...out.keys()]).toContain('4k/HitObjects/note-holdbody-1@1x2.png');
-		expect(found(result, 'converted')).toContain('Hit lighting');
 	});
 
 	it('scales up HitLightingScale when a multi-frame sheet shrinks to fit 4096', async () => {
@@ -343,21 +340,6 @@ describe('osu!mania to Quaver', () => {
 		expect(await line('BarlineHeight: 0')).toBe('TimingLineColor = 0,0,0,0');
 		expect(await line('BarlineHeight: 1.2')).toBe('TimingLineColor = 255,215,0');
 	});
-
-	it('reports what Quaver cannot do', async () => {
-		const { result } = await convert(osuSkin, 'quaver');
-		const seven = result.report.filter(({ chart }) => chart === 7).map(({ what }) => what);
-		expect(seven).toContain('Column widths');
-		expect(seven).toContain('Upscroll');
-		expect(found(result, 'dropped')).toEqual(
-			expect.arrayContaining([
-				'Hold lighting',
-				'Images of the other osu! modes',
-				'Menus, results and other interface images'
-			])
-		);
-		expect(found(result, 'approximated')).toContain('Hold bodies');
-	});
 });
 
 describe('Quaver to osu!mania', () => {
@@ -400,7 +382,7 @@ describe('Quaver to osu!mania', () => {
 	});
 
 	it('turns arrows and lets one rhythm colour the notes', async () => {
-		const { out, result } = await convert(quaverSkin, 'osu', { rhythm: 3 });
+		const { out } = await convert(quaverSkin, 'osu', { rhythm: 3 });
 		const four = mania(out, 4);
 		const names = [0, 1, 2, 3].map((i) => four.get(`NoteImage${i}`)!);
 		expect(new Set(names).size).toBe(4);
@@ -412,7 +394,6 @@ describe('Quaver to osu!mania', () => {
 		expect(pixel(up!, 16, 2)).toEqual(white);
 		expect(pixel(right!, 29, 16)).toEqual(white);
 		expect(pixel(down!, 16, 2)).toEqual([...snapColour(3)]);
-		expect(found(result, 'approximated')).toContain('Note colours');
 	});
 
 	it('uses the defaults of Quaver, and ignores numbers Quaver ignores', async () => {
@@ -455,11 +436,6 @@ describe('Quaver to osu!mania', () => {
 		expect([r, g, b]).toEqual([40, 60, 80]);
 		// osu! applies the alpha twice.
 		expect((a! / 255) ** 2).toBeCloseTo(0.5, 1);
-	});
-
-	it('reports what osu! cannot do', async () => {
-		const { result } = await convert(quaverSkin, 'osu');
-		expect(found(result, 'dropped')).toEqual(expect.arrayContaining(['Mines', 'Interface images']));
 	});
 
 	it('follows the shared images if the skin asks for them', async () => {
@@ -585,10 +561,9 @@ describe('skins in a batch', () => {
 		const session = await two();
 		await session.startBatch('quaver', MAP_DEFAULTS);
 		for (const skin of [0, 1]) await session.addToBatch({ skin });
-		const { file, entries } = await session.finishBatch();
+		const { file } = await session.finishBatch();
 		const files = await contents({ file: file! });
 		expect([...files.keys()]).toEqual(['Sample skin.qs', 'Sample skin (2).qs']);
-		expect(entries[1]!.report.map(({ what }) => what)).toContain('Name: Sample skin (2)');
 		const [, opened] = await open(new Blob([new Uint8Array(files.get('Sample skin (2).qs')!)]));
 		expect(only(opened).name).toBe('Sample skin (2)');
 	});
@@ -670,17 +645,13 @@ describe('missing and damaged files', () => {
 			[{ 'skin.ini': osuIni('[Mania]\nKeys: 4') }, 'quaver'],
 			[{ 'skin.ini': '[4K]\nDefaultSkin = Circle' }, 'osu']
 		] as [Files, Game][]) {
-			const { result, out } = await convert(files, target);
-			expect(found(result, 'approximated')).toEqual(
-				expect.arrayContaining(['Notes', 'Receptors', 'Hold bodies'])
-			);
-			expect(found(result, 'dropped')).toContain('Judgements');
+			const { out } = await convert(files, target);
 			expect(out.size).toBeGreaterThan(10);
 		}
 	});
 
 	it('takes a name without a file for an empty picture, as osu! does', async () => {
-		const { result, out } = await convert(
+		const { out } = await convert(
 			{
 				'skin.ini': osuIni('[Mania]\nKeys: 4\nKeyImage0: null\nNoteImage0: null\nStageLeft: null')
 			},
@@ -689,8 +660,6 @@ describe('missing and damaged files', () => {
 		const note = picture(out, '4k/HitObjects/note-hitobject-1.png');
 		expect(note.data.every((value) => value === 0)).toBe(true);
 		expect(pixel(picture(out, '4k/HitObjects/note-hitobject-2.png'), 128, 40)[3]).toBe(255);
-		const stage = result.report.find(({ what }) => what === 'Pictures of the stage');
-		expect(stage?.why).toContain('none for: right border, hit line, column light.');
 	});
 
 	it('clamps negative stage width and writes blank images for scale 0', async () => {
@@ -729,11 +698,11 @@ describe('missing and damaged files', () => {
 		expect(ini(zeroScale.out)).not.toMatch(/NaN|Infinity/);
 	});
 
-	it('leaves out broken pictures and says so', async () => {
+	it('leaves out broken pictures', async () => {
 		const cut = (osuSkin['mania-stage-left.png'] as Uint8Array<ArrayBuffer>).slice(0, 60);
 		const huge = png(4, 4, RED);
 		new DataView(huge.buffer).setUint32(16, 200_000);
-		const { result, out } = await convert(
+		const { out } = await convert(
 			{
 				...osuSkin,
 				'mania-stage-left.png': cut,
@@ -741,14 +710,6 @@ describe('missing and damaged files', () => {
 				'mania-stage-hint.png': 'no picture'
 			},
 			'quaver'
-		);
-		const dropped = result.report.filter(({ level }) => level === 'dropped');
-		expect(dropped.map(({ why }) => why)).toEqual(
-			expect.arrayContaining([
-				'mania-stage-left.png is damaged.',
-				'mania-stage-right.png is too large (200000 x 4 pixels).',
-				'This is not a PNG or JPEG picture.'
-			])
 		);
 		expect(out.has('4k/Receptors/receptor-up-1.png')).toBe(true);
 	});
@@ -771,16 +732,13 @@ describe('missing and damaged files', () => {
 		const frames = Object.fromEntries(
 			Array.from({ length: 300 }, (_, i) => [`lightingL-${i}.png`, png(2, 2, RED)])
 		);
-		const { out, result } = await convert({ ...osuSkin, ...frames }, 'quaver');
+		const { out } = await convert({ ...osuSkin, ...frames }, 'quaver');
 		expect([...out.keys()]).toContain('4k/Lighting/holdlighting@1x240.png');
-		expect(result.report.some(({ why }) => why.includes('first 240 frames'))).toBe(true);
 		const sheet = await convert(
 			{ ...quaverSkin, '4k/Lighting/holdlighting@9999x9999.png': png(4, 4, RED) },
 			'osu'
 		);
-		expect(sheet.result.report.some(({ why }) => why.includes('fewer pixels than frames'))).toBe(
-			true
-		);
+		expect(sheet.out.has('skin.ini')).toBe(true);
 	});
 
 	it('takes a piece of a very long hold body', async () => {

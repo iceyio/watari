@@ -146,7 +146,7 @@ describe('Etterna to Quaver', () => {
 	});
 
 	it('reads what the commands of a receptor show', async () => {
-		const { picture, result } = await convert(arrows, 'quaver');
+		const { picture } = await convert(arrows, 'quaver');
 		const up = picture('4k/Receptors/receptor-up-2.png');
 		const down = picture('4k/Receptors/receptor-down-2.png');
 		const at = (image: Pixels, x: number, y: number) =>
@@ -156,10 +156,6 @@ describe('Etterna to Quaver', () => {
 		expect(at(up, 0.5, 0.25)[3]).toBe(0);
 		expect(at(up, 0.1, 0.75)[3]).toBe(0);
 		expect(at(down, 0.1, 0.25)).toEqual(GREEN);
-		const lines = result.report.map(({ what }) => what);
-		expect(lines).toContain('Pictures of the stage');
-		expect(lines).toContain('Rolls');
-		expect(lines).not.toContain('Scripts');
 	});
 
 	it('gives osu! the colour of the chosen note value', async () => {
@@ -247,7 +243,7 @@ describe('ways of writing a noteskin', () => {
 
 	it('reads a variant of a noteskin of Etterna that has only a sheet', async () => {
 		// Nine colours of 64 make 576, in a texture of 1024: a step is 64 / 1024.
-		const { info, picture, result } = await convert(
+		const { info, picture } = await convert(
 			{
 				'Variant/metrics.ini': '[Global]\nFallbackNoteSkin=DivideByInf\n',
 				'Variant/_Down Tap Note 1x9.png': png(64, 576, (_, y) => snapColour(Math.floor(y / 64)))
@@ -259,8 +255,6 @@ describe('ways of writing a noteskin', () => {
 			expect(middle(picture(`4k/HitObjects/note-hitobject-2-${snap}.png`))).toEqual(
 				snapColour(i + 1)
 			);
-		const fallback = result.report.find(({ what }) => what === 'Fallback noteskin');
-		expect(fallback?.why).toContain('DivideByInf and DivideByZero');
 	});
 
 	it('takes a file for every note value', async () => {
@@ -271,11 +265,10 @@ describe('ways of writing a noteskin', () => {
 		};
 		for (const [i, name] of RHYTHMS.entries())
 			files[`Many/n${name}.png`] = png(64, 64, snapColour(i));
-		const { picture, result } = await convert(files, 'quaver');
+		const { picture } = await convert(files, 'quaver');
 		expect(middle(picture('4k/HitObjects/note-hitobject-1.png'))).toEqual(snapColour(0));
 		expect(middle(picture('4k/HitObjects/note-hitobject-1-2nd.png'))).toEqual(snapColour(1));
 		expect(middle(picture('4k/HitObjects/note-hitobject-1-48th.png'))).toEqual(snapColour(8));
-		expect(result.report.map(({ what }) => what)).toContain('Colours of holds');
 	});
 
 	it('follows Redir, and actors given to other files', async () => {
@@ -358,15 +351,6 @@ describe('the name of a noteskin', () => {
 			expect(noteskinName(folder)).toBe(folder);
 		}
 	});
-
-	it('is reported when it changes', async () => {
-		const names = async (skin: Parameters<typeof convert>[0]) =>
-			(await convert(skin, 'etterna')).result.report
-				.map(({ what }) => what)
-				.filter((what) => what.startsWith('Name'));
-		expect(await names(osuSkin)).toEqual(['Name: Sample_skin']);
-		expect(await names(quaverSkin)).toEqual([]);
-	});
 });
 
 describe('osu! to Etterna', () => {
@@ -394,10 +378,6 @@ describe('Quaver to Etterna', () => {
 			expect(pixel(sheet, sheet.width / 2, Math.floor(((i + 0.5) * sheet.height) / 8))).toEqual(
 				snapColour(i)
 			);
-		const dropped = result.report.filter(({ level }) => level === 'dropped');
-		expect(dropped.map(({ what }) => what)).toEqual(
-			expect.arrayContaining(['5K', 'Column width and hit position', 'Everything around the notes'])
-		);
 	});
 
 	it('gives every column files of its own, which go before those of the default noteskin', async () => {
@@ -615,7 +595,7 @@ return Def.Sprite {
 			layouts: skins[0]!.layouts,
 			rhythm: 0
 		});
-		expect(made.report.some(({ what }) => what === 'Scripts')).toBe(true);
+		expect(made.file.size).toBeGreaterThan(0);
 	});
 
 	const host: Host = {

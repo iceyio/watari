@@ -1,4 +1,4 @@
-import { Folder, MOST_FRAMES, Report, reportUnused } from './folder.ts';
+import { Folder, MOST_FRAMES } from './folder.ts';
 import { drawn } from './image.ts';
 import { colour, number, parseOsuIni, plain, Section, type OsuIni } from './ini.ts';
 import {
@@ -81,15 +81,10 @@ export async function osuIni(folder: Folder): Promise<OsuIni> {
 	return parseOsuIni(text ?? '');
 }
 
-export async function readOsu(
-	folder: Folder,
-	report: Report,
-	ini: OsuIni,
-	keyCounts: Some<number>
-): Promise<Skin> {
+export async function readOsu(folder: Folder, ini: OsuIni, keyCounts: Some<number>): Promise<Skin> {
 	const versionText = ini.general.get('Version')?.toLowerCase();
 	const version = versionText === 'latest' ? 2.7 : (number(versionText) ?? 1);
-	const reader = new Reader(folder, report, version);
+	const reader = new Reader(folder, version);
 
 	const layouts: Layout[] = [];
 	for (const keys of keyCounts)
@@ -142,12 +137,10 @@ const units = (art: Art): number => art.height / art.density;
 
 class Reader {
 	#folder: Folder;
-	#report: Report;
 	#version: number;
 
-	constructor(folder: Folder, report: Report, version: number) {
+	constructor(folder: Folder, version: number) {
 		this.#folder = folder;
-		this.#report = report;
 		this.#version = version;
 	}
 
@@ -159,11 +152,7 @@ class Reader {
 			.replace(/\.(png|jpe?g)$/i, '');
 		for (const extension of ['png', 'jpg']) {
 			const double = await this.#folder.art(`${stem}@2x.${extension}`, 2);
-			if (double) {
-				// The small version is the same picture.
-				this.#folder.use(`${stem}.${extension}`);
-				return double;
-			}
+			if (double) return double;
 		}
 		return (await this.#folder.art(`${stem}.png`)) ?? this.#folder.art(`${stem}.jpg`);
 	}
@@ -174,13 +163,9 @@ class Reader {
 		const frames: Art[] = [];
 		for (let art; (art = await this.image(`${stem}-${frames.length}`));) {
 			frames.push(art);
-			if (frames.length === MOST_FRAMES) {
-				this.#report.add('dropped', stem, `Only the first ${MOST_FRAMES} frames are converted.`);
-				break;
-			}
+			if (frames.length === MOST_FRAMES) break;
 		}
-		// Looked up in any case, so that it counts as used.
-		const single = await this.image(stem);
+		const single = frames.length === 0 ? await this.image(stem) : null;
 		const [first = single, ...rest] = frames;
 		return first && { frames: [first, ...rest], ms };
 	}
@@ -195,7 +180,6 @@ class Reader {
 	}
 
 	async layout(keys: number, cfg: Section): Promise<Layout> {
-		const report = this.#report;
 		const value = (key: string, otherwise: number) => number(cfg.get(key)) ?? otherwise;
 		const list = (key: string, count: number, otherwise: number) => {
 			const given = cfg.get(key)?.split(',');
@@ -224,12 +208,6 @@ class Reader {
 			faint = false
 		): Art => {
 			if (cfg.get(key)) return drawn('blank', 'fill', [0, 0, 0, 0], 256, height);
-			report.add(
-				'approximated',
-				what,
-				'The skin has no picture for some columns. osu! would use its own there, which may not be copied, so Watari drew a plain one.',
-				keys
-			);
 			const [r, g, b] = PLAIN[style];
 			// A border would leave gaps in a hold, whose body is repeated.
 			const shape = what === 'Hold bodies' ? 'fill' : 'bar';
@@ -288,41 +266,22 @@ class Reader {
 		};
 		const tap = await lighting('LightingN');
 		const hold = await lighting('LightingL');
-		for (const [strip, key, scale, what] of [
-			[tap, 'LightingN', 'tapScale', 'Hit lighting'],
-			[hold, 'LightingL', 'holdScale', 'Hold lighting']
+		for (const [strip, scale] of [
+			[tap, 'tapScale'],
+			[hold, 'holdScale']
 		] as const) {
 			const density = strip?.frames[0].density ?? 1;
 			for (const column of columns) column[scale] /= density;
-			if (!strip && !cfg.get(key))
-				report.add(
-					'dropped',
-					what,
-					'The skin has none. osu! would show its own, which may not be copied.',
-					keys
-				);
 		}
 
-		const missing: string[] = [];
-		const stage = async (key: string, image: string, what: string) => {
+		const stage = async (key: string, image: string) => {
 			const strip = await this.strip(cfg.get(key) || image, 0);
-			if (!strip && !cfg.get(key)) missing.push(what);
 			return strip?.frames[0] ?? null;
 		};
-		const left = await stage('StageLeft', 'mania-stage-left', 'left border');
-		const right = await stage('StageRight', 'mania-stage-right', 'right border');
-		const hint = await stage('StageHint', 'mania-stage-hint', 'hit line');
-		const light = await stage('StageLight', 'mania-stage-light', 'column light');
-		if (missing.length > 0)
-			report.add(
-				'dropped',
-				'Pictures of the stage',
-				`The skin has none for: ${missing.join(', ')}. osu! would show its own, which may not be copied.`,
-				keys
-			);
-		const bottom = await this.strip(cfg.get('StageBottom') || 'mania-stage-bottom', 0);
-		if (bottom && bottom.frames[0].width > 1)
-			report.add('dropped', 'Stage bottom', 'Other games have no picture there.', keys);
+		const left = await stage('StageLeft', 'mania-stage-left');
+		const right = await stage('StageRight', 'mania-stage-right');
+		const hint = await stage('StageHint', 'mania-stage-hint');
+		const light = await stage('StageLight', 'mania-stage-light');
 
 		return {
 			keys,
@@ -373,22 +332,4 @@ function opaque(value: Colour | undefined): Colour | undefined {
 /** osu! applies the alpha of these colours twice. */
 function doubled(value: Colour | undefined): Colour | undefined {
 	return value && [value[0], value[1], value[2], (value[3] * value[3]) / 255];
-}
-
-export function reportUnusedOsu(folder: Folder, report: Report): void {
-	folder.use('skin.ini');
-	reportUnused(folder, report, [
-		[/^(mania|comboburst-mania)/, 'Other mania images', 'The other games have no place for them.'],
-		[
-			/^(taiko|pippidon|fruit|hitcircle|approachcircle|slider|spinner|reversearrow|followpoint|default-\d)/,
-			'Images of the other osu! modes',
-			'They are not used in osu!mania.'
-		],
-		[/\.(wav|mp3|ogg)$/, 'Other sounds', 'The other games have no matching sound in a skin.'],
-		[
-			/^(menu|selection|button|ranking|mode-|songselect|options|star|section|count|ready|go|play|inputoverlay|scoreentry|cursor|particle|comboburst|hit\d|lighting|masking|multi|score)/,
-			'Menus, results and other interface images',
-			'Skins of the other games cover the playfield only, or name them differently.'
-		]
-	]);
 }

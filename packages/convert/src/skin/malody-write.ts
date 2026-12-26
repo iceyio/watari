@@ -3,7 +3,6 @@ import { drawn, type Layer } from './image.ts';
 import {
 	columnEdges,
 	mapSome,
-	RHYTHMS,
 	stageWidth,
 	top,
 	type Art,
@@ -17,7 +16,7 @@ import {
 	type Some,
 	type Strip
 } from './model.ts';
-import { centred, first, look, retimed, type Output } from './output.ts';
+import { centred, first, look, type Output } from './output.ts';
 
 /** Levels of what is drawn, from the back to the front. Notes are at 10. */
 const Z = { stage: 1, lines: 2, hint: 3, light: 4, below: 5, bar: 9, above: 20, glow: 30 };
@@ -31,7 +30,6 @@ const GRADES: [Rank, instead: Rank][] = [
 const HEIGHT = 768;
 
 type Values = Record<string, string | number | undefined>;
-type Say = (level: 'converted' | 'approximated' | 'dropped', what: string, why?: string) => void;
 
 const round = (value: number): number => Math.round(value * 1000) / 1000;
 /** From the middle, so that the stage stays there on a screen of another shape. */
@@ -46,24 +44,9 @@ const node = (name: string, values: Values): string =>
 		)
 	].join('\r\n');
 
-/** `Judgements, combo and score`. */
-export function listed(names: string[]): string {
-	const all = [names.slice(0, -1).join(', '), names.at(-1)].filter(Boolean).join(' and ');
-	return all.charAt(0).toUpperCase() + all.slice(1);
-}
-
 /** osu! draws white lines if a skin says nothing, Etterna draws none. */
 export function withBarLine({ game }: Skin, layout: Layout): Layout {
 	return game === 'osu' ? { ...layout, barLine: layout.barLine ?? [255, 255, 255, 255] } : layout;
-}
-
-export function reportExtras({ extras }: Skin, { report }: Output): void {
-	if (extras.size > 0)
-		report.add(
-			'dropped',
-			'Cursor, pause screen and grades',
-			`They are not part of a skin for the Key mode: ${[...extras.keys()].join(', ')}.`
-		);
 }
 
 export async function writeMalody(
@@ -75,39 +58,19 @@ export async function writeMalody(
 ): Promise<void> {
 	const pictures = new Pictures(out);
 	const sounds: string[] = [];
-	const lost: string[] = [];
 	for (const [sound, { file, extension }] of skin.sounds) {
-		if (sound !== 'hit' && sound !== 'miss') {
-			lost.push(sound);
-			continue;
-		}
+		if (sound !== 'hit' && sound !== 'miss') continue;
 		out.files.set(`${sound}.${extension}`, file);
 		for (const grade of sound === 'hit' ? ['best', 'cool', 'good'] : ['miss'])
 			sounds.push(`@${grade} ${sound}.${extension}`);
 	}
-	if (sounds.length > 0) out.report.add('converted', 'Sounds', '');
-	if (lost.length > 0)
-		out.report.add('dropped', 'Other sounds', `Malody has no place for them: ${lost.join(', ')}.`);
 
 	const judgements = await judgementsOf(skin, out);
 	const combo = skin.combo && (await digits(skin.combo, 'combo', SIGNS, out));
 	const score = skin.score && (await digits(skin.score, 'score', SIGNS, out));
-	if (combo || score) out.report.add('converted', 'Score and combo digits', '');
-	const missing = [
-		...(judgements ? [] : ['judgements']),
-		...(combo ? [] : ['combo']),
-		...(score ? [] : ['score'])
-	];
-	if (missing.length > 0)
-		out.report.add(
-			'dropped',
-			listed(missing),
-			'The skin has no pictures for them, and Malody shows only what is in a skin.'
-		);
-	reportExtras(skin, out);
 
 	for (const layout of skin.layouts) {
-		const nodes = await new Writer(withBarLine(skin, layout), rhythm, pictures, out).nodes();
+		const nodes = await new Writer(withBarLine(skin, layout), rhythm, pictures).nodes();
 		const middle = across(layout.centre);
 		const height = (y: number) => round(layout.scroll === 'up' ? y : HEIGHT - y);
 		if (judgements)
@@ -278,27 +241,9 @@ export function boxed(
 }
 
 /** Pictures of a column that Malody draws in one colour and without motion. */
-export function stillNotes(
-	column: Column,
-	rhythm: number,
-	say: Say
-): Record<'note' | 'head' | 'body', Art> {
-	if (column.note.length > 1)
-		say(
-			'approximated',
-			'Note colours',
-			`The skin colours notes by rhythm. Malody colours them by column only, so every note gets the colour of ${RHYTHMS[rhythm]} notes.`
-		);
+export function stillNotes(column: Column, rhythm: number): Record<'note' | 'head' | 'body', Art> {
 	const note = column.note[rhythm] ?? column.note[0];
 	const head = column.head[rhythm] ?? column.head[0];
-	if ([note, head, column.body].some(({ frames }) => frames.length > 1))
-		say('approximated', 'Animated notes', 'Notes and holds stand still in Malody.');
-	if (!column.tail)
-		say(
-			'approximated',
-			'Ends of holds',
-			'The skin has none. Malody has a place for them that stays empty, so holds reach half a note further.'
-		);
 	return { note: first(note), head: first(head), body: first(column.body) };
 }
 
@@ -318,23 +263,17 @@ class Writer {
 	#layout: Layout;
 	#rhythm: number;
 	#pictures: Pictures;
-	#out: Output;
 	#nodes: string[] = [];
 	#up: boolean;
 	/** The left edge of the stage, from the middle of the screen. */
 	#left: number;
 
-	constructor(layout: Layout, rhythm: number, pictures: Pictures, out: Output) {
+	constructor(layout: Layout, rhythm: number, pictures: Pictures) {
 		this.#layout = layout;
 		this.#rhythm = rhythm;
 		this.#pictures = pictures;
-		this.#out = out;
 		this.#up = layout.scroll === 'up';
 		this.#left = layout.centre - stageWidth(layout) / 2;
-	}
-
-	#say(level: 'converted' | 'approximated' | 'dropped', what: string, why = ''): void {
-		this.#out.report.add(level, what, why, this.#layout.keys);
 	}
 
 	#name(what: string): string {
@@ -370,7 +309,7 @@ class Writer {
 	}
 
 	async nodes(): Promise<string[]> {
-		const { keys, columns, hitY, barLine } = this.#layout;
+		const { columns, hitY, barLine } = this.#layout;
 		await this.#stage();
 		const edges = columnEdges(this.#layout);
 		for (const [i, column] of columns.entries()) await this.#column(i + 1, column, edges[i] ?? 0);
@@ -403,14 +342,6 @@ class Writer {
 					])
 				)
 			})
-		);
-		this.#say('converted', 'Notes and holds');
-		this.#say('converted', 'Receptors');
-		this.#say('converted', 'Stage');
-		this.#say(
-			'converted',
-			'Layout',
-			`Stage ${Math.round(width)} wide with ${keys} columns, hit position ${Math.round(hitY)} of 768 from the top.`
 		);
 		return this.#nodes;
 	}
@@ -487,7 +418,7 @@ class Writer {
 		const { hitY, noteBase, flipNotes, flipTails, bodyRepeats, light, receptorsOnTop } =
 			this.#layout;
 		const { width } = column;
-		const { note, head, body } = stillNotes(column, this.#rhythm, (...line) => this.#say(...line));
+		const { note, head, body } = stillNotes(column, this.#rhythm);
 		const turned = (art: Art, turns: boolean) => (this.#up && turns ? flipped(art) : art);
 		const arts = {
 			tex: turned(note, flipNotes),
@@ -498,12 +429,6 @@ class Writer {
 			art ? [(art.height / art.width) * noteBase] : []
 		);
 		const height = Math.max(1, ...heights);
-		if (heights.some((other) => Math.abs(other - height) > 0.5))
-			this.#say(
-				'approximated',
-				'Heights of notes and ends',
-				'Malody has one height for both. The lower one gets empty space, and holds end in the middle of that.'
-			);
 		// A note has one size for all of its pictures, which start at the hit line.
 		const fit = (art: Art) => {
 			const own = (art.height / art.width) * noteBase;
@@ -511,13 +436,6 @@ class Writer {
 			const layer = { art, x: 0, y: this.#up ? 0 : height - own, width, height: own };
 			return joined(art.name, width, height, [layer]);
 		};
-		const [, , , alpha] = await this.#out.painter.average(body).catch(() => [0, 0, 0, 255]);
-		if (!bodyRepeats && alpha > 0 && alpha < 250)
-			this.#say(
-				'approximated',
-				'Hold bodies',
-				'They are partly transparent. Malody draws those a little fainter.'
-			);
 		const blank = drawn('blank', 'fill', [0, 0, 0, 0], 8, Math.max(1, (8 * height) / width));
 		const size = `${round(width)},${round(height)}`;
 		const middle = across(this.#left + x + width / 2);
@@ -570,7 +488,6 @@ class Writer {
 					frame: framesOf(await this.#pictures.frames(this.#name(`light-${n}`), [art]), 1)
 				})
 			);
-			this.#say('converted', 'Column lights');
 		}
 	}
 
@@ -579,13 +496,6 @@ class Writer {
 		const { tap, hold, columns, glow, hitY } = this.#layout;
 		const strips = [shown(tap), shown(hold)] as const;
 		const ms = Math.max(1, (strips[0] ?? strips[1])?.ms ?? 1);
-		if (strips[0] && strips[1] && retimed(strips[1], ms))
-			this.#say(
-				'approximated',
-				'Hold lighting animation',
-				'Malody has one speed for the light of notes and of holds.'
-			);
-		const written = [false, false];
 		for (const [i, column] of columns.entries()) {
 			const boxes = strips.map((strip, kind) => {
 				const scale = kind === 0 ? column.tapScale : column.holdScale;
@@ -599,7 +509,6 @@ class Writer {
 			const names = await Promise.all(
 				boxes.map(async (own, kind) => {
 					if (!own) return undefined;
-					written[kind] = true;
 					const arts = boxed(own.box, own.scale, width, height);
 					const frames = mapSome(arts, (art) => this.#seen(art));
 					const name = this.#name(`${kind === 0 ? 'hit' : 'hold'}-${i + 1}`);
@@ -621,15 +530,12 @@ class Writer {
 				})
 			);
 		}
-		if (written[0]) this.#say('converted', 'Hit lighting');
-		if (written[1]) this.#say('converted', 'Hold lighting');
 	}
 }
 
 /** The four judgements from best to worst, each with as many frames. Null if the skin has none. */
 export function gradesOf(
-	skin: Skin,
-	{ report }: Output
+	skin: Skin
 ): { grades: Some<Art>[]; width: number; height: number; ms: number } | null {
 	const found = GRADES.map(([rank, instead]) => {
 		const judgement = skin.judgements.get(rank) ?? skin.judgements.get(instead);
@@ -643,14 +549,6 @@ export function gradesOf(
 	const height = Math.max(...found.map((own) => (own ? own.box.height * own.scale : 0)));
 	const longest = Math.max(...found.map((own) => own?.strip.frames.length ?? 1));
 	const ms = found.find((own) => own && own.strip.frames.length > 1)?.strip.ms ?? 50;
-	if (found.some((own) => own && retimed(own.strip, ms)))
-		report.add('approximated', 'Judgement animations', 'Malody has one speed for all judgements.');
-	if (found.some((own) => !own))
-		report.add(
-			'dropped',
-			'Some judgements',
-			'The skin has no pictures for them, so they stay empty.'
-		);
 	const blank = drawn('blank', 'fill', [0, 0, 0, 0], 8, Math.max(1, (8 * height) / width));
 	const grades = found.map((own) => {
 		const [start, ...rest] = own ? boxed(own.box, own.scale, width, height) : [blank];
@@ -658,19 +556,12 @@ export function gradesOf(
 		while (rest.length < longest - 1) rest.push(rest.at(-1) ?? start);
 		return [start, ...rest] as Some<Art>;
 	});
-	report.add('converted', 'Judgements', '');
-	if (skin.judgements.has('marvellous') && skin.judgements.has('perfect'))
-		report.add(
-			'dropped',
-			'Perfect and okay judgements',
-			'Malody has four judgements. They get the pictures of marvellous, great, good and miss.'
-		);
 	return { grades, width, height, ms };
 }
 
 /** The values of the node, null if the skin has none. */
 async function judgementsOf(skin: Skin, out: Output): Promise<Values | null> {
-	const found = gradesOf(skin, out);
+	const found = gradesOf(skin);
 	if (!found) return null;
 	const { grades, width, height, ms } = found;
 	const last = Math.max(...grades.map((frames) => frames.length)) - 1;

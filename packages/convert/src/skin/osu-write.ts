@@ -10,7 +10,6 @@ import {
 } from './osu-read.ts';
 import type { Layer } from './image.ts';
 import {
-	RHYTHMS,
 	SCREEN_WIDTH,
 	stageWidth,
 	type Art,
@@ -22,7 +21,7 @@ import {
 	type Skin,
 	type Strip
 } from './model.ts';
-import { first, look, Output, retimed } from './output.ts';
+import { first, look, Output } from './output.ts';
 
 /** Quaver shows its cursor at 40 of 1080 pixels, osu! at its own size. */
 const CURSOR = (40 * 768) / 1080;
@@ -116,33 +115,15 @@ async function tall(out: Output, name: string, art: Art, height: number): Promis
 async function digits(out: Output, prefix: string, font: Digits, scale: number): Promise<void> {
 	for (const [glyph, { art, height }] of font.glyphs)
 		await tall(out, `${prefix}-${glyph}`, art, height * scale);
-	out.report.add('converted', prefix === 'score' ? 'Score digits' : 'Combo digits', '');
 }
 
 async function judgements(out: Output, skin: Skin): Promise<void> {
-	if (skin.judgements.size === 0) {
-		out.report.add('dropped', 'Judgements', 'The skin has none. osu! shows its own instead.');
-		return;
-	}
 	for (const [rank, { strip, height }] of skin.judgements) {
 		const [, name] = JUDGEMENT_NAMES[rank as Rank];
 		const { frames } = strip;
 		for (const [i, art] of frames.entries())
 			await tall(out, frames.length > 1 ? `${name}-${i}` : name, art, height / settled(rank));
-		if (retimed(strip, 50))
-			out.report.add(
-				'approximated',
-				'Judgement animations',
-				'osu! always plays them at 20 frames per second.'
-			);
 	}
-	if (skin.judgements.size < 6)
-		out.report.add(
-			'dropped',
-			'Some judgements',
-			`The skin has ${skin.judgements.size} of 6. osu! shows its own for the others.`
-		);
-	out.report.add('converted', 'Judgements', '');
 }
 
 async function shared(out: Output, skin: Skin): Promise<void> {
@@ -168,22 +149,11 @@ async function shared(out: Output, skin: Skin): Promise<void> {
 			await out.paint(`${name}.png`, width, height, [layer]);
 		} else if (extra !== 'cursor') await out.copy(`${name}.png`, art);
 	}
-	if (skin.extras.has('health-background') || skin.extras.has('health-foreground')) {
+	if (skin.extras.has('health-background') || skin.extras.has('health-foreground'))
 		for (const name of ['scorebar-ki', 'scorebar-kidanger', 'scorebar-kidanger2'])
 			await out.blank(`${name}.png`);
-		out.report.add(
-			'approximated',
-			'Health bar',
-			'The games place it differently. Its pictures are turned to fit.'
-		);
-	}
-	const others = [...skin.extras.keys()].filter((extra) => !extra.startsWith('health'));
-	if (others.length > 0)
-		out.report.add('converted', 'Cursor, pause screen and grades', others.join(', '));
 	for (const [sound, { file, extension }] of skin.sounds)
 		out.files.set(`${OSU_SOUNDS[sound]}.${extension}`, file);
-	if (skin.sounds.size > 0)
-		out.report.add('converted', 'Sounds', [...skin.sounds.keys()].join(', '));
 	// Without these, osu! would add its own effects.
 	for (const name of ['particle50', 'particle100', 'particle300', 'comboburst-mania', 'star2'])
 		await out.blank(`${name}.png`);
@@ -240,20 +210,12 @@ class Writer {
 	async write(): Promise<string> {
 		const layout = this.#layout;
 		const { keys, columns } = layout;
-		const report = this.#out.report;
 		const widths = columns.map(({ width }) => Math.max(1, Math.round(width / OSU_UNIT)));
 		const gaps = columns.slice(0, -1).map(({ gap }) => Math.round(gap / OSU_UNIT));
 		const stage = [...widths, ...gaps].reduce((a, b) => a + b);
 		const left = (SCREEN_WIDTH / 2 + layout.centre) / OSU_UNIT - stage / 2;
 		const wanted = Math.round(layout.hitY / OSU_UNIT);
 		const hit = Math.min(480, Math.max(240, wanted));
-		if (hit !== wanted)
-			report.add(
-				'approximated',
-				'Hit position',
-				`osu! takes 240 to 480. This skin would need ${wanted}, so it gets ${hit}.`,
-				keys
-			);
 
 		this.#lines = ['[Mania]'];
 		this.#set('Keys', keys);
@@ -276,28 +238,13 @@ class Writer {
 
 		await this.#stage(widths.map((width) => width * OSU_UNIT));
 		for (const [i, column] of columns.entries()) await this.#column(i, column, widths[i] ?? 1);
-		await this.#lighting('tap', 'LightingN', 'Hit lighting');
-		await this.#lighting('hold', 'LightingL', 'Hold lighting');
+		await this.#lighting('tap', 'LightingN');
+		await this.#lighting('hold', 'LightingL');
 
-		report.add('converted', 'Notes and holds', '', keys);
-		report.add('converted', 'Receptors', '', keys);
-		report.add(
-			'converted',
-			'Layout',
-			`Columns ${[...new Set(widths)].join(' and ')} wide, hit position ${hit}, judgements at ${Math.round(layout.judgementY / OSU_UNIT)}, combo at ${Math.round(layout.comboY / OSU_UNIT)}.`,
-			keys
-		);
 		return this.#lines.join('\r\n');
 	}
 
 	async #column(i: number, column: Layout['columns'][number], width: number): Promise<void> {
-		if (column.note.length > 1)
-			this.#out.report.add(
-				'approximated',
-				'Note colours',
-				`The skin colours notes by rhythm. osu! colours them by column only, so every note gets the colour of ${RHYTHMS[this.#rhythm]} notes.`,
-				this.#layout.keys
-			);
 		const n = i + 1;
 		const note = column.note[this.#rhythm] ?? column.note[0];
 		const head = column.head[this.#rhythm] ?? column.head[0];
@@ -330,21 +277,7 @@ class Writer {
 		if (backdrop) {
 			const [r, g, b, a] = await out.painter.average(backdrop.art);
 			behind = [r, g, b, a * backdrop.alpha];
-			if (!backdrop.art.shape)
-				out.report.add(
-					'approximated',
-					'Stage background',
-					`osu! takes a colour instead of a picture. It gets the mean colour, ${r}, ${g}, ${b}.`,
-					keys
-				);
 		}
-		if (behind && behind[3] > 0 && gaps > 0)
-			out.report.add(
-				'approximated',
-				'Space between columns',
-				'osu! draws no background there, so the gaps show what is behind the stage.',
-				keys
-			);
 		for (const [i, { background, light }] of columns.entries()) {
 			this.#set(`Colour${i + 1}`, text(halved(behind ?? background ?? [0, 0, 0, 0])));
 			// osu! shows a colour without alpha as an opaque one.
@@ -396,20 +329,10 @@ class Writer {
 				{ art: light.art, x: 0, y: 0, width, height: light.height }
 			]);
 			this.#set('LightPosition', Math.round(light.bottom / OSU_UNIT));
-		} else {
-			await out.blank(`${lightName}.png`);
-			if (light)
-				out.report.add(
-					'dropped',
-					'Column lights',
-					'The skin gives them no colour, so the source game does not show them either.',
-					keys
-				);
-		}
-		out.report.add('converted', 'Stage', '', keys);
+		} else await out.blank(`${lightName}.png`);
 	}
 
-	async #lighting(kind: 'tap' | 'hold', key: string, what: string): Promise<void> {
+	async #lighting(kind: 'tap' | 'hold', key: string): Promise<void> {
 		const { columns, glow, keys } = this.#layout;
 		const strip = this.#layout[kind];
 		const name = this.#name(key.toLowerCase());
@@ -439,13 +362,5 @@ class Writer {
 			]);
 		}
 		this.#set(`${key}Width`, widths.join(','));
-		if (retimed(strip, Math.max(1000 / 60, 170 / strip.frames.length)))
-			this.#out.report.add(
-				'approximated',
-				`${what} animation`,
-				'osu! sets the speed itself: 0.17 seconds, or 60 frames per second for long ones.',
-				keys
-			);
-		this.#out.report.add('converted', what, '', keys);
 	}
 }

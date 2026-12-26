@@ -37,10 +37,6 @@ fn malody(change: impl FnOnce(&mut Value)) -> Map {
     one("x.mc", &mc(change))
 }
 
-fn losses(map: &Map) -> Vec<&str> {
-    map.losses.iter().map(|item| item.what.as_str()).collect()
-}
-
 fn reason(change: impl FnOnce(&mut Value)) -> String {
     let mut result = read("x.mc", mc(change).as_bytes());
     assert!(result.maps.is_empty());
@@ -73,18 +69,12 @@ fn notes_are_timed_over_the_bpm_changes() {
 fn every_game_gets_the_same_notes() {
     let map = malody(|_| {});
     for target in [Game::Osu, Game::Quaver, Game::Etterna] {
-        let (out, result) = convert(&map, target);
+        let (out, _) = convert(&map, target);
         assert_same(&notes(&out), &wanted(), 1.01);
         // The speed goes on after the BPM change, where osu! and Quaver would reset it.
         for (ms, speed) in [(8000.0, 200.0), (9000.0, 400.0), (13000.0, 187.5)] {
             assert!((common::speed(&out, ms) - speed).abs() < 0.01, "{target:?}");
         }
-        assert!(
-            result
-                .report
-                .iter()
-                .any(|item| item.what == "Scroll velocity")
-        );
     }
 }
 
@@ -117,7 +107,6 @@ fn details_are_read() {
     let song = old.summary();
     assert_eq!([&song.title, &song.title_original], ["渡り", "渡り"]);
     assert_eq!((old.preview_us, song.background), (None, None));
-    assert!(old.losses.is_empty(), "{:?}", old.losses);
     // Only the original title.
     let song = malody(|chart| chart["meta"]["song"] = json!({ "titleorg": "渡り" })).summary();
     assert_eq!([&song.title, &song.title_original], ["渡り", "渡り"]);
@@ -140,11 +129,10 @@ fn keysounds_are_not_taken_for_the_song() {
     assert_eq!(map.chart.hitsounds.len(), 2);
     assert_eq!(map.chart.hitsounds[0].volume, Some(70));
     assert_same(&notes(&map), &wanted(), 0.001);
-    assert!(losses(&map).contains(&"1 sound"));
 }
 
 #[test]
-fn what_makes_no_sense_is_left_out_and_counted() {
+fn what_makes_no_sense_is_left_out() {
     let map = malody(|chart| {
         let list = chart["note"].as_array_mut().unwrap();
         list.push(json!({ "beat": [3, 1, 0], "column": 0 }));
@@ -163,10 +151,6 @@ fn what_makes_no_sense_is_left_out_and_counted() {
             .push(json!({ "beat": [9, 0, 1], "jump": 4 }));
     });
     assert_eq!(map.chart.notes.len(), 4);
-    let lost = losses(&map);
-    for what in ["4 notes", "3 BPM changes", "1 effect", "2 notes"] {
-        assert!(lost.contains(&what), "{what}: {lost:?}");
-    }
 }
 
 #[test]
@@ -185,12 +169,10 @@ fn time_signatures_go_with_the_bpm() {
         chart["effect"] = json!([{ "beat": [16, 0, 1], "sign": 3 }]);
     });
     assert_eq!(signatures(&at_change), [4, 3, 3]);
-    assert!(at_change.losses.is_empty(), "{:?}", at_change.losses);
     let between = malody(|chart| {
         chart["effect"] = json!([{ "beat": [18, 0, 1], "sign": 3.0 }]);
     });
     assert_eq!(signatures(&between), [4, 4, 3]);
-    assert_eq!(losses(&between), ["1 time signature"]);
 }
 
 #[test]
@@ -226,7 +208,7 @@ fn every_game_and_key_count_can_become_malody() {
             maps.push(one("x.ssc", &ssc(keys, &song(keys, true))));
         }
         for map in maps {
-            let (file, out, result) = to_malody(&map);
+            let (file, out, _) = to_malody(&map);
             let song = song(keys, map.game == Game::Etterna);
             assert_same(&notes(&out), &expected(&song, Game::Malody), 1.51);
             for ms in [1500.0, 8000.0, 9100.0, 12300.0] {
@@ -247,8 +229,6 @@ fn every_game_and_key_count_can_become_malody() {
             );
             assert_eq!((was.creator, was.background), (is.creator, is.background));
             assert_eq!(out.preview_us, Some(4_321_000));
-            let mines = result.report.iter().any(|item| item.what.contains("mine"));
-            assert_eq!(mines, map.game == Game::Etterna);
         }
     }
 }
@@ -306,7 +286,7 @@ fn notes_do_not_fall_onto_each_other() {
 }
 
 #[test]
-fn keysounds_go_along_and_hit_sounds_are_reported() {
+fn keysounds_go_along() {
     let map = lines(
         &["0,400,4,1,0,60,1,0"],
         &[
@@ -322,12 +302,6 @@ fn keysounds_go_along_and_hit_sounds_are_reported() {
     assert_eq!(file["note"][0]["sound"], "kick.wav");
     assert_eq!(file["note"][0]["vol"], 70);
     assert!(file["note"][1].get("sound").is_none());
-    assert!(
-        result
-            .report
-            .iter()
-            .any(|item| item.what == "Hit sounds of 1 note")
-    );
 }
 
 #[test]

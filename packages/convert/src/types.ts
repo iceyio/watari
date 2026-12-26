@@ -27,17 +27,6 @@ export function skinKeys(target: Game, malody: MalodyVersion = '4.3.7'): readonl
 	return target === 'malody' && malody === 'V' ? FROM_FOUR : SKIN_KEYS[target];
 }
 
-/**
- * One line of the report. `chart` is null when it is about the whole song or skin. For a skin it is
- * the key count.
- */
-export interface ReportItem {
-	level: 'converted' | 'approximated' | 'dropped';
-	what: string;
-	why: string;
-	chart: number | null;
-}
-
 /** A difficulty that can be converted. */
 export interface Chart {
 	id: number;
@@ -198,7 +187,6 @@ export interface ConvertRequest extends MapSettings, PictureChoices {
 export interface Converted {
 	fileName: string;
 	file: Blob;
-	report: ReportItem[];
 }
 
 /** What is chosen for one song or skin, apart from what counts for all maps. */
@@ -215,7 +203,6 @@ export interface BatchEntry {
 	item: BatchItem;
 	/** Why it is not in the archive, null if it is. */
 	problem: string | null;
-	report: ReportItem[];
 }
 
 export interface Batch {

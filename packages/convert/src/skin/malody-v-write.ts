@@ -9,10 +9,8 @@ import {
 	digits,
 	gradesOf,
 	joined,
-	listed,
 	lit,
 	Pictures,
-	reportExtras,
 	shown,
 	stillNotes,
 	withBarLine
@@ -32,7 +30,6 @@ import {
 } from './malody-v-modules.ts';
 import {
 	meanWidth,
-	top,
 	tune,
 	tuningOf,
 	type Art,
@@ -41,7 +38,7 @@ import {
 	type Layout,
 	type Skin
 } from './model.ts';
-import { centred, retimed, type Output } from './output.ts';
+import { centred, type Output } from './output.ts';
 import { write, type Field } from './protobuf.ts';
 import { stretchedBody } from './quaver-write.ts';
 
@@ -104,27 +101,11 @@ export async function writeMalodyV(
 	out: Output
 ): Promise<void> {
 	const { keys } = layout;
-	if (skin.sounds.size > 0)
-		out.report.add(
-			'dropped',
-			'Sounds',
-			`Malody V plays those of a skin by a script or for single moments, and Watari writes neither: ${[...skin.sounds.keys()].join(', ')}.`
-		);
-	reportExtras(skin, out);
 	const writer = new Writer(withBarLine(skin, layout), rhythm, out);
 	await writer.stage();
 	await writer.columns();
 	await writer.glow();
 	const own = [...(await writer.judgements(skin)), ...(await writer.counters(skin))];
-	const missing = (['judgements', 'combo', 'score', 'accuracy'] as const).filter(
-		(part) => !own.includes(part)
-	);
-	if (missing.length > 0)
-		out.report.add(
-			'approximated',
-			listed(missing),
-			'The skin has no pictures for them, so Malody V shows its own.'
-		);
 
 	const desc = `${keys}K`;
 	const meta = write.message(1, [
@@ -162,9 +143,8 @@ class Writer {
 	#judgePos: number;
 	/** Units of the model for one on the track. */
 	#unit: number;
-	/** Where the middle of a note is when it should be hit, and how far the format moves that down. */
+	/** Where the middle of a note is when it should be hit. */
 	#line: number;
-	#shift: number;
 
 	constructor(layout: Layout, rhythm: number, out: Output) {
 		this.#layout = layout;
@@ -181,43 +161,12 @@ class Writer {
 		const one = this.#scale * TO_UNITS;
 		const wish = Math.round((768 - this.#line) / one - HIT_LINE);
 		this.#judgePos = clamp(wish, JUDGE_POS);
-		this.#shift = 768 - (this.#judgePos + HIT_LINE) * one - this.#line;
-		if (wish !== this.#judgePos)
-			this.#say(
-				'approximated',
-				'Hit position',
-				`Malody V cannot have it at ${Math.round(hitY)} of 768 on a stage this wide. It is at ${Math.round(hitY + this.#shift)}, and the receptors with it.`
-			);
-	}
-
-	#say(level: 'converted' | 'approximated' | 'dropped', what: string, why = ''): void {
-		this.#out.report.add(level, what, why, this.#layout.keys);
 	}
 
 	/** Columns of one width without gaps, in the middle of the screen, with notes that fall down. */
 	#straighten(): void {
-		const { columns, centre, scroll } = this.#layout;
+		const { columns } = this.#layout;
 		const width = meanWidth(this.#layout);
-		if (columns.some((column) => Math.abs(column.width - width) > 0.5))
-			this.#say(
-				'approximated',
-				'Column widths',
-				`In Malody V all columns are as wide, so each gets the average of ${Math.round(width)}.`
-			);
-		if (columns.slice(0, -1).some(({ gap }) => Math.abs(gap) > 0.5))
-			this.#say('approximated', 'Gaps between columns', 'Malody V has none.');
-		if (Math.abs(centre) > 0.5)
-			this.#say(
-				'approximated',
-				'Stage position',
-				'Malody V always has the stage in the middle of the screen.'
-			);
-		if (scroll === 'up')
-			this.#say(
-				'approximated',
-				'Notes that go up',
-				'No setting for that is known in skins for Malody V, so notes fall down.'
-			);
 		this.#layout = {
 			...this.#layout,
 			centre: 0,
@@ -235,11 +184,6 @@ class Writer {
 		if (Math.abs(scale * WIDTH - width) < 0.01) return scale;
 		const columnWidth = (scale * WIDTH) / keys;
 		this.#layout = tune(this.#layout, { ...tuningOf(this.#layout), columnWidth });
-		this.#say(
-			'approximated',
-			'Stage width',
-			`Malody V has stages from ${Math.round(SCALE[0] * WIDTH)} to ${Math.round(SCALE[1] * WIDTH)} wide. Columns are ${Math.round(columnWidth)} wide instead of ${Math.round(width / keys)}.`
-		);
 		return scale;
 	}
 
@@ -251,43 +195,11 @@ class Writer {
 		});
 		const tallest = Math.max(...heights);
 		const one = NOTE_HEIGHT * this.#scale * TO_UNITS;
-		const height = clamp(tallest / one, FACTOR) * one;
-		const isLow = height - tallest > 0.5;
-		const { columns } = this.#layout;
-		// Bodies run from the middle of the head to the middle of the end.
-		const isShort = (art: Art) => height / 2 - this.#tall(art) > 0.5;
-		const effects = [
-			...(columns.some((column) => isShort(this.#still(column).head))
-				? ['heads lower than half of it leave a gap before the body']
-				: []),
-			...(columns.some(({ tail }) => tail && isShort(tail))
-				? ['ends lower than half of it let the body show above them, which makes holds look longer']
-				: [])
-		];
-		const holds = `Holds start and end in the middle of that height${effects.length > 0 ? `, so ${effects.join(', and ')}` : ''}.`;
-		if (heights.some((other) => tallest - other > 0.5))
-			this.#say(
-				'approximated',
-				'Heights of notes and ends',
-				`All get that of the highest, since Malody V has their middle on the hit line. The lower ones get empty space.${isLow ? '' : ` ${holds}`}`
-			);
-		if (isLow)
-			this.#say(
-				'approximated',
-				'Low notes',
-				`Malody V has notes from ${Math.round(height)} high on a stage this wide, so these get empty space above. ${holds}`
-			);
-		if (tallest - height > 0.5)
-			this.#say(
-				'approximated',
-				'High notes',
-				`Malody V has notes up to ${Math.round(height)} high on a stage this wide. What is above that is cut off.`
-			);
-		return height;
+		return clamp(tallest / one, FACTOR) * one;
 	}
 
 	#still(column: Column) {
-		return stillNotes(column, this.#rhythm, (...line) => this.#say(...line));
+		return stillNotes(column, this.#rhythm);
 	}
 
 	/** The height of a picture that is as wide as a note. */
@@ -458,12 +370,6 @@ class Writer {
 				{ layer: LAYER.under, order: ORDER.bar },
 				{ usage: 9 }
 			);
-		this.#say('converted', 'Stage');
-		this.#say(
-			'converted',
-			'Layout',
-			`Stage ${Math.round(width)} wide with ${columns.length} columns, hit position ${Math.round(hitY + this.#shift)} of 768 from the top.`
-		);
 	}
 
 	/** The middle of a column, from the middle of the stage. */
@@ -477,8 +383,6 @@ class Writer {
 			await this.#keys(i, column);
 			this.#touch(i);
 		}
-		this.#say('converted', 'Notes and holds');
-		this.#say('converted', 'Receptors');
 	}
 
 	async #notes(n: number, column: Column): Promise<void> {
@@ -505,8 +409,7 @@ class Writer {
 				),
 				{ usage: 1, column: n }
 			);
-		const { report } = this.#out;
-		const { frames } = stretchedBody(column.body, this.#layout, report, 'Malody V');
+		const { frames } = stretchedBody(column.body, this.#layout);
 		module(`note-${n}`, NOTE, [await picture(`note-${n}`, note), []]);
 		module(`hold-${n}`, HOLD, [
 			await picture(`head-${n}`, head),
@@ -528,7 +431,6 @@ class Writer {
 		if (light && lighted && (await this.#alpha(lighted)) > 0) {
 			const spot = { layer: LAYER.under, order: ORDER.light };
 			await this.#image(`light-${column}`, lighted, box(light), spot, { column, trigger: PRESSED });
-			this.#say('converted', 'Column lights');
 		}
 		const layer = receptorsOnTop ? LAYER.over : LAYER.under;
 		await this.#image(
@@ -545,16 +447,6 @@ class Writer {
 			{ layer, order: ORDER.pressed },
 			{ column, trigger: PRESSED }
 		);
-		const covers =
-			top(pressed) <= top(receptor) + 1 &&
-			pressed.bottom >= receptor.bottom - 1 &&
-			(await this.#alpha(pressed.art)) >= 250;
-		if (!covers && (await this.#alpha(receptor.art)) > 0)
-			this.#say(
-				'approximated',
-				'Pressed keys',
-				'Malody V draws them over the normal ones, which can show through or beside them.'
-			);
 	}
 
 	/** How much of a picture is solid, from 0 to 255. */
@@ -588,9 +480,9 @@ class Writer {
 	/** Hit lighting. */
 	async glow(): Promise<void> {
 		const { tap, hold, columns, glow, hitY } = this.#layout;
-		for (const [name, what, strip, scaleOf, trigger] of [
-			['hit', 'Hit lighting', shown(tap), ({ tapScale }: Column) => tapScale, HIT],
-			['hold-light', 'Hold lighting', shown(hold), ({ holdScale }: Column) => holdScale, HELD]
+		for (const [name, strip, scaleOf, trigger] of [
+			['hit', shown(tap), ({ tapScale }: Column) => tapScale, HIT],
+			['hold-light', shown(hold), ({ holdScale }: Column) => holdScale, HELD]
 		] as const) {
 			if (!strip) continue;
 			const box = centred(strip.frames);
@@ -602,7 +494,7 @@ class Writer {
 				const frames = boxed(box, scale, width, height);
 				const base = await this.#pictures.frames(`${name}-${i + 1}`, frames);
 				const { place, sides } = this.#put(
-					{ x: this.#middle(i) + glow.x, y: hitY + this.#shift + glow.y, width, height },
+					{ x: this.#middle(i) + glow.x, y: hitY + glow.y, width, height },
 					{ layer: LAYER.front, order: ORDER.glow }
 				);
 				this.#module(
@@ -618,14 +510,7 @@ class Writer {
 					]),
 					{ column: i + 1, trigger }
 				);
-				this.#say('converted', what);
 			}
-			if (retimed(strip, 1000 / fps))
-				this.#say(
-					'approximated',
-					`${what} animation`,
-					'Malody V has a whole number of pictures in a second.'
-				);
 		}
 	}
 
@@ -638,7 +523,7 @@ class Writer {
 
 	/** Returns the parts of the game that the skin replaces. */
 	async judgements(skin: Skin): Promise<'judgements'[]> {
-		const found = gradesOf(skin, this.#out);
+		const found = gradesOf(skin);
 		if (!found) return [];
 		const { grades, width, height, ms } = found;
 		const fps = Math.max(1, Math.round(1000 / ms));
@@ -661,7 +546,6 @@ class Writer {
 		const signs = ['dot', 'percent'];
 		const combo = skin.combo && (await digits(skin.combo, 'combo', signs, this.#out));
 		const score = skin.score && (await digits(skin.score, 'score', signs, this.#out));
-		if (combo || score) this.#out.report.add('converted', 'Score and combo digits', '');
 		const spot = { layer: LAYER.front, order: ORDER.digits };
 		const add = (
 			[name, files, text]: [name: string, files: string, text: string],

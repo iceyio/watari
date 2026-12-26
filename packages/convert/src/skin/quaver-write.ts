@@ -1,10 +1,8 @@
-import { Report } from './folder.ts';
 import { drawn, shrink, type Layer } from './image.ts';
 import {
 	columnEdges,
 	mapSome,
 	meanWidth,
-	RHYTHMS,
 	stageWidth,
 	top,
 	type Colour,
@@ -27,8 +25,6 @@ const text = ([r, g, b, a]: Colour): string =>
 	(a >= 254.5 ? [r, g, b] : [r, g, b, a]).map(Math.round).join(',');
 const mean = (values: number[]): number =>
 	values.length === 0 ? 0 : values.reduce((a, b) => a + b) / values.length;
-const uneven = (values: number[], by: number): boolean =>
-	Math.max(...values) - Math.min(...values) > by;
 /** The common scale of digits, as far as Quaver can say it. */
 const percent = (value: number): number => Math.min(1000, Math.max(1, Math.round(value * 100)));
 
@@ -38,7 +34,6 @@ export async function writeQuaver(
 	author: string,
 	out: Output
 ): Promise<void> {
-	const { report } = out;
 	const common: string[] = [];
 
 	// Quaver gives every frame the size of the first, osu! shows each at its own.
@@ -70,14 +65,7 @@ export async function writeQuaver(
 				frames
 			);
 		}
-		report.add('converted', 'Judgements', '');
 	}
-	if (skin.judgements.size < 6)
-		report.add(
-			'dropped',
-			skin.judgements.size === 0 ? 'Judgements' : 'Some judgements',
-			`The skin has ${skin.judgements.size} of 6. Quaver shows its own for the others.`
-		);
 
 	if (skin.combo)
 		common.push(`ComboDisplayScale = ${percent(await digits(out, 'combo', skin.combo))}`);
@@ -89,7 +77,6 @@ export async function writeQuaver(
 			`AccuracyDisplayScale = ${Math.round(scale * 0.6)}`
 		);
 	}
-	if (skin.combo || skin.score) report.add('converted', 'Score and combo digits', '');
 	if (await extras(out, skin))
 		common.push('HealthBarType = Vertical', 'HealthBarKeysAlignment = RightStage');
 
@@ -177,19 +164,12 @@ async function digits(out: Output, name: string, font: Digits): Promise<number> 
 				{ art, x: -cut / 2, y: 0, width, height: tall }
 			]);
 	}
-	if (font.overlap !== 0)
-		out.report.add(
-			'approximated',
-			'Overlap of digits',
-			'Quaver has no setting for it, so the digits were cut or widened at the sides.'
-		);
 	return scale;
 }
 
 /** Cursor, pause screen, grades, health bar and sounds. True if there is a health bar. */
 async function extras(out: Output, skin: Skin): Promise<boolean> {
 	let health = false;
-	const done: string[] = [];
 	for (const [extra, art] of skin.extras) {
 		const path = `${QUAVER_EXTRAS[extra]}.png`;
 		const [w, h] = [art.width / art.density, art.height / art.density];
@@ -201,7 +181,6 @@ async function extras(out: Output, skin: Skin): Promise<boolean> {
 			health = true;
 			continue;
 		}
-		done.push(extra);
 		if (extra === 'cursor') {
 			// Quaver makes it square.
 			const side = Math.max(art.width, art.height);
@@ -210,62 +189,17 @@ async function extras(out: Output, skin: Skin): Promise<boolean> {
 			await out.paint(path, side, side, [{ art, x, y, width: art.width, height: art.height }]);
 		} else await out.copy(path, art, 1 / art.density);
 	}
-	if (done.length > 0)
-		out.report.add('converted', 'Cursor, pause screen and grades', done.join(', '));
-	if (health)
-		out.report.add(
-			'approximated',
-			'Health bar',
-			'The games place it differently. Its pictures are turned to fit.'
-		);
-	const kept: string[] = [];
 	for (const [sound, { file, extension }] of skin.sounds)
-		if (extension === 'wav') {
-			out.files.set(`${QUAVER_SOUNDS[sound]}.wav`, file);
-			kept.push(sound);
-		} else
-			out.report.add(
-				'dropped',
-				`Sound: ${sound}`,
-				`Quaver reads .wav only, this is .${extension}.`
-			);
-	if (kept.length > 0) out.report.add('converted', 'Sounds', kept.join(', '));
+		if (extension === 'wav') out.files.set(`${QUAVER_SOUNDS[sound]}.wav`, file);
 	return health;
 }
 
 async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 	const { keys, columns, light, backdrop, hint, hitLine, glow } = layout;
-	const { report } = out;
 	const folder = `${keys}k`;
 	const size = Math.max(1, Math.round(meanWidth(layout)));
 	const gaps = columns.slice(0, -1).map(({ gap }) => gap);
 	const gap = Math.round(mean(gaps));
-	if (
-		uneven(
-			columns.map(({ width }) => width),
-			0.5
-		)
-	)
-		report.add(
-			'approximated',
-			'Column widths',
-			`Quaver has one width for all columns. They get the mean, ${size}.`,
-			keys
-		);
-	if (uneven(gaps, 0.5))
-		report.add(
-			'approximated',
-			'Column spacing',
-			`Quaver has one space for all columns. They get the mean, ${gap}.`,
-			keys
-		);
-	if (layout.scroll === 'up')
-		report.add(
-			'approximated',
-			'Upscroll',
-			'In Quaver the direction is a setting of the player. Set the scroll direction to up there.',
-			keys
-		);
 
 	// Quaver derives the hit position of a column from the height of its receptor, and draws the
 	// pressed picture in the size of the other one. So all of them get the same box.
@@ -291,14 +225,10 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 	const receptorTop = 768 - offset - drawnHeight;
 
 	const coloured = columns.some(({ note, head }) => note.length > 1 || head.length > 1);
-	if (coloured)
-		report.add('converted', 'Note colours', `One for each of ${RHYTHMS.length} note values.`, keys);
 	for (const [i, column] of columns.entries()) {
 		const n = i + 1;
 		const objects = `${folder}/HitObjects`;
 		const [note, head] = [column.note[0], column.head[0]];
-		if (note.frames.length > 1 || head.frames.length > 1)
-			report.add('approximated', 'Animated notes', 'Notes stand still in Quaver.', keys);
 		await out.copy(`${objects}/note-hitobject-${n}.png`, first(note));
 		await out.copy(`${objects}/note-holdhitobject-${n}.png`, first(head));
 		for (const [snap, suffix] of coloured ? SNAPS.entries() : [])
@@ -310,11 +240,7 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 					`${objects}/${name}-${n}-${suffix}.png`,
 					first(strips[snap + 1] ?? strips.at(-1) ?? strips[0])
 				);
-		await strip(
-			out,
-			`${objects}/note-holdbody-${n}`,
-			stretchedBody(column.body, layout, report, 'Quaver')
-		);
+		await strip(out, `${objects}/note-holdbody-${n}`, stretchedBody(column.body, layout));
 		if (column.tail) await out.copy(`${objects}/note-holdend-${n}.png`, column.tail);
 		for (const [state, { art, height, bottom }] of [
 			['up', column.receptor],
@@ -331,13 +257,6 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 			]);
 	}
 	const ends = columns.filter(({ tail }) => tail).length;
-	if (ends > 0 && ends < keys)
-		report.add(
-			'approximated',
-			'Ends of holds',
-			'Quaver draws them on all columns or on none.',
-			keys
-		);
 
 	const stage = Math.max(1, size * keys + gap * (keys - 1));
 	const ini = [
@@ -371,15 +290,14 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 		ini.push(`ColumnLightingOffsetY = ${Math.round(receptorTop - light.bottom)}`);
 		for (const [i, { light: tint }] of columns.entries())
 			if (tint) ini.push(`ColumnColor${i + 1} = ${text(tint)}`);
-		report.add('converted', 'Column lights', '', keys);
 	} else await out.blank(`${folder}/Lighting/column-lighting.png`);
 
 	const middle = receptorTop + drawnHeight / 2;
 	ini.push(`HitLightingX = ${Math.round(glow.x)}`);
 	ini.push(`HitLightingY = ${Math.round(layout.hitY + glow.y - middle)}`);
-	for (const [kind, name, key, what] of [
-		['tap', 'hitlighting', 'HitLighting', 'Hit lighting'],
-		['hold', 'holdlighting', 'HoldLighting', 'Hold lighting']
+	for (const [kind, name, key] of [
+		['tap', 'hitlighting', 'HitLighting'],
+		['hold', 'holdlighting', 'HoldLighting']
 	] as const) {
 		const frames = layout[kind];
 		const path = `${folder}/Lighting/${name}`;
@@ -388,8 +306,6 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 			continue;
 		}
 		const scales = columns.map((column) => column[`${kind}Scale`]);
-		if (uneven(scales, 0.02))
-			report.add('approximated', what, 'Quaver has one size for all columns.', keys);
 		let smaller: number;
 		if (frames.frames.length === 1) {
 			const { width, height } = first(frames);
@@ -402,7 +318,6 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 		// A sheet that had to be made smaller is drawn larger again.
 		ini.push(`${key}Scale = ${Math.round((mean(scales) / QUAVER_PIXEL / smaller) * 100)}`);
 		ini.push(`${key}Fps = ${Math.max(1, Math.round(1000 / Math.max(1, frames.ms)))}`);
-		report.add('converted', what, '', keys);
 	}
 
 	// Colours and lines of the columns become one picture across the stage.
@@ -451,38 +366,16 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 				alpha: 0.9
 			});
 		await out.paint(overlay, stage * 2, height * 2, layers);
-		if (hint && hint.y + hint.height / 2 > 1)
-			report.add(
-				'approximated',
-				'Hit line picture',
-				'Quaver draws it above the hit position only, so its lower half is cut off.',
-				keys
-			);
 	} else await out.blank(overlay);
 
-	report.add('converted', 'Notes and holds', '', keys);
-	report.add('converted', 'Receptors', '', keys);
-	report.add('converted', 'Stage', '', keys);
-	report.add(
-		'converted',
-		'Layout',
-		`Columns ${size} wide, hit position ${Math.round(layout.hitY)} of 768 from the top.`,
-		keys
-	);
 	return ini;
 }
 
 /** Quaver and Malody V stretch the body over the hold, while osu! may repeat it. */
-export function stretchedBody(strip: Strip, layout: Layout, report: Report, game: string): Strip {
+export function stretchedBody(strip: Strip, layout: Layout): Strip {
 	if (!layout.bodyRepeats) return strip;
 	const { width, height } = first(strip);
 	if (height <= 4 || width <= 1) return strip;
-	report.add(
-		'approximated',
-		'Hold bodies',
-		`The skin repeats their picture. ${game} stretches it over the whole hold.`,
-		layout.keys
-	);
 	if (height <= width * 8) return strip;
 	// Far more than fits on a hold: a piece from the middle shows what it looks like.
 	const y = Math.round((height - width) / 2);

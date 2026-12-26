@@ -1,4 +1,4 @@
-import { Folder, MOST_FRAMES, Report, reportUnused } from './folder.ts';
+import { Folder, MOST_FRAMES } from './folder.ts';
 import { drawn } from './image.ts';
 import { colour, number, parseQuaverIni, plain, Section } from './ini.ts';
 import {
@@ -206,13 +206,12 @@ export async function quaverIni(folder: Folder): Promise<Map<string, Section>> {
 
 export async function readQuaver(
 	folder: Folder,
-	report: Report,
 	ini: Map<string, Section>,
 	keyCounts: Some<number>
 ): Promise<Skin> {
 	const general = ini.get('GENERAL') ?? new Section();
 	const layouts: Layout[] = [];
-	for (const keys of keyCounts) layouts.push(await new Reader(folder, report, ini, keys).layout());
+	for (const keys of keyCounts) layouts.push(await new Reader(folder, ini, keys).layout());
 
 	const first = new Settings([ini.get(`${keyCounts[0]}K`)]);
 	const judgements: Skin['judgements'] = new Map();
@@ -220,7 +219,7 @@ export async function readQuaver(
 	const height = size >= 0 && size <= 255 ? size : 100;
 	const ms = 1000 / Math.max(1, first.whole('JudgementHitBurstFps', 30));
 	for (const rank of RANKS) {
-		const strip = await stripOf(folder, report, 'Judgements', QUAVER_JUDGEMENTS[rank], ms);
+		const strip = await stripOf(folder, 'Judgements', QUAVER_JUDGEMENTS[rank], ms);
 		if (strip) judgements.set(rank, { strip, height });
 	}
 
@@ -236,7 +235,7 @@ export async function readQuaver(
 	const extras: Skin['extras'] = new Map();
 	for (const [extra, path] of Object.entries(QUAVER_EXTRAS) as [Extra, string][]) {
 		const slash = path.indexOf('/');
-		const strip = await stripOf(folder, report, path.slice(0, slash), path.slice(slash + 1), 0);
+		const strip = await stripOf(folder, path.slice(0, slash), path.slice(slash + 1), 0);
 		if (strip) extras.set(extra, strip.frames[0]);
 	}
 	const sounds: Skin['sounds'] = new Map();
@@ -264,7 +263,6 @@ const still = (art: Art): Strip => ({ frames: [art], ms: 0 });
 /** `name@ROWSxCOLUMNS.png` cut into its frames, or the single picture. */
 async function stripOf(
 	folder: Folder,
-	report: Report,
 	directory: string,
 	name: string,
 	ms: number
@@ -278,13 +276,8 @@ async function stripOf(
 		const sheet = await folder.art(path);
 		if (!sheet) return null;
 		const [width, height] = [Math.floor(sheet.width / columns), Math.floor(sheet.height / rows)];
-		if (width < 1 || height < 1) {
-			report.add('dropped', path, 'The sheet has fewer pixels than frames.');
-			return null;
-		}
+		if (width < 1 || height < 1) return null;
 		const count = Math.min(rows * columns, MOST_FRAMES);
-		if (count < rows * columns)
-			report.add('dropped', path, `Only the first ${MOST_FRAMES} frames are converted.`);
 		if (rows * columns === 1) return { frames: [sheet], ms };
 		const frame = (i: number): Art => ({
 			...sheet,
@@ -301,16 +294,14 @@ async function stripOf(
 
 class Reader {
 	#folder: Folder;
-	#report: Report;
 	#keys: number;
 	#settings: Settings;
 	#own: Section | undefined;
 	#common: Section | undefined;
 	#shared: boolean;
 
-	constructor(folder: Folder, report: Report, ini: Map<string, Section>, keys: number) {
+	constructor(folder: Folder, ini: Map<string, Section>, keys: number) {
 		this.#folder = folder;
-		this.#report = report;
 		this.#keys = keys;
 		this.#own = ini.get(`${keys}K`);
 		// Quaver's own skins ask for the shared pictures in all key counts but these two. For the two
@@ -323,9 +314,9 @@ class Reader {
 
 	/** Looks in the folder of the key count, then in the shared one if the skin asks for it. */
 	async #strip(kind: string, name: string, sharedName = name, ms = 0): Promise<Strip | null> {
-		const strip = await stripOf(this.#folder, this.#report, `${this.#keys}k/${kind}`, name, ms);
+		const strip = await stripOf(this.#folder, `${this.#keys}k/${kind}`, name, ms);
 		if (strip || !this.#shared) return strip;
-		return stripOf(this.#folder, this.#report, `sharedk/${kind}`, sharedName, ms);
+		return stripOf(this.#folder, `sharedk/${kind}`, sharedName, ms);
 	}
 
 	async #image(kind: string, name: string, sharedName = name): Promise<Art | null> {
@@ -335,7 +326,7 @@ class Reader {
 	}
 
 	async layout(): Promise<Layout> {
-		const [keys, settings, report] = [this.#keys, this.#settings, this.#report];
+		const [keys, settings] = [this.#keys, this.#settings];
 		const base = settings.text('DefaultSkin') ?? '';
 		const defaults = DEFAULTS[Object.hasOwn(DEFAULTS, base) ? (base as 'Bar') : 'Bar'];
 		const at = keys === 4 ? 0 : 1;
@@ -381,12 +372,6 @@ class Reader {
 		const tint = (lane: number): Colour =>
 			settings.colour(`ColumnColor${lane + 1}`) ?? [225, 230, 235, 255];
 		const plainArt = (what: string, lane: number, height: number, shape = defaults.shape): Art => {
-			report.add(
-				'approximated',
-				what,
-				'The skin has no picture for some columns. Quaver would use its own there, which may not be copied, so Watari drew a plain one.',
-				keys
-			);
 			const [r, g, b] = tint(lane);
 			return drawn(what, shape, [r, g, b, 255], 256, Math.max(1, Math.round(256 * height)));
 		};
@@ -445,13 +430,6 @@ class Reader {
 						`note-holdend-${sharedEnd(lane)}`
 					)
 				: null;
-			if (!tail && settings.flag('DrawLongNoteEnd', true))
-				report.add(
-					'approximated',
-					'Ends of holds',
-					'The skin has no picture for some columns. The holds end without one there.',
-					keys
-				);
 			const shared = sharedReceptor(lane);
 			const turn = receptorTurn(lane);
 			const receptor = async (state: string): Promise<Placed | null> => {
@@ -496,13 +474,6 @@ class Reader {
 		}
 
 		const height = columns[0]?.receptor.height ?? 0;
-		if (columns.some(({ receptor }) => Math.abs(receptor.height - height) > 1))
-			report.add(
-				'approximated',
-				'Hit position',
-				'The receptors have different heights, which gives every column its own hit position in Quaver. The one of the first column is used for all.',
-				keys
-			);
 		const receptorTop = receptorBottom - height;
 		const hitY = receptorTop + settings.whole('HitPosOffsetY', defaults.hitPosOffsetY[at]);
 		const width = size * keys + gap * (keys - 1);
@@ -520,10 +491,6 @@ class Reader {
 			? Math.max(0, (overlay.height / overlay.width) * (width + 2 * padding))
 			: 0;
 		const light = await this.#image('Lighting', 'column-lighting');
-		if (settings.whole('ScratchLaneSize', 0) > 0 && keys === 7)
-			report.add('dropped', 'Scratch lane', 'The 7K+1 layout is not converted.', keys);
-		if (settings.whole('ComboPosX', 0) !== 0)
-			report.add('approximated', 'Combo', 'It stands in the middle of the stage.', keys);
 
 		return {
 			keys,
@@ -569,22 +536,4 @@ class Reader {
 			}
 		};
 	}
-}
-
-export function reportUnusedQuaver(folder: Folder, report: Report): void {
-	folder.use('skin.ini');
-	reportUnused(folder, report, [
-		[/(^|\/)hitobjects\/note-mine/, 'Mines', 'Watari does not convert the look of mines.'],
-		[/^\d+k\/editor\//, 'Editor images', 'Skins of the other games have none.'],
-		[/^\d+k\/lanecover\//, 'Lane covers', 'The other games draw their own.'],
-		[/^sharedk\//, 'Shared images', 'The key counts of this skin do not use them.'],
-		[/distant-overlay|timingbar/, 'Stage overlays', 'The other games have no place for them.'],
-		[/^judgements\//, 'Judgement counter images', 'The other games have no place for them.'],
-		[/^sfx\//, 'Other sounds', 'The other games have no matching sound, or take it from the map.'],
-		[
-			/^(hitbubbles|multiplayer|scoreboard|skip|grades|numbers|health|pause|cursor|comboalert|backgrounds|warnings?|lighting)\//,
-			'Interface images',
-			'The other games have no matching image.'
-		]
-	]);
 }

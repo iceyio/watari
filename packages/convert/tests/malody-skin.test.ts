@@ -5,7 +5,7 @@ import { describe, expect, test } from 'vitest';
 import { BlobReader, BlobWriter, ZipReader } from '@zip.js/zip.js';
 import { Converter } from '../wasm/watari_maps.js';
 import { Session } from '../src/session.ts';
-import { Folder, Report } from '../src/skin/folder.ts';
+import { Folder } from '../src/skin/folder.ts';
 import { malodyScripts, readMalody } from '../src/skin/malody-read.ts';
 import {
 	RANKS,
@@ -47,21 +47,18 @@ const request = (info: SkinInfo, target: Game, edits: Partial<SkinRequest> = {})
 
 /** What the reader makes of the files, without the rest of the converter. */
 async function read(files: Files) {
-	const report = new Report();
 	const sources = Object.entries(files).map(([path, data]) => {
 		const blob = new Blob([data]);
 		return { path, size: blob.size, read: async () => blob };
 	});
-	const folder = new Folder(sources, '', report);
+	const folder = new Folder(sources, '');
 	const keys = [...malodyScripts(folder).keys()].filter((count) => count <= 10);
-	const { skin, refused } = await readMalody(folder, report, keys as Some<number>);
+	const { skin, refused } = await readMalody(folder, keys as Some<number>);
 	return {
 		skin: skin!,
 		four: skin?.layouts.find((layout) => layout.keys === 4) as Layout,
 		seven: skin?.layouts.find((layout) => layout.keys === 7) as Layout,
-		refused,
-		said: (keys: number | null = 4) =>
-			report.items.filter(({ chart }) => chart === keys).map(({ what }) => what)
+		refused
 	};
 }
 
@@ -121,10 +118,11 @@ describe('finding', () => {
 			if (flags) view.setUint16(i + flags, view.getUint16(i + flags, true) & ~0x800, true);
 		}
 		const [session, { skins }] = await open(new Blob([archive]));
-		const { report } = await session.convertSkin(request(skins[0]!, 'osu'));
-		const lines = report.map(({ what }) => what);
-		expect(lines).not.toContain('Picture 音符.png');
-		expect(lines).not.toContain('Notes');
+		const { file } = await session.convertSkin(request(skins[0]!, 'osu'));
+		const [, again] = await open(file, 'x.zip');
+		expect(again.skins).toHaveLength(1);
+		const look = await session.look(skins[0]!.id, 4, 0);
+		expect(look.columns[0]!.note.image).not.toBeNull();
 	});
 
 	test('scripts for other things do not hide a skin', async () => {
@@ -202,7 +200,7 @@ describe('places', () => {
 	});
 
 	test('a tilted stage stands straight, as wide as at the hit line', async () => {
-		const { four, said } = await changed('@apply 3d\n@angle 30');
+		const { four } = await changed('@apply 3d\n@angle 30');
 		// The camera of Malody, by hand for y = 128: 720 high, 120 of that.
 		const [half, eye, angle] = [360, 720 / 1.1566, Math.PI / 6];
 		const view = Math.atan(half / eye);
@@ -212,14 +210,12 @@ describe('places', () => {
 		expect(four.hitY).toBeCloseTo(768 - (y * 768) / 720);
 		expect(four.columns[0]!.width).toBeCloseTo(100 * near);
 		expect(four.scroll).toBe('down');
-		expect(said()).toContain('Tilted stage');
 	});
 
 	test('fanned columns are as wide as at the hit line', async () => {
-		const { four, said } = await changed('note-[1-4]\npos=600$10,768\nsize=20,8\nsize2=100,40');
+		const { four } = await changed('note-[1-4]\npos=600$10,768\nsize=20,8\nsize2=100,40');
 		expect(four.columns[0]!.width).toBeCloseTo(100);
 		expect(four.centre).toBeCloseTo(606 - SCREEN_WIDTH / 2);
-		expect(said()).toContain('Fanned columns');
 	});
 
 	test.each([
@@ -266,13 +262,12 @@ describe('notes and receptors', () => {
 		expect([art.width, art.height]).toEqual([50, 25]);
 	});
 
-	test('missing pictures are drawn plainly or stay empty, and are reported', async () => {
-		const { four, said } = await changed('note-1\ntex=none.png\ntex2=none.png\ntex5=\ntex3=');
+	test('missing pictures are drawn plainly or stay empty', async () => {
+		const { four } = await changed('note-1\ntex=none.png\ntex2=none.png\ntex5=\ntex3=');
 		const [column] = four.columns;
 		expect(column!.note[0].frames[0].shape).toBe('bar');
 		expect(column!.note[0].frames[0].height / column!.note[0].frames[0].width).toBeCloseTo(0.4);
 		expect(column!.body.frames[0].colour).toEqual([0, 0, 0, 0]);
-		expect(said()).toEqual(expect.arrayContaining(['Notes', 'Hold bodies', 'Picture none.png']));
 	});
 
 	test('a wide receptor is cut to its column, one beside the stage is left out', async () => {
@@ -280,10 +275,8 @@ describe('notes and receptors', () => {
 		const wide = await changed('key-1\npos=300,20\nsize=300,90', { 'key.png': striped });
 		const at = await painted(wide.four.columns[0]!.receptor.art);
 		expect([at(0, 0.5), at(1, 0.5)]).toEqual([[...GREEN], [...GREEN]]);
-		expect(wide.said()).toContain('Receptors');
 		const away = await changed('key-1\npos=100,20');
 		expect(away.four.columns[0]!.receptor.art.name).toBe('blank');
-		expect(away.said()).toContain('Keys beside the columns');
 	});
 });
 
@@ -336,7 +329,7 @@ describe('settings of nodes', () => {
 	});
 
 	test('holds of a single picture are cut out of the note', async () => {
-		const { four, said } = await changed('note-[1-4]\ntype=1\npart=10,20', {
+		const { four } = await changed('note-[1-4]\ntype=1\npart=10,20', {
 			'note.png': png(80, 32, (_, y) => (y < 10 ? RED : y < 20 ? GREEN : BLUE))
 		});
 		const [column] = four.columns;
@@ -346,36 +339,15 @@ describe('settings of nodes', () => {
 		expect([at(0.5, 0), at(0.5, 1)]).toEqual([[...GREEN], [...GREEN]]);
 		expect(column!.head[0].frames[0].name).toBe('note.png');
 		expect(column!.tail!.name).toBe('note.png');
-		expect(said()).toContain('Holds of one picture');
-	});
-
-	test.each([
-		['key-1\ntex=none.png', 'Picture none.png'],
-		['press-1\ntex=none.png', 'Picture none.png'],
-		['hit-1\nframe=none/0-3', 'Picture none/0-3'],
-		['score-combo\nframe=none/0-9', 'Picture none/0-9'],
-		['_more\ntex=none.png\npos=1,1', 'Picture none.png'],
-		['note-1\ntex4=head.png', 'Notes hit together'],
-		['note-1\nrotate=90', 'Turned or coloured parts'],
-		['_stage\ntex=\nframe=flash/0-2', 'Motion'],
-		['press-1\ntex=\nframe=flash/0-2', 'Motion'],
-		['_stage\nblend=1', 'Pictures that glow'],
-		['score-maxcombo\nframe=num/0-9', 'Other parts of the layout'],
-		['bar\nsize=412,2', 'Bar line'],
-		['score-acc\nfsize=30', 'Places of score and accuracy']
-	])('%j is reported', async (more, what) => {
-		expect((await changed(more)).said()).toContain(what);
 	});
 
 	test('columns without a light of hits get that of the others', async () => {
 		for (const more of ['hit-4\nframe=', '@del hit-4']) {
-			const { four, said } = await changed(more);
+			const { four } = await changed(more);
 			for (const { tapScale } of four.columns) expect(tapScale).toBeCloseTo(3);
-			expect(said()).toContain('Hit lighting of some columns');
 		}
-		const { four, said } = await changed('@del hit-1\n@del hit-2\n@del hit-3\n@del hit-4');
+		const { four } = await changed('@del hit-1\n@del hit-2\n@del hit-3\n@del hit-4');
 		expect(four.tap).toBeNull();
-		expect(said()).not.toContain('Hit lighting of some columns');
 	});
 });
 
@@ -420,8 +392,8 @@ describe('atlases', () => {
 		expect(at(0.05, 0.3)[3]).toBe(0);
 	});
 
-	test('one outside of its picture is reported, and a loose file goes first', async () => {
-		const { four, said } = await changed('note-1\ntex=out.png', {
+	test('one outside of its picture is skipped, and a loose file goes first', async () => {
+		const { four } = await changed('note-1\ntex=out.png', {
 			'pack.plist': plist(
 				frame('out.png', '{{35,0},{10,10}}') + frame('head.png', '{{0,0},{10,10}}')
 			),
@@ -429,7 +401,6 @@ describe('atlases', () => {
 		});
 		expect(four.columns[0]!.note[0].frames[0].shape).toBe('bar');
 		expect(four.columns[0]!.head[0].frames[0].name).toBe('head.png');
-		expect(said(null)).toContain('out.png');
 	});
 });
 
@@ -459,16 +430,14 @@ describe('judgements, digits and the stage', () => {
 	});
 
 	test('a combo beside the judgement goes above it, as the others have both in the middle', async () => {
-		const { four, said } = await changed('judge-1\npos=500,300\nscore-combo\npos=700,305');
+		const { four } = await changed('judge-1\npos=500,300\nscore-combo\npos=700,305');
 		expect(four.judgementY).toBeCloseTo(468);
 		// Half of 40 and half of 30 above.
 		expect(four.comboY).toBeCloseTo(433);
-		expect(said()).toContain('Combo position');
-		expect((await read(malodySkin)).said()).not.toContain('Combo position');
 	});
 
 	test('pictures of the stage go where the other games have them', async () => {
-		const { four, said } = await read(malodySkin);
+		const { four } = await read(malodySkin);
 		const behind = await painted(four.backdrop!.art);
 		expect([behind(0, 0), behind(1, 1)]).toEqual([[...GREY], [...GREY]]);
 		// What is in front of the notes there goes behind them, 168 to 368 from the top.
@@ -480,14 +449,6 @@ describe('judgements, digits and the stage', () => {
 		expect(four.hint!.height).toBeCloseTo(10);
 		expect(four.hint!.y).toBeCloseTo(0);
 		expect((await painted(four.hint!.art))(0.5, 0.5)).toEqual([...GREEN]);
-		expect(said()).toEqual(
-			expect.arrayContaining([
-				'Pictures in front of the notes',
-				'Texts and videos',
-				'Health bar',
-				'Light at the end of holds'
-			])
-		);
 	});
 
 	test('sounds', async () => {
@@ -519,10 +480,9 @@ describe('to the other games', () => {
 
 	test('Etterna', async () => {
 		const [session, { skins }] = await open(malodySkin);
-		const { file, report } = await session.convertSkin(request(skins[0]!, 'etterna'));
+		const { file } = await session.convertSkin(request(skins[0]!, 'etterna'));
 		const [, opened] = await open(file, 'x.zip');
 		expect(opened.skins[0]!.layouts.map(({ keys }) => keys)).toEqual([4, 7]);
-		expect(report.length).toBeGreaterThan(0);
 	});
 });
 
@@ -547,9 +507,7 @@ describe('from the other games', () => {
 		const [again, opened] = await open(result.file);
 		return {
 			...{ session, info, again, back: opened.skins[0]!, skipped: opened.skipped },
-			...{ fileName: result.fileName, out: await contents(result.file) },
-			said: (level: string) =>
-				result.report.filter((line) => line.level === level).map(({ what }) => what)
+			...{ fileName: result.fileName, out: await contents(result.file) }
 		};
 	}
 	const osu = write(osuSkin, 'a.osk');
@@ -651,7 +609,7 @@ describe('from the other games', () => {
 
 	test('a note and an end of other heights share one box, from the hit line on', async () => {
 		const files = { ...osuSkin, 'mania-note1T.png': upright(80, 80) };
-		const { again, back, out, said } = await write(files, 'a.osk');
+		const { again, back, out } = await write(files, 'a.osk');
 		const script = text(out, 'script-key-4K.mui');
 		// The game may not take 0 for a height, so there is always a number.
 		expect(script).not.toMatch(/size2?=[\d.]+,0\s/);
@@ -671,7 +629,6 @@ describe('from the other games', () => {
 		expect(seen('tex3', 4)).toEqual([255, 255]);
 		// Up, where the hit line is above.
 		expect(seen('tex', 7)).toEqual([255, 0]);
-		expect(said('approximated')).toContain('Heights of notes and ends');
 	});
 
 	test('hit lighting is added to what is behind it, as in osu!', async () => {
@@ -680,7 +637,7 @@ describe('from the other games', () => {
 	});
 
 	test('six judgements become four, in one box', async () => {
-		const { out, said } = await osu;
+		const { out } = await osu;
 		const script = text(out, 'script-key-4K.mui');
 		expect(script).toMatch(/type=1\s+frame=judge\/0-3/);
 		const sizes = [0, 1, 2, 3].map((i) => {
@@ -688,7 +645,6 @@ describe('from the other games', () => {
 			return width / height;
 		});
 		for (const size of sizes) expect(size).toBeCloseTo(sizes[0]!, 1);
-		expect(said('dropped')).toContain('Perfect and okay judgements');
 	});
 
 	test('animated judgements keep their frames, and a still one stays as long', async () => {
@@ -712,19 +668,17 @@ describe('from the other games', () => {
 	});
 
 	test('the colour of a rhythm', async () => {
-		const { out, said } = await write(quaverSkin, 'a.qs', { rhythm: 3 });
+		const { out } = await write(quaverSkin, 'a.qs', { rhythm: 3 });
 		const script = text(out, 'script-key-4K.mui');
 		const name = /^note-2\s[^]*?tex=(\S+)/m.exec(script)![1]!;
 		expect(pixel(decode(out.get(name)!), 16, 2)).toEqual([...snapColour(3)]);
-		expect(said('approximated')).toContain('Note colours');
 	});
 
 	test('a skin from Etterna, which has no judgements or digits', async () => {
 		const [session, { skins }] = await open(quaverSkin, 'a.qs');
 		const { file } = await session.convertSkin(request(skins[0]!, 'etterna'));
-		const { back, said } = await write(file, 'a.zip');
+		const { back } = await write(file, 'a.zip');
 		expect(back.layouts.map(({ keys }) => keys)).toEqual([4, 7]);
-		expect(said('dropped')).toContain('Judgements, combo and score');
 	});
 
 	test('a name cannot add lines to a script', async () => {
@@ -740,20 +694,6 @@ describe('from the other games', () => {
 		const { width, height } = decode(out.get('4k-column-1.png')!);
 		expect([width, height]).toEqual([80, 768]);
 	});
-
-	test('extras are reported', async () => {
-		const { said } = await osu;
-		expect(said('dropped')).toContain('Cursor, pause screen and grades');
-	});
-});
-
-test('a picture the skin does not use is in the report', async () => {
-	const [session, { skins }] = await open({ ...malodySkin, 'extra.png': upright(8, 8) });
-	const { report } = await session.convertSkin(request(skins[0]!, 'osu'));
-	expect(report.find(({ what }) => what === 'Other images')?.why).toContain('extra.png');
-	expect(report.map(({ what }) => what)).toEqual(
-		expect.arrayContaining(['Other scripts', 'Preview picture'])
-	);
 });
 
 /** Real skins, which are not part of the repository. `MALODY_SKINS` is a folder with .msz files. */
@@ -781,9 +721,8 @@ test.skipIf(real.length === 0).each(real)('%s can be converted', async (path) =>
 		for (const target of ['osu', 'quaver', 'etterna'] as const) {
 			if (target === 'etterna' && !info.layouts.some(({ keys }) => keys === 4 || keys === 7))
 				continue;
-			const { file, report } = await session.convertSkin(request(info, target));
+			const { file } = await session.convertSkin(request(info, target));
 			const [, opened] = await open(file, 'x.zip');
 			expect(opened.skins).toHaveLength(1);
-			expect(report.filter(({ what }) => what.startsWith('Picture '))).toEqual([]);
 		}
 });

@@ -1,5 +1,4 @@
 import { InputError } from '../types.ts';
-import { Report } from './folder.ts';
 import { shrink, untouched, type Layer, type Painter } from './image.ts';
 import { mapSome, type Art, type Some, type Strip } from './model.ts';
 
@@ -7,15 +6,13 @@ import { mapSome, type Art, type Some, type Strip } from './model.ts';
 export class Output {
 	readonly files = new Map<string, Blob | string>();
 	readonly painter: Painter;
-	readonly report: Report;
 	#painted = new Map<string, Promise<Blob>>();
 
-	constructor(painter: Painter, report: Report) {
+	constructor(painter: Painter) {
 		this.painter = painter;
-		this.report = report;
 	}
 
-	/** A picture of that many pixels. A damaged source is reported and left out. */
+	/** A picture of that many pixels. A damaged source is left out. */
 	async paint(path: string, width: number, height: number, layers: Layer[]): Promise<boolean> {
 		const [sw, sh] = [Math.max(1, width), Math.max(1, height)];
 		// A picture that is too large for a graphics card keeps its proportions.
@@ -41,7 +38,6 @@ export class Output {
 			return true;
 		} catch (error) {
 			if (!(error instanceof InputError)) throw error;
-			this.report.add('dropped', path, error.message);
 			return false;
 		}
 	}
@@ -96,9 +92,4 @@ export function centred(frames: Some<Art>): {
 			{ ...frame, x: (width - frame.width) / 2, y: (height - frame.height) / 2 }
 		])
 	};
-}
-
-/** Whether an animation takes another time in the target. */
-export function retimed({ frames, ms }: Strip, target: number): boolean {
-	return frames.length > 1 && Math.abs(ms / target - 1) > 0.15;
 }

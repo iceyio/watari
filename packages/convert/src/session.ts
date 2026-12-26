@@ -10,9 +10,8 @@ import {
 } from './archive.ts';
 import { BatchFile } from './batch.ts';
 import { Names, extensionOf, folderOf, nameOf, safeName, safePath } from './paths.ts';
-import { Report } from './skin/folder.ts';
-import { CanvasPainter, checkSize, imageSize, type Painter } from './skin/image.ts';
 import { noteskinName } from './skin/etterna-write.ts';
+import { CanvasPainter, checkSize, imageSize, type Painter } from './skin/image.ts';
 import { Skins } from './skin/index.ts';
 import {
 	InputError,
@@ -35,7 +34,6 @@ import {
 	type PictureChoice,
 	type PictureSource,
 	type Progress,
-	type ReportItem,
 	type SkinInfo,
 	type SkinChanges,
 	type SkinRequest,
@@ -246,9 +244,9 @@ export class Session {
 	async addToBatch(item: BatchItem): Promise<BatchEntry> {
 		const batch = this.#batch;
 		if (!batch) throw new InputError('Nothing is being converted.');
-		const entry: BatchEntry = { item, problem: null, report: [] };
+		const entry: BatchEntry = { item, problem: null };
 		batch.entries.push(entry);
-		let made: { files: OutputFile[]; report: ReportItem[] };
+		let made: OutputFile[];
 		try {
 			made = await ('song' in item
 				? this.#songOf(item, batch.target, batch.settings, batch.names)
@@ -259,8 +257,7 @@ export class Session {
 				error instanceof InputError ? error.message : 'Watari ran into a fault of its own with it.';
 			return entry;
 		}
-		await batch.file.add(made.files);
-		entry.report = made.report;
+		await batch.file.add(made);
 		return entry;
 	}
 
@@ -303,35 +300,22 @@ export class Session {
 			offsetMs: 0,
 			...OWN_PICTURES
 		};
-		const { fileName, files, report } = await this.#write({
+		const { fileName, files } = await this.#write({
 			song: id,
 			target,
 			...chosen,
 			...settings
 		});
-		const converted = song.charts.filter((chart) =>
-			chosen.charts.some(({ id }) => id === chart.id)
-		);
-		const titles = [...new Set(converted.map((chart) => chart.title))];
-		if (titles.length > 1)
-			report.push(
-				item(
-					'approximated',
-					`Titles: ${titles.join(', ')}`,
-					`The difficulties have different ones. All of them get ${chosen.title}.`
-				)
-			);
 		if (target !== 'etterna') {
 			const data = await writeArchive(files);
-			return { files: [{ path: names.take(fileName), data }], report };
+			return [{ path: names.take(fileName), data }];
 		}
 		// Two songs can have the same name, but not the same folder.
 		const folder = names.take(fileName.slice(0, -'.zip'.length), true);
-		const moved = files.map(({ path, data }) => ({
+		return files.map(({ path, data }) => ({
 			path: `Songs/${packOf(settings)}/${folder}/${nameOf(path)}`,
 			data
 		}));
-		return { files: moved, report };
 	}
 
 	async #skinOf(
@@ -339,7 +323,7 @@ export class Session {
 		target: Game,
 		{ malody }: BatchSettings,
 		names: Names
-	) {
+	): Promise<OutputFile[]> {
 		const { name, author, layouts } = this.#skins.info(id);
 		const skin: SkinChanges = changes ?? { name, author, layouts, rhythm: 0 };
 		// Games keep one skin of a name.
@@ -349,19 +333,14 @@ export class Session {
 				? noteskinName(skin.name).replaceAll('_', ' ')
 				: safeName(skin.name, 'Skin');
 		const free = names.take(safe, true);
-		const { fileName, files, finished, report } = await this.#skins.write(
+		const { fileName, files, finished } = await this.#skins.write(
 			{ skin: id, target, malody, ...skin, name: free === safe ? skin.name : free },
 			// Made from the name again, a long one would be cut and lose its number.
 			target === 'etterna' ? free.replaceAll(' ', '_') : free
 		);
-		if (free !== safe)
-			report.push(
-				item('approximated', `Name: ${free}`, 'Another skin of this archive has the same name.')
-			);
-		if (target === 'etterna') return { files, report };
-		if (finished)
-			return { files: files.map((file) => ({ ...file, path: names.take(file.path) })), report };
-		return { files: [{ path: fileName, data: await writeArchive(files) }], report };
+		if (target === 'etterna') return files;
+		if (finished) return files.map((file) => ({ ...file, path: names.take(file.path) }));
+		return [{ path: fileName, data: await writeArchive(files) }];
 	}
 
 	#song(id: number) {
@@ -379,47 +358,33 @@ export class Session {
 		const media = new Media(song, group);
 		const { target } = request;
 		// The same for every difficulty. Undefined if each keeps its own.
-		const background = await media.chosen(request.background, 'Background');
-		const banner = !BANNERS.includes(target) ? null : await media.chosen(request.banner, 'Banner');
+		const background = await media.chosen(request.background);
+		const banner = !BANNERS.includes(target) ? null : await media.chosen(request.banner);
 		let firstBg: string | null = background ?? null;
 		let firstBanner: string | null = banner ?? null;
+		const unsupported = new Set<string>();
 		const charts = [];
 		for (const { id, name } of request.charts) {
 			const chart = song.charts.find((chart) => chart.id === id);
 			if (!chart) throw new InputError(GONE);
 			if (!MAP_KEYS[request.target].includes(chart.keys)) {
-				media.report.add(
-					'dropped',
-					name,
-					`${NAMES[request.target]} has no mode with ${chart.keys} keys.`,
-					id
-				);
+				unsupported.add(`${NAMES[request.target]} has no mode with ${chart.keys} keys.`);
 				continue;
 			}
 			const sounds: Record<string, string> = {};
-			// Etterna has no use for them; the report says so.
+			// Etterna has no use for them.
 			for (const sound of chart.sounds) {
 				const file = await media.sound(sound, request.target !== 'etterna');
 				if (file) sounds[sound] = file;
 			}
 			const chartBg =
 				background === undefined
-					? await media.image(
-							chart.background,
-							'Background',
-							id,
-							target !== 'etterna' || firstBg === null
-						)
+					? await media.image(chart.background, target !== 'etterna' || firstBg === null)
 					: background;
 			if (firstBg === null && chartBg !== null) firstBg = chartBg;
 			const chartBanner =
 				banner === undefined
-					? await media.image(
-							chart.banner,
-							'Banner',
-							id,
-							target !== 'etterna' || firstBanner === null
-						)
+					? await media.image(chart.banner, target !== 'etterna' || firstBanner === null)
 					: banner;
 			if (firstBanner === null && chartBanner !== null) firstBanner = chartBanner;
 			charts.push({
@@ -432,14 +397,10 @@ export class Session {
 				sounds
 			});
 		}
-		if (charts.length === 0 && request.charts.length > 0) {
-			const keys = [...new Set(media.report.items.map(({ why }) => why))].join(' ');
-			throw new InputError(`No difficulty is left. ${keys}`);
-		}
-		if (!BANNERS.includes(target) && song.charts.some((chart) => chart.banner))
-			media.report.add('dropped', 'Banner', `Maps for ${NAMES[target]} have none.`);
+		if (charts.length === 0 && request.charts.length > 0)
+			throw new InputError(`No difficulty is left. ${[...unsupported].join(' ')}`);
 		const { title, titleOriginal, artist, artistOriginal, offsetMs, od, hp } = request;
-		const result: { files: Written[]; report: ReportItem[]; error?: string } = JSON.parse(
+		const result: { files: Written[]; error?: string } = JSON.parse(
 			this.#converter.write(
 				JSON.stringify({
 					...{ target, charts, title, titleOriginal, artist, artistOriginal },
@@ -468,8 +429,7 @@ export class Session {
 		for (const [path, data] of media.files) files.push({ path: folder + path, data });
 		return {
 			fileName: `${full}.${{ osu: 'osz', quaver: 'qp', etterna: 'zip', malody: 'mcz' }[target]}`,
-			files,
-			report: [...media.report.items, ...result.report]
+			files
 		};
 	}
 }
@@ -495,15 +455,6 @@ function shorten(name: string): string {
 	return safeName(name.slice(0, -extension.length), 'map') + extension;
 }
 
-function item(
-	level: ReportItem['level'],
-	what: string,
-	why: string,
-	chart: number | null = null
-): ReportItem {
-	return { level, what, why, chart };
-}
-
 /** osu! ends the name of a picture or a sound at a comma, also between quotes. */
 const mediaName = (name: string, fallback: string): string =>
 	safeName(name, fallback).replaceAll(',', '_');
@@ -524,7 +475,6 @@ async function readPicture(input: InputFile) {
 class Media {
 	readonly files = new Map<string, Blob>();
 	readonly names = new Names();
-	readonly report = new Report();
 	#song: Song;
 	#folder: string;
 	#group: Group;
@@ -563,7 +513,7 @@ class Media {
 	}
 
 	/** Unpacks a file into the output and returns its name there, null if it is damaged. */
-	async #take(source: Source, what: string): Promise<string | null> {
+	async #take(source: Source): Promise<string | null> {
 		const known = this.#taken.get(source);
 		if (known !== undefined) return known;
 		let name: string | null = null;
@@ -573,7 +523,6 @@ class Media {
 			this.files.set(name, data);
 		} catch (error) {
 			if (!(error instanceof InputError)) throw error;
-			this.report.add('dropped', `${what}: ${source.path}`, error.message);
 		}
 		this.#taken.set(source, name);
 		return name;
@@ -585,78 +534,29 @@ class Media {
 			const files = this.#audioFiles();
 			// Etterna plays the first audio file of the folder. Elsewhere only a single one is sure.
 			if (this.#game === 'etterna' || files.length === 1) source = files[0];
-			if (source)
-				this.report.add(
-					'approximated',
-					`Audio: ${nameOf(source.path)}`,
-					chart.audio === ''
-						? 'The map names no audio file, so the one in its folder is used.'
-						: `The map names ${chart.audio}, which is missing, so the one in its folder is used.`,
-					chart.id
-				);
 		}
-		if (!source) {
-			this.report.add(
-				'dropped',
-				'Audio',
-				chart.audio === ''
-					? 'The map names no audio file. The result has no music.'
-					: `${chart.audio} is missing from the files. The result has no music.`,
-				chart.id
-			);
-			return null;
-		}
-		const name = await this.#take(source, 'Audio');
-		if (name !== null) {
-			if (!['mp3', 'ogg'].includes(extensionOf(name)))
-				this.report.add(
-					'approximated',
-					`Audio: ${name}`,
-					'Copied as it is. Only MP3 and OGG are sure to play in every game.'
-				);
-			else this.report.add('converted', `Audio: ${name}`, 'Copied unchanged.');
-		}
-		return name;
+		if (!source) return null;
+		return this.#take(source);
 	}
 
-	async image(
-		reference: string | null,
-		what: string,
-		chart: number,
-		copy = true
-	): Promise<string | null> {
+	async image(reference: string | null, copy = true): Promise<string | null> {
 		if (!reference) return null;
 		const source = this.#find(reference);
-		if (!source) {
-			if (!copy) return `${reference}\0`;
-			this.report.add('dropped', what, `${reference} is missing from the files.`, chart);
-			return null;
-		}
+		if (!source) return copy ? null : `${reference}\0`;
 		if (!copy) {
 			const known = this.#taken.get(source);
 			return known !== undefined ? known : `${source.path}\0`;
 		}
-		const name = await this.#take(source, what);
-		if (name !== null) this.report.add('converted', `${what}: ${name}`, 'Copied unchanged.');
-		return name;
+		return this.#take(source);
 	}
 
 	/** What is chosen for all difficulties, undefined if each keeps its own. */
-	async chosen(
-		choice: PictureChoice,
-		what: 'Background' | 'Banner'
-	): Promise<string | null | undefined> {
+	async chosen(choice: PictureChoice): Promise<string | null | undefined> {
 		if (choice === 'keep') return undefined;
-		if (choice === null) {
-			const kind = what === 'Background' ? 'background' : 'banner';
-			if (this.#song.charts.some((chart) => chart[kind]))
-				this.report.add('dropped', what, 'You removed it.');
-			return null;
-		}
+		if (choice === null) return null;
 		const { data, name } = await readPicture(choice);
 		const free = this.names.take(name);
 		this.files.set(free, data);
-		this.report.add('converted', `${what}: ${free}`, 'You chose it for all difficulties.');
 		return free;
 	}
 
@@ -682,6 +582,6 @@ class Media {
 			this.#find(reference) ??
 			AUDIO.map((extension) => this.#find(`${stem}.${extension}`)).find(Boolean);
 		if (!source) return null;
-		return copy ? this.#take(source, 'Keysound') : nameOf(source.path);
+		return copy ? this.#take(source) : nameOf(source.path);
 	}
 }

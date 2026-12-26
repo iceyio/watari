@@ -12,7 +12,7 @@ import {
 	type SkinRequest,
 	type Skipped
 } from '../types.ts';
-import { Folder, Report } from './folder.ts';
+import { Folder } from './folder.ts';
 import type { Layer, Painter } from './image.ts';
 import { plain } from './ini.ts';
 import {
@@ -32,14 +32,14 @@ import {
 } from './model.ts';
 import { readEtterna } from './etterna-read.ts';
 import { writeEtterna } from './etterna-write.ts';
-import { malodyScripts, readMalody, reportUnusedMalody } from './malody-read.ts';
+import { malodyScripts, readMalody } from './malody-read.ts';
 import { isMalodyV, readMalodyV } from './malody-v-read.ts';
 import { writeMalodyV } from './malody-v-write.ts';
 import { writeMalody } from './malody-write.ts';
-import { osuIni, readOsu, reportUnusedOsu } from './osu-read.ts';
+import { osuIni, readOsu } from './osu-read.ts';
 import { writeOsu } from './osu-write.ts';
 import { Output } from './output.ts';
-import { quaverIni, readQuaver, reportUnusedQuaver } from './quaver-read.ts';
+import { quaverIni, readQuaver } from './quaver-read.ts';
 import { writeQuaver } from './quaver-write.ts';
 
 /** The key counts that can be read. */
@@ -49,7 +49,6 @@ const EXTENSIONS = { osu: 'osk', quaver: 'qs', etterna: 'zip', malody: 'msz' } a
 interface Entry {
 	info: SkinInfo;
 	skin: Skin;
-	report: Report;
 }
 
 /** The skins of the input. */
@@ -65,13 +64,12 @@ export class Skins {
 	/** Finds the skins in the files of one archive, or in everything that was dropped loose. */
 	async find(sources: Source[], name: string, skipped: Skipped[]): Promise<SkinInfo[]> {
 		const found: SkinInfo[] = [];
-		const noteskins = new Map<string, { skin: Skin; root: string; report: Report }>();
+		const noteskins = new Map<string, { skin: Skin; root: string }>();
 		for (const [root, game] of roots(sources)) {
 			const label = root || name;
 			try {
-				const report = new Report();
 				if (game === 'etterna') {
-					const skin = await readEtterna(sources, root, report);
+					const skin = await readEtterna(sources, root);
 					if (typeof skin === 'string') {
 						skipped.push({ name: label, reason: skin });
 						continue;
@@ -82,15 +80,13 @@ export class Skins {
 					if (twin && !twin.skin.layouts.some(({ keys }) => keys === skin.layouts[0]?.keys)) {
 						twin.skin.layouts.push(...skin.layouts);
 						twin.skin.layouts.sort((a, b) => a.keys - b.keys);
-						for (const { level, what, why, chart } of report.items)
-							twin.report.add(level, what, why, chart);
-					} else noteskins.set(twin ? root : key, { skin, root, report });
+					} else noteskins.set(twin ? root : key, { skin, root });
 					continue;
 				}
-				const folder = new Folder(sources, root, report);
+				const folder = new Folder(sources, root);
 				if (game === 'malody') {
-					const skin = await this.#malody(folder, report, label, skipped);
-					if (skin) found.push(this.#add(skin, root, name, report));
+					const skin = await this.#malody(folder, label, skipped);
+					if (skin) found.push(this.#add(skin, root, name));
 					continue;
 				}
 				const sections = await quaverIni(folder);
@@ -98,9 +94,7 @@ export class Skins {
 				const quaver =
 					[...sections.keys()].some((key) => /^\d+K$/.test(key)) ||
 					(game === 'quaver' && !sections.has('MANIA'));
-				const result = await (quaver
-					? this.#quaver(folder, report, sections)
-					: this.#osu(folder, report));
+				const result = await (quaver ? this.#quaver(folder, sections) : this.#osu(folder));
 				for (const keys of result.others)
 					skipped.push({ name: `${label}: ${keys}K`, reason: 'Watari converts 1K to 10K.' });
 				if (!result.skin) {
@@ -108,7 +102,7 @@ export class Skins {
 						skipped.push({ name: label, reason: 'This skin has nothing for mania.' });
 					continue;
 				}
-				found.push(this.#add(result.skin, root, name, report));
+				found.push(this.#add(result.skin, root, name));
 			} catch (error) {
 				if (!(error instanceof TooLarge)) console.error(error);
 				const reason =
@@ -118,12 +112,11 @@ export class Skins {
 				skipped.push({ name: label, reason });
 			}
 		}
-		for (const { skin, root, report } of noteskins.values())
-			found.push(this.#add(skin, root, name, report));
+		for (const { skin, root } of noteskins.values()) found.push(this.#add(skin, root, name));
 		return found;
 	}
 
-	#add(skin: Skin, root: string, name: string, report: Report): SkinInfo {
+	#add(skin: Skin, root: string, name: string): SkinInfo {
 		skin.name ||= nameOf(root) || name.replace(/\.[^.]+$/, '');
 		const info: SkinInfo = {
 			id: this.#entries.length,
@@ -137,11 +130,11 @@ export class Skins {
 			})),
 			byRhythm: skin.layouts.some(({ columns }) => columns.some(({ note }) => note.length > 1))
 		};
-		this.#entries.push({ info, skin, report });
+		this.#entries.push({ info, skin });
 		return info;
 	}
 
-	async #osu(folder: Folder, report: Report): Promise<Found> {
+	async #osu(folder: Folder): Promise<Found> {
 		const ini = await osuIni(folder);
 		// Without a section osu! uses its own layout with the images of the skin.
 		const loose = folder.paths().some((path) => /^mania-(note|key)/.test(path));
@@ -151,16 +144,11 @@ export class Skins {
 		);
 		const others = [...ini.mania.keys()].filter((count) => !KEYS.includes(count));
 		if (!first) return { others };
-		const skin = await readOsu(folder, report, ini, [first, ...rest]);
-		reportUnusedOsu(folder, report);
+		const skin = await readOsu(folder, ini, [first, ...rest]);
 		return { skin, others };
 	}
 
-	async #quaver(
-		folder: Folder,
-		report: Report,
-		ini: Awaited<ReturnType<typeof quaverIni>>
-	): Promise<Found> {
+	async #quaver(folder: Folder, ini: Awaited<ReturnType<typeof quaverIni>>): Promise<Found> {
 		const paths = folder.paths();
 		// Shared pictures are for every key count that has none of its own, but not for these two.
 		const shared = paths.some((path) => path.startsWith('sharedk/'));
@@ -170,20 +158,14 @@ export class Skins {
 			(shared && count !== 4 && count !== 7);
 		const [first, ...rest] = KEYS.filter(has);
 		if (!first) return { others: [] };
-		const skin = await readQuaver(folder, report, ini, [first, ...rest]);
-		reportUnusedQuaver(folder, report);
+		const skin = await readQuaver(folder, ini, [first, ...rest]);
 		return { skin, others: [] };
 	}
 
-	async #malody(
-		folder: Folder,
-		report: Report,
-		label: string,
-		skipped: Skipped[]
-	): Promise<Skin | null> {
+	async #malody(folder: Folder, label: string, skipped: Skipped[]): Promise<Skin | null> {
 		const counts = [...malodyScripts(folder).keys()];
 		if (counts.length === 0 && isMalodyV(folder)) {
-			const skin = await readMalodyV(folder, report);
+			const skin = await readMalodyV(folder);
 			if (typeof skin !== 'string') return skin;
 			skipped.push({ name: label, reason: skin });
 			return null;
@@ -199,9 +181,8 @@ export class Skins {
 					'This skin has no layout for the Key mode, which is a file such as script-key-4K.mui.'
 			});
 		if (!first) return null;
-		const { skin, refused } = await readMalody(folder, report, [first, ...rest]);
+		const { skin, refused } = await readMalody(folder, [first, ...rest]);
 		for (const { keys, reason } of refused) skipped.push({ name: `${label}: ${keys}K`, reason });
-		if (skin) reportUnusedMalody(folder, report);
 		return skin;
 	}
 
@@ -244,7 +225,7 @@ export class Skins {
 		request: SkinRequest,
 		file?: string
 	): Promise<Omit<Converted, 'file'> & { files: OutputFile[]; finished: boolean }> {
-		const { skin, report: read, info } = this.#entry(request.skin);
+		const { skin, info } = this.#entry(request.skin);
 		const { target } = request;
 		if (target === info.game) throw new InputError('The skin is for this game already.');
 		const chosen = new Set(request.layouts.map(({ keys }) => keys));
@@ -264,13 +245,11 @@ export class Skins {
 				return tune(layout, tuning);
 			});
 		if (layouts.length === 0) throw new InputError('Choose at least one key count.');
-		const report = new Report();
-		const output = new Output(await this.#ready(), report);
+		const output = new Output(await this.#ready());
 		const name = plain(request.name) || 'Skin';
 		const author = plain(request.author) || 'Unknown';
 		const rhythm = Math.min(RHYTHMS.length - 1, Math.max(0, Math.trunc(request.rhythm) || 0));
 		const tuned = { ...skin, layouts };
-		const earlier = read.items.filter(({ chart }) => chart === null || chosen.has(chart));
 		if (target === 'malody' && request.malody === 'V') {
 			const stem = file ?? safeName(name, 'Skin');
 			const files = await writePackages(tuned, name, author, rhythm, stem, output);
@@ -278,8 +257,7 @@ export class Skins {
 			return {
 				fileName: only && files.length === 1 ? only.path : `${stem}.zip`,
 				files,
-				finished: true,
-				report: [...earlier, ...report.items]
+				finished: true
 			};
 		}
 		if (target === 'osu') await writeOsu(tuned, name, author, rhythm, output);
@@ -289,8 +267,7 @@ export class Skins {
 		return {
 			fileName: `${file ?? safeName(name, 'Skin')}.${EXTENSIONS[target]}`,
 			files: filesOf(output),
-			finished: false,
-			report: [...earlier, ...report.items]
+			finished: false
 		};
 	}
 }
@@ -305,18 +282,14 @@ async function writePackages(
 	author: string,
 	rhythm: number,
 	stem: string,
-	{ painter, report }: Output
+	{ painter }: Output
 ): Promise<OutputFile[]> {
 	const possible = skinKeys('malody', 'V');
 	const packages: OutputFile[] = [];
 	for (const layout of skin.layouts) {
 		const { keys } = layout;
-		if (!possible.includes(keys)) {
-			report.add('dropped', `${keys}K`, 'Watari writes skins with 4K to 10K for Malody V.', keys);
-			continue;
-		}
-		// With one report for all, what concerns the whole skin is said once.
-		const output = new Output(painter, report);
+		if (!possible.includes(keys)) continue;
+		const output = new Output(painter);
 		await writeMalodyV(skin, layout, name, author, rhythm, output);
 		packages.push({ path: `${stem} ${keys}K.msp`, data: await writeArchive(filesOf(output)) });
 	}
@@ -408,7 +381,7 @@ async function lookAt(skin: Skin, layout: Layout, rhythm: number, painter: Paint
 			Math.min(2048, Math.max(1, Math.round(side)))
 		) as [number, number];
 		const layers: Layer[] = [{ art, x: 0, y: 0, width: w, height: h }];
-		// A damaged picture is missing from the preview, the report says why.
+		// A damaged picture is missing from the preview.
 		return painter.bitmap(w, h, layers).catch((error) => {
 			if (error instanceof InputError) return null;
 			throw error;

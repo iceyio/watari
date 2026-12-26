@@ -6,7 +6,7 @@ mod model;
 mod read;
 mod write;
 
-pub use model::{Game, Item, Level, Map, Summary};
+pub use model::{Game, Map, Summary};
 pub use read::{ReadResult, read};
 pub use write::{Request, WriteResult, Written, write};
 

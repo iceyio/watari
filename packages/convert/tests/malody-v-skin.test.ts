@@ -5,7 +5,7 @@ import { describe, expect, test } from 'vitest';
 import { Converter } from '../wasm/watari_maps.js';
 import { listArchive } from '../src/archive.ts';
 import { Session } from '../src/session.ts';
-import { Folder, MOST_FRAMES, Report } from '../src/skin/folder.ts';
+import { Folder, MOST_FRAMES } from '../src/skin/folder.ts';
 import { drawn } from '../src/skin/image.ts';
 import { parseSkinFile } from '../src/skin/malody-v-modules.ts';
 import { readMalodyV } from '../src/skin/malody-v-read.ts';
@@ -46,25 +46,18 @@ import {
 type Change = Parameters<typeof vAsm>[0];
 
 async function result(files: Files) {
-	const report = new Report();
 	const sources = Object.entries(files).map(([path, data]) => {
 		const blob = new Blob([data]);
 		return { path, size: blob.size, read: async () => blob };
 	});
-	return [await readMalodyV(new Folder(sources, '', report), report), report.items] as const;
+	return [await readMalodyV(new Folder(sources, ''))] as const;
 }
 
 /** What the reader makes of a skin, without the rest of the converter. */
 async function read(change: Change = {}, files: Files = {}) {
-	const [skin, items] = await result({ ...vPictures, 'info.asm': vAsm(change), ...files });
+	const [skin] = await result({ ...vPictures, 'info.asm': vAsm(change), ...files });
 	if (typeof skin === 'string') throw new Error(skin);
-	return {
-		skin,
-		layout: skin.layouts[0] as Layout,
-		items,
-		said: items.map(({ what }) => what),
-		why: (what: string) => items.find((item) => item.what === what)?.why
-	};
+	return { skin, layout: skin.layouts[0] as Layout };
 }
 
 /** A skin with nothing but notes, and these modules. */
@@ -103,7 +96,7 @@ const LINE = 768 - 260 * 0.5 * K;
 
 describe('places and sizes', () => {
 	test('columns and hit line', async () => {
-		const { layout, skin, said } = await read({ stage: { scale: 1, judgePos: 0 } });
+		const { layout, skin } = await read({ stage: { scale: 1, judgePos: 0 } });
 		for (const { width, gap } of layout.columns) {
 			expect(width).toBeCloseTo(298.67, 2);
 			expect(gap).toBe(0);
@@ -113,7 +106,6 @@ describe('places and sizes', () => {
 		expect(layout.hitY).toBeCloseTo(707.56, 2);
 		expect(layout.noteBase).toBeCloseTo(298.67, 2);
 		expect(skin).toMatchObject({ game: 'malody', name: 'Sample V', author: 'Watari' });
-		expect(said).not.toContain('Tilted stage');
 	});
 
 	test.each([
@@ -132,33 +124,24 @@ describe('places and sizes', () => {
 		expect(layout.hitY).toBeCloseTo(LINE + (75 * K * counts) / 2, 2);
 	});
 
-	test('notes of several heights keep the hit line of the first, and this is said', async () => {
+	test('notes of several heights keep the hit line of the first', async () => {
 		const modules = [1, 2, 3, 4].map((n) =>
 			vNote(n, { file: 'note.png', height: n === 1 ? 1 : 2 })
 		);
-		const { layout, said } = await read({ modules });
+		const { layout } = await read({ modules });
 		expect(layout.hitY).toBeCloseTo(LINE + (75 * K) / 2, 2);
-		expect(said).toContain('Hit line');
-		expect((await read()).said).not.toContain('Hit line');
 	});
 
 	test('a tilted stage stands straight, with the sizes it has at the hit line', async () => {
 		const stage = { scale: 1, judgePos: 300, angle: 42, use3d: 1 };
-		const { layout, items } = await read({ stage });
+		const { layout } = await read({ stage });
 		const near = 0.7889;
 		expect(layout.columns[0]!.width).toBeCloseTo(298.67 * near, 1);
 		expect(layout.hitY).toBeCloseTo(472.1 + (106.67 * near) / 2, 1);
 		expect(layout.columns[0]!.receptor.height).toBeCloseTo(14 * 2 * UNIT * near, 1);
-		expect(items).toContainEqual({
-			level: 'approximated',
-			what: 'Tilted stage',
-			why: expect.stringContaining('stands straight'),
-			chart: 4
-		});
 		// The angle stays in the file when the tilt is switched off.
 		const flat = await read({ stage: { ...stage, use3d: 0 } });
 		expect(flat.layout.columns[0]!.width).toBeCloseTo(298.67, 1);
-		expect(flat.said).not.toContain('Tilted stage');
 	});
 
 	test.each([
@@ -292,7 +275,7 @@ describe('choosing modules', () => {
 			...{ usage: 1, type: 7, disabled: true, when: [[1, 0, 1]] },
 			notes: [{ file: 'none.png' }, {}]
 		});
-		const { layout, said } = await read({
+		const { layout } = await read({
 			modules: [
 				off,
 				vNote(1, { file: 'none.png' }, [[6, 0, 3]]),
@@ -301,8 +284,6 @@ describe('choosing modules', () => {
 			]
 		});
 		expect(names(layout)).toEqual(['head.png', 'note.png', 'note.png', 'note.png']);
-		// Pictures of modules that are not used are not missed.
-		expect(said).not.toContain('Missing pictures');
 	});
 
 	test.each<[string, [number, number, number], boolean]>([
@@ -337,7 +318,7 @@ describe('choosing modules', () => {
 	});
 
 	test('notes, heads, bodies and ends', async () => {
-		const { layout, said } = await read();
+		const { layout } = await read();
 		const [column] = layout.columns;
 		expect([
 			column!.note[0].frames[0].name,
@@ -345,19 +326,16 @@ describe('choosing modules', () => {
 			column!.body.frames[0].name,
 			column!.tail?.name
 		]).toEqual(['note.png', 'head.png', 'body.png', 'end.png']);
-		expect(said).not.toContain('Hold bodies');
-		// An empty slot means that there is none, and nothing is lost.
+		// An empty slot means that there is none.
 		const hold = (n: number, notes: { file?: string }[]) =>
 			vModule({ usage: 1, type: 6, when: [[1, 0, n]], notes });
 		const all = [1, 2, 3, 4].map((n) => hold(n, [{ file: 'head.png' }, {}, {}, {}, {}]));
 		const bare = await reading(...all);
 		expect(bare.layout.columns[0]!.tail).toBeNull();
 		expect(bare.layout.columns[0]!.body.frames[0].colour).toEqual([...CLEAR]);
-		expect(bare.said).toEqual(['Other images']);
 		// Without a module for holds there is no picture at all.
 		const none = await reading();
 		expect(none.layout.columns[0]!.head[0].frames[0].name).toBe('note.png');
-		expect(none.said).toContain('Hold bodies');
 	});
 
 	test('receptor, pressed receptor and light', async () => {
@@ -400,84 +378,15 @@ describe('choosing modules', () => {
 		}
 	});
 
-	test('differences of pressed keys, lights and hold bodies are reported', async () => {
-		const place = { dx: -37.5 };
-		const [on, high] = [[[7, 0, 1]] as [number, number, number][], { height: 14, hu: 1 }];
-		const { said } = await reading(
-			vModule({ place, image: { file: 'key.png', width: 25, ...high } }),
-			// It does not cover the normal one.
-			vModule({ on, place, image: { file: 'key-down.png', width: 10, ...high } }),
-			...['light.png', 'line.png'].map((file, i) =>
-				vModule({
-					...{ on, when: [[1, 0, i + 1]] },
-					place: { layer: 3, dx: -37.5 + 25 * i },
-					image: { file, width: 25, height: 40, hu: 1 }
-				})
-			),
-			vModule({
-				...{ usage: 1, type: 6 },
-				notes: [{ file: 'head.png' }, { file: 'body.png', slice: [0, 1, 0, 1] }]
-			})
-		);
-		for (const what of ['Pressed keys', 'Column lights', 'Ends of hold bodies'])
-			expect(said).toContain(what);
-	});
-
-	test('what pictures of notes and holds lose is reported once', async () => {
-		const files = { 'e-0.png': png(20, 10, RED), 'e-1.png': png(20, 10, BLUE) };
-		const [glow, edges, body, motion] = [
-			'Pictures that glow',
-			'Edges of notes and ends',
-			'Ends of hold bodies',
-			'Motion'
-		];
-		const lost = async (tap: object, ...holds: object[]) => {
-			const hold = ['head.png', 'body.png', 'end.png'].map((file, i) => ({ file, ...holds[i] }));
-			const { items } = await read(
-				{
-					modules: [1, 2, 3, 4].flatMap((n) => [
-						vNote(n, { file: 'note.png', ...tap }),
-						vModule({ usage: 1, type: 6, when: [[1, 0, n]], notes: hold })
-					])
-				},
-				files
-			);
-			const lines = items.filter(({ what }) => [glow, edges, body, motion].includes(what));
-			for (const line of lines) expect(line).toMatchObject({ chart: 4 });
-			return lines.map(({ what }) => what);
-		};
-		expect(await lost({})).toEqual([]);
-		const [blend, slice] = [{ blend: 1 }, { slice: [0, 1, 0, 1] }];
-		expect(await lost(blend)).toEqual([glow]);
-		expect(await lost({}, blend)).toEqual([glow]);
-		expect(await lost({}, {}, blend)).toEqual([glow]);
-		expect(await lost({}, {}, {}, blend)).toEqual([glow]);
-		expect(await lost(slice)).toEqual([edges]);
-		expect(await lost({}, slice)).toEqual([edges]);
-		expect(await lost({}, {}, slice)).toEqual([body]);
-		expect(await lost({}, {}, {}, slice)).toEqual([edges]);
-		const all = { ...blend, ...slice };
-		expect((await lost(all, all, all, all)).sort()).toEqual([edges, body, glow]);
-		// Nothing is lost of a picture that is not there.
-		expect(await lost({}, {}, {}, { ...all, file: '' })).toEqual([]);
-		// Notes, heads and bodies keep their frames.
-		const frames = { file: 'e-0.png', filebase: 'e-', frames: 2 };
-		expect(await lost(frames, frames, frames)).toEqual([]);
-		expect(await lost({}, {}, {}, frames)).toEqual([motion]);
-		expect(await lost({}, {}, {}, { ...frames, frames: 1 })).toEqual([]);
-	});
-
 	test('hold bodies that are named as frames', async () => {
 		const files = { 'b-0.png': png(20, 10, RED), 'b-1.png': png(20, 10, BLUE) };
 		const hold = (base: string) =>
 			vModule({ usage: 1, type: 6, notes: [{ file: 'head.png' }, { filebase: base, frames: 2 }] });
-		const { layout, said } = await read({ modules: withNotes(hold('b-')) }, files);
+		const { layout } = await read({ modules: withNotes(hold('b-')) }, files);
 		expect(layout.columns[0]!.body.frames.map(({ name }) => name)).toEqual(['b-0.png', 'b-1.png']);
-		expect(said).not.toContain('Hold bodies');
-		expect((await reading(hold('none-'))).said).toContain('Hold bodies');
 	});
 
-	test('pictures of the game itself are reported, with what stands in for them', async () => {
+	test('pictures of the game itself are replaced with plain shapes or left empty', async () => {
 		const res = { res: 3 };
 		const own = await read({
 			modules: [
@@ -487,31 +396,12 @@ describe('choosing modules', () => {
 			]
 		});
 		expect(own.layout.columns[0]!.note[0].frames[0].shape).toBe('bar');
-		expect(own.why('Notes')).toContain('plain one');
-		expect(own.why('Hold bodies')).toContain('stay empty');
-		expect(own.why('Hold ends')).toContain('without one');
 		const head = await reading(vModule({ usage: 1, type: 6, notes: [res] }));
 		expect(head.layout.columns[0]!.head[0].frames[0].name).toBe('note.png');
-		expect(head.why('Hold heads')).toContain('note');
 		const judge = await reading(vModule({ type: 4800, items: [{ file: 'judge-0.png' }, res] }));
 		expect([...judge.skin.judgements.keys()]).toEqual(['marvellous', 'perfect']);
-		expect(judge.why('Judgements of Malody')).toContain('their own');
 		const digits = await reading(vModule({ type: 5003, number: { text: '{combo}' } }));
 		expect(digits.skin.combo).toBeNull();
-		expect(digits.why('Digits of Malody')).toContain('their own');
-		expect(digits.said).not.toContain('Missing pictures');
-		for (const module of [
-			{ image: { ...res, height: 6 } },
-			{ type: 5002, on: [[7, 0, 1]], image: res },
-			{ type: 5002, on: [[15, 0, 1]], image: res }
-		] as Parameters<typeof vModule>[0][]) {
-			const { said, why } = await reading(vModule(module));
-			expect(said).not.toContain('Missing pictures');
-			expect(why('Pictures of Malody')).toContain('stay empty');
-		}
-		// Nobody sees these.
-		const hidden = await reading(vModule({ place: { alpha: 0 }, image: res }));
-		expect(hidden.said).not.toContain('Pictures of Malody');
 	});
 
 	test('receptors on layer 3 lie over the notes, if there are none on layer 2', async () => {
@@ -629,29 +519,6 @@ describe('choosing modules', () => {
 		expect(behind(layout)).toHaveLength(1);
 	});
 
-	test('pressed pictures that are not over a column are reported', async () => {
-		const { said } = await reading(
-			vModule({
-				...{ when: [[1, 0, 1]], on: [[7, 0, 1]] },
-				place: { layer: 4, x: 100, y: 80, pivot: 2 },
-				image: { file: 'none.png', height: 20 }
-			})
-		);
-		expect(said).toContain('Other pictures of pressed keys');
-		expect(said).not.toContain('Missing pictures');
-	});
-
-	test('keys that fade after they are let go are reported', async () => {
-		const { why } = await reading(
-			vModule({
-				...{ when: [[1, 0, 1]], on: [[7, 0, 3]] },
-				place: { alpha: 0, dx: -37.5 },
-				image: { file: 'key.png', width: 25, height: 14, hu: 1 }
-			})
-		);
-		expect(why('Fading keys')).toBeDefined();
-	});
-
 	test('all triggers of a module must fit', async () => {
 		const flash = (on: [number, number, number][]) =>
 			vModule({
@@ -679,13 +546,12 @@ describe('choosing modules', () => {
 		] as [number, number, number][][]) {
 			const other = await reading(flash(on));
 			expect(other.layout.tap).toBeNull();
-			expect(other.said).toContain('Pictures for single moments');
 		}
 	});
 
 	test('an alpha of 0 keeps notes and lights, and removes other pictures', async () => {
 		const image = { file: 'light.png', width: 25, height: 14, hu: 1 };
-		const { layout, said } = await reading(
+		const { layout } = await reading(
 			vModule({ place: { alpha: 0, dx: -37.5 }, image }),
 			vModule({ place: { alpha: 0, layer: 1 }, image }),
 			vModule({ place: { alpha: 0, layer: 4 }, type: 5001 }),
@@ -705,7 +571,6 @@ describe('choosing modules', () => {
 		expect(layout.columns[0]!.head[0].frames[0].name).toBe('head.png');
 		expect((await painted(layout.light!.art))(0.5, 0.5)).toEqual([255, 255, 255, 255]);
 		expect((await painted(layout.tap!.frames[0]))(0.5, 0.5)).toEqual([...RED]);
-		expect(said).not.toContain('Texts and videos');
 	});
 
 	test('hit lighting', async () => {
@@ -750,11 +615,10 @@ describe('choosing modules', () => {
 				image: { file, width: 9, height: 9, wu: 1, hu: 1 }
 			});
 		const modules = withNotes(hit('x1.png', 1), hit('x2.png', 2));
-		const { layout, said } = await read({ modules }, files);
+		const { layout } = await read({ modules }, files);
 		expect(layout.tap!.frames[0].name).toBe('x1.png');
 		// The scale is for the picture that all columns get.
 		expect(layout.columns[1]!.tapScale).toBeCloseTo((9 * UNIT) / 20, 3);
-		expect(said).toContain('Hit lighting');
 	});
 
 	test('pictures of hits stay small enough to draw, whatever the skin says', async () => {
@@ -786,13 +650,12 @@ describe('choosing modules', () => {
 		const [first, second] = ['judge-0.png', 'judge-1.png'].map((file) =>
 			vModule({ type: 4800, items: [{ file }] })
 		) as [Field, Field];
-		const { skin, said } = await reading(first, second);
+		const { skin } = await reading(first, second);
 		expect(skin.judgements.get('perfect')!.strip.frames[0].name).toBe('judge-0.png');
-		expect(said).toContain('Other judgements');
 	});
 
 	test('digits of combo, score and accuracy', async () => {
-		const { skin, layout, said } = await read();
+		const { skin, layout } = await read();
 		const names = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'dot', 'percent'];
 		const both = [skin.combo, skin.score] as [Digits, Digits];
 		for (const { glyphs, overlap } of both) {
@@ -803,13 +666,11 @@ describe('choosing modules', () => {
 		expect(skin.score!.glyphs.get('dot')!.art.name).toBe('num-10.png');
 		expect(skin.score!.glyphs.get('percent')!.art.name).toBe('num-11.png');
 		expect(layout.comboY).toBeCloseTo(768 - 640 * K, 2);
-		expect(said).toContain('Places of score and accuracy');
 	});
 
 	test('the bar line and the picture at the hit line', async () => {
-		const { layout, said } = await read();
+		const { layout } = await read();
 		expect(layout.barLine).toEqual([255, 255, 255, 255]);
-		expect(said).toContain('Bar line');
 		expect(layout.hint!.height).toBeCloseTo(UNIT, 2);
 		expect(layout.hitY + layout.hint!.y).toBeCloseTo(LINE, 2);
 		expect((await reading()).layout.barLine![3]).toBe(0);
@@ -821,7 +682,7 @@ describe('choosing modules', () => {
 				...{ type: 5004, place: { layer, order, y: 50 } },
 				image: { color, width, height: layer === 2 ? 1000 : 100 }
 			});
-		const { layout, said } = await reading(
+		const { layout } = await reading(
 			fill('#0000ff', 2, 9),
 			fill('#00ff00', 1, 5),
 			fill('#ff0000', 1, -5)
@@ -830,76 +691,15 @@ describe('choosing modules', () => {
 		expect(at(0.5, 0.5)).toEqual([...BLUE]);
 		expect((await painted(layout.left!.art, 10, 10))(0.5, 0.5)).toEqual([...GREEN]);
 		expect(layout.left!.width).toBeCloseTo((SCREEN_WIDTH - stageWidth(layout)) / 2, 1);
-		expect(said).not.toContain('Pictures in front of the notes');
-		expect((await reading(fill('#0000ff', 4, 0))).said).toContain('Pictures in front of the notes');
 	});
 
 	test('pictures on the screen behind a tilted track are left out', async () => {
 		const modules = withNotes(
 			vModule({ place: { layer: 1, y: 50 }, image: { file: 'none.png', width: 100 } })
 		);
-		const { layout, said } = await read({ modules, stage: { angle: 42, use3d: 1 } });
+		const { layout } = await read({ modules, stage: { angle: 42, use3d: 1 } });
 		expect(layout.backdrop).toBeNull();
 		expect(layout.left).toBeNull();
-		expect(said).toContain('Pictures behind the tilted stage');
-		expect(said).not.toContain('Missing pictures');
-	});
-
-	test.each<[string, Parameters<typeof vModule>[0]]>([
-		['Texts and videos', { type: 5001 }],
-		['Texts and videos', { type: 5005 }],
-		['Health bar', { usage: 4, type: 4900 }],
-		['Progress, buttons and other parts of the screen', { usage: 2 }],
-		['Light at the end of holds', { on: [[15, 0, 4]] }],
-		['Pictures that glow', { image: { file: 'line.png', width: 100, height: 9, blend: 1 } }],
-		['Motion', { image: { file: 'line.png' }, more: [write.message(20, [write.int(1, 1)])] }],
-		['Motion', { type: 5002, image: { file: 'flash-0.png', filebase: 'flash-', frames: 3 } }],
-		['Other parts of the layout', { type: 4900, name: 'gauge' }],
-		['Other numbers', { type: 5003, number: { file: 'num-0.png', text: '{maxcombo}' } }],
-		['Judgements', { type: 4800, items: [{ file: 'judge-0.png' }] }],
-		[
-			'Turned or see-through digits',
-			{
-				...{ type: 5003, place: { alpha: 50 } },
-				number: { file: 'num-0.png', filebase: 'num-', text: '{combo}' }
-			}
-		],
-		// Wider than a column.
-		['Receptors', { place: { dx: -37.5 }, image: { file: 'key.png', width: 30, height: 9 } }],
-		['Missing pictures', { image: { file: 'none.png' } }],
-		[
-			'Missing pictures',
-			{ type: 5002, on: [[15, 0, 1]], image: { filebase: 'none-', frames: 9, file: 'none-0.png' } }
-		]
-	])('%s: %j is reported with the key count', async (what, module) => {
-		const { items } = await reading(vModule(module));
-		expect(items.filter((item) => item.what === what)).toEqual([
-			{ level: expect.any(String), what, why: expect.stringMatching(/\.$/), chart: 4 }
-		]);
-	});
-
-	test('touch areas and variables are nothing to report', async () => {
-		const modules = [1, 2, 3, 4].flatMap((n) => [
-			vNote(n, { file: 'note.png' }),
-			vModule({ usage: 1, type: 6, when: [[1, 0, n]], notes: [{ file: 'head.png' }] })
-		]);
-		const { items } = await read({
-			modules: [
-				...modules,
-				vModule({ usage: 10, type: 4500, image: { filestart: 1 } }),
-				vModule({ usage: 98, type: 4700, name: 'Size', value: { valF: 1 } })
-			]
-		});
-		expect(items.filter(({ what }) => !what.startsWith('Other images'))).toEqual([]);
-	});
-
-	test('what the skin leaves to the game is reported', async () => {
-		const { why } = await read({ modules: withNotes(), disabled: [1, 2, 3, 5, 11, 12, 13] });
-		expect(why('Parts that Malody draws')).toContain('(judgements, combo)');
-		const accuracy = await read({ modules: withNotes(), disabled: [3, 4, 8, 11, 12, 13] });
-		expect(accuracy.why('Parts that Malody draws')).toContain('(accuracy)');
-		// It has pictures of its own for all of them.
-		expect((await read({ disabled: [] })).said).not.toContain('Parts that Malody draws');
 	});
 });
 
@@ -911,12 +711,11 @@ describe('the script', () => {
 		});
 
 	test('sizes and places replace those of the file', async () => {
-		const { layout, why } = await scripted(
+		const { layout } = await scripted(
 			`m = Module:Find("a") m.Width = 300 m.Height = m.Height * 2 m.X = -40 m.Y = m.Y + 5`,
 			box('a')
 		);
 		expect(behind(layout)).toEqual([[920, 25, 300, 100]]);
-		expect(why('Script')).toContain('4');
 	});
 
 	test('they count in units, whatever the file has', async () => {
@@ -942,12 +741,11 @@ describe('the script', () => {
 	});
 
 	test('unknown values keep those of the file', async () => {
-		const { layout, why } = await scripted(
+		const { layout } = await scripted(
 			`m = Module:Find("a") m.Width = Game:AudioLength() m.X = 1 / 0 m.Y = "5" m.Height = 80`,
 			box('a')
 		);
 		expect(behind(layout)).toEqual([[970, 20, 100, 80]]);
-		expect(why('Script')).toContain('1');
 	});
 
 	test('the screen, the angle and the scale are known', async () => {
@@ -1000,16 +798,9 @@ describe('the script', () => {
 	test.each([
 		['broken', 'm = Module:Find("a") m.Width = = 5'],
 		['endless', 'm = Module:Find("a") m.Width = 5 for i = 1, 1e12 do m.Width = i end']
-	])('a %s script is reported, and nothing of it is used', async (_, code) => {
-		const { layout, why } = await scripted(code, box('a'));
+	])('a %s script is ignored', async (_, code) => {
+		const { layout } = await scripted(code, box('a'));
 		expect(behind(layout)).toEqual([[970, 20, 100, 50]]);
-		expect(why('Script')).toMatch(/could not/);
-	});
-
-	test('a script that is missing is reported', async () => {
-		const { said } = await read({ script: 'gone.lua' });
-		expect(said).toContain('Script');
-		expect((await read()).said).not.toContain('Script');
 	});
 });
 
@@ -1029,10 +820,9 @@ describe('finding', () => {
 		const { id, name, author, layouts } = skins[0]!;
 		expect(layouts.map(({ keys }) => keys)).toEqual([4]);
 		for (const target of ['osu', 'quaver', 'etterna'] as const) {
-			const { file, report } = await session.convertSkin({
+			const { file } = await session.convertSkin({
 				...{ skin: id, target, name, author, layouts, rhythm: 0 }
 			});
-			expect(report.filter(({ what }) => what === 'Missing pictures')).toEqual([]);
 			const [, again] = await open(file, 'x.zip');
 			expect(again.skins.map(({ game }) => game)).toEqual([target]);
 		}
@@ -1077,10 +867,8 @@ describe('finding', () => {
 			vNote(1, { file: 'none.png' }),
 			vModule({ place: { layer: 1 }, image: { file: '背景.PNG' } })
 		];
-		const { layout, said, why } = await read({ modules }, { '背景.png': png(10, 10, RED) });
+		const { layout } = await read({ modules }, { '背景.png': png(10, 10, RED) });
 		expect(layout.columns[0]!.note[0].frames[0].shape).toBe('bar');
-		expect(said).toEqual(expect.arrayContaining(['Missing pictures', 'Notes']));
-		expect(why('Missing pictures')).toContain('(none.png)');
 		expect(layout.backdrop!.art.parts!.layers[0]!.art.name).toBe('背景.png');
 	});
 });
@@ -1119,18 +907,14 @@ describe('hostile files', () => {
 			vModule({ name: 'a', place: { layer: 1 }, image: { file: '../secret.png' } })
 		);
 		const inside = { ...vPictures, 'info.asm': vAsm({ modules, script: '../secret.lua' }) };
-		const [session, { skins }] = await open(
-			await zip({
-				...outside,
-				...Object.fromEntries(Object.entries(inside).map(([path, data]) => [`Skin/${path}`, data]))
-			})
-		);
-		const { id, name, author, layouts } = skins[0]!;
-		const { report } = await session.convertSkin({
-			...{ skin: id, target: 'osu', name, author, layouts, rhythm: 0 }
+		const file = await zip({
+			...outside,
+			...Object.fromEntries(Object.entries(inside).map(([path, data]) => [`Skin/${path}`, data]))
 		});
-		expect(report.find(({ what }) => what === 'Missing pictures')?.why).toContain('../secret.png');
-		expect(report.find(({ what }) => what === 'Script')?.why).toContain('does not have it');
+		const { sources } = await listArchive('skin.msp', file);
+		const skin = await readMalodyV(new Folder(sources, 'Skin'));
+		if (typeof skin === 'string') throw new Error(skin);
+		expect(behind(skin.layouts[0]!)).toEqual([]);
 	});
 
 	const ten = Array.from({ length: 10 }, (_, i) => vNote(i + 1, { file: 'note.png' }));
@@ -1161,13 +945,9 @@ describe('hostile files', () => {
 			])
 		);
 		const asm = new Blob([vAsm({ keys: 10, modules: [...ten, ...modules] })]);
-		const report = new Report();
 		const source = { path: 'info.asm', size: asm.size, read: async () => asm };
-		expect(await readMalodyV(new Counted([source], '', report), report)).toBeTypeOf('object');
+		expect(await readMalodyV(new Counted([source], ''))).toBeTypeOf('object');
 		expect(lookups).toBeLessThan(25_000);
-		expect(report.items.length).toBeLessThan(20);
-		const missing = report.items.find(({ what }) => what === 'Missing pictures');
-		expect(missing?.why).toContain('note.png');
 	});
 
 	test('a name of a megabyte is not looked up in full for every frame', async () => {
@@ -1181,20 +961,17 @@ describe('hostile files', () => {
 		const image = { filebase: 'x/'.repeat(500_000), frames: 240 };
 		const module = vModule({ type: 5002, on: [[15, 0, 1]], place: { anchorNote: 1 }, image });
 		const asm = new Blob([vAsm({ modules: withNotes(module) })]);
-		const report = new Report();
 		const source = { path: 'info.asm', size: asm.size, read: async () => asm };
-		expect(await readMalodyV(new Measured([source], '', report), report)).toBeTypeOf('object');
+		expect(await readMalodyV(new Measured([source], ''))).toBeTypeOf('object');
 		expect(longest).toBeLessThan(1100);
-		expect(report.items.map(({ what }) => what)).toContain('Missing pictures');
 	});
 
 	test('thousands of pictures in every column do not all get into the stage', async () => {
 		const place = { layer: 4, anchorNote: 1 };
 		const module = vModule({ place, image: { file: 'key.png' } });
 		const many = Array<Field>(3000).fill(module);
-		const { layout, why } = await read({ keys: 10, modules: [...ten, ...many] });
+		const { layout } = await read({ keys: 10, modules: [...ten, ...many] });
 		expect(layout.backdrop!.art.parts!.layers).toHaveLength(1000);
-		expect(why('Other pictures of the stage')).toContain('1000');
 	});
 
 	test('a billion frames are cut', async () => {
@@ -1220,20 +997,17 @@ async function written(
 	// It is from another game now.
 	skin.game = 'quaver';
 	change(before, skin);
-	const report = new Report();
-	const out = new Output(new NodePainter(), report);
+	const out = new Output(new NodePainter());
 	await writeMalodyV(skin, before, 'Name', 'Me', rhythm, out);
 	const files: Files = {};
 	for (const [path, data] of out.files)
 		files[path] = typeof data === 'string' ? data : new Uint8Array(await data.arrayBuffer());
-	const [back, items] = await result(files);
+	const [back] = await result(files);
 	if (typeof back === 'string') throw new Error(back);
 	const asm = files['info.asm'] as Uint8Array;
 	return {
-		...{ files, before, back, asm, layout: back.layouts[0] as Layout, lost: items },
-		file: parseSkinFile(asm),
-		items: report.items,
-		why: (what: string) => report.items.find((item) => item.what === what)?.why
+		...{ files, before, back, asm, layout: back.layouts[0] as Layout },
+		file: parseSkinFile(asm)
 	};
 }
 
@@ -1331,21 +1105,14 @@ describe('writing', () => {
 			...osuSkin,
 			'skin.ini': osuIni(`[Mania]\nKeys: ${keys}\nHitPosition: 470\n`)
 		});
-		const { file, fileName, report } = await convert(skin, 'a.osk', only(keys, { columnWidth }));
+		const { file, fileName } = await convert(skin, 'a.osk', only(keys, { columnWidth }));
 		const [, { skins }] = await open(file, fileName);
 		expect(skins[0]!.layouts[0]!.tuning.columnWidth).toBeCloseTo(width, 2);
 		expect(skins[0]!.layouts[0]!.tuning.hitY).toBeCloseTo(752, 0);
-		expect(report).toContainEqual({
-			level: 'approximated',
-			what: 'Stage width',
-			why: expect.stringContaining(`${Math.round(width)} wide`),
-			chart: keys
-		});
 	});
 
 	test('a layout that the format can hold changes nothing', async () => {
-		const { before, layout, back, items } = await written();
-		expect(items.filter(({ level }) => level === 'approximated')).toEqual([]);
+		const { before, layout, back } = await written();
 		expect(layout.hitY).toBeCloseTo(before.hitY, 1);
 		expect(layout.comboY).toBeCloseTo(before.comboY, 1);
 		expect(layout.judgementY).toBeCloseTo(before.judgementY, 1);
@@ -1383,7 +1150,7 @@ describe('writing', () => {
 	});
 
 	test('columns of one width without gaps, in the middle, with notes that fall', async () => {
-		const { layout, before, why, items } = await written((layout) => {
+		const { layout, before } = await written((layout) => {
 			layout.columns.forEach((column, i) => {
 				column.width = i % 2 === 0 ? 120 : 80;
 				column.gap = 6;
@@ -1401,19 +1168,6 @@ describe('writing', () => {
 		// Notes are the way up they have when they fall.
 		const note = await painted(layout.columns[0]!.note[0].frames[0]);
 		expect([note(0.5, 0.05), note(0.5, 0.95)]).toEqual([[...RED], [...BLUE]]);
-		for (const what of [
-			'Column widths',
-			'Gaps between columns',
-			'Stage position',
-			'Notes that go up'
-		])
-			expect(items).toContainEqual({
-				level: 'approximated',
-				what,
-				why: expect.stringMatching(/Malody V/),
-				chart: 4
-			});
-		expect(why('Column widths')).toContain('100');
 	});
 
 	/** Notes of a colour, that many units high. */
@@ -1436,7 +1190,7 @@ describe('writing', () => {
 	}
 
 	test('ends that are lower than notes get empty space above', async () => {
-		const { layout, before, file, why } = await written(notesOf({ note: 80, tail: 30 }));
+		const { layout, before, file } = await written(notesOf({ note: 80, tail: 30 }));
 		const heights = file.modules.flatMap(({ type, pictures }) =>
 			type === 7 || type === 6 ? pictures.flatMap(({ height }) => height ?? []) : []
 		);
@@ -1448,55 +1202,6 @@ describe('writing', () => {
 		// Within a pixel.
 		expect(Math.abs(from! - 50)).toBeLessThan(1);
 		expect(to).toBe(80);
-		expect(why('Heights of notes and ends')).toContain('empty space');
-		expect(why('Heights of notes and ends')).toContain('start and end in the middle');
-	});
-
-	test('heads that end below the middle, where bodies start, are reported', async () => {
-		const gap = 'gap before the body';
-		const heads = (note: number, head: number) =>
-			written((layout) => {
-				notesOf({ note })(layout);
-				const art = { ...drawn('head', 'fill', RED, 100, head), density: 1 };
-				layout.columns[2]!.head = [{ frames: [art], ms: 60 }];
-			});
-		expect((await heads(80, 30)).why('Heights of notes and ends')).toContain(gap);
-		expect((await heads(80, 60)).why('Heights of notes and ends')).not.toContain(gap);
-		// All are 10 high, and the format wants 26.7.
-		const low = await heads(10, 10);
-		expect(low.why('Heights of notes and ends')).toBeUndefined();
-		expect(low.why('Low notes')).toContain(gap);
-		// It is said once.
-		const both = await heads(20, 5);
-		expect(both.why('Heights of notes and ends')).not.toContain(gap);
-		expect(both.why('Low notes')).toContain(gap);
-	});
-
-	test('ends that stop below the middle, where bodies end, are reported', async () => {
-		const longer = 'let the body show above them, which makes holds look longer';
-		const ends = (note: number, tail: number | null, colour: Colour = RED) =>
-			written((layout) => {
-				notesOf({ note })(layout);
-				const art = tail && { ...drawn('tail', 'fill', colour, 100, tail), density: 1 };
-				for (const column of layout.columns) column.tail = art || null;
-			});
-		expect((await ends(80, 30)).why('Heights of notes and ends')).toMatch(
-			new RegExp(`in the middle of that height, so ends lower than half of it ${longer}\\.$`)
-		);
-		// Some skins of osu! have an empty picture one pixel high.
-		expect((await ends(80, 1, CLEAR)).why('Heights of notes and ends')).toContain(longer);
-		expect((await ends(80, 60)).why('Heights of notes and ends')).not.toContain(longer);
-		expect((await ends(80, 80)).why('Heights of notes and ends')).toBeUndefined();
-		// All are 10 high, and the format wants 26.7.
-		const low = await ends(10, 10);
-		expect(low.why('Heights of notes and ends')).toBeUndefined();
-		expect(low.why('Low notes')).toMatch(
-			new RegExp(`gap before the body, and ends lower than half of it ${longer}\\.$`)
-		);
-		// Without ends there is a line of its own.
-		const none = await ends(10, null);
-		expect(none.why('Low notes')).not.toContain(longer);
-		expect(none.why('Ends of holds')).toContain('half a note further');
 	});
 
 	test('notes that are too low or too high for the format', async () => {
@@ -1508,7 +1213,6 @@ describe('writing', () => {
 		const [from, to] = await solid(low.layout.columns[0]!.note[0].frames[0], least);
 		expect(Math.abs(to! - from! - 10)).toBeLessThan(1);
 		expect(to).toBeCloseTo(least);
-		expect(low.why('Low notes')).toContain('empty space');
 
 		const high = await written((layout) => {
 			notesOf({ note: 300 })(layout);
@@ -1529,11 +1233,10 @@ describe('writing', () => {
 		const seen = await painted(high.layout.columns[0]!.note[0].frames[0]);
 		expect(seen(0.5, 5 / most)).toEqual([...RED]);
 		expect(seen(0.5, 15 / most)).toEqual([...BLUE]);
-		expect(high.why('High notes')).toContain('cut off');
 	});
 
 	test('a hit line that is too high for the format takes the keys along', async () => {
-		const { layout, before, why, asm } = await written((layout) => {
+		const { layout, before, asm } = await written((layout) => {
 			for (const column of layout.columns) column.width = 30;
 			layout.hitY = 400;
 			for (const { receptor, pressed } of layout.columns) receptor.bottom = pressed.bottom = 410;
@@ -1542,7 +1245,6 @@ describe('writing', () => {
 		expect(layout.hitY).toBeGreaterThan(before.hitY + 100);
 		const { receptor } = layout.columns[0]!;
 		expect(receptor.bottom - layout.hitY).toBeCloseTo(10, 0);
-		expect(why('Hit position')).toContain('Malody V');
 	});
 
 	test('receptors over the notes, and the light behind them', async () => {
@@ -1580,26 +1282,6 @@ describe('writing', () => {
 		expect(visible.file.modules.filter(({ name }) => name.startsWith('light'))).toHaveLength(4);
 	});
 
-	test('a normal receptor that shows through a pressed one is reported', async () => {
-		expect((await written()).why('Pressed keys')).toBeUndefined();
-		const see = await written((layout) => {
-			const faint = drawn('faint', 'fill', [255, 0, 0, 100], 100, 90);
-			for (const { pressed } of layout.columns) pressed.art = faint;
-		});
-		expect(see.why('Pressed keys')).toContain('Malody V draws');
-		const small = await written((layout) => {
-			for (const { pressed } of layout.columns) pressed.height /= 2;
-		});
-		expect(small.why('Pressed keys')).toBeDefined();
-		const nothing = await written((layout) => {
-			for (const column of layout.columns) {
-				column.pressed = { ...column.receptor, height: column.receptor.height / 2 };
-				column.receptor = { ...column.receptor, art: drawn('blank', 'fill', CLEAR, 8, 8) };
-			}
-		});
-		expect(nothing.why('Pressed keys')).toBeUndefined();
-	});
-
 	test('the backdrop, lines, borders and the line at the hit position', async () => {
 		const { layout, file } = await written((layout) => {
 			layout.padding = 10;
@@ -1633,34 +1315,20 @@ describe('writing', () => {
 	test('what the skin lacks is left to the game, which shows its own', async () => {
 		const full = await written();
 		expect([...full.file.disabled].sort((a, b) => a - b)).toEqual([3, 4, 5, 8, 11, 12, 13]);
-		const { file, items } = await written((_, skin) => {
+		const { file } = await written((_, skin) => {
 			skin.judgements.clear();
 			skin.combo = null;
 		});
 		expect([...file.disabled].sort((a, b) => a - b)).toEqual([3, 5, 11, 12, 13]);
-		expect(items).toContainEqual({
-			level: 'approximated',
-			what: 'Judgements and combo',
-			why: expect.stringContaining('shows its own'),
-			chart: null
-		});
 		const plain = await written((_, skin) => {
 			skin.score!.glyphs.delete('percent');
 		});
 		expect(plain.file.disabled.has(5)).toBe(false);
 		expect(plain.file.disabled.has(3)).toBe(true);
-		expect(plain.why('Accuracy')).toContain('shows its own');
-	});
-
-	test('sounds and extras are reported as lost', async () => {
-		const { report } = await convert(osuSkin, 'a.osk');
-		const dropped = report.filter(({ level }) => level === 'dropped');
-		expect(dropped.find(({ what }) => what === 'Sounds')?.why).toContain('hit');
-		expect(dropped.find(({ what }) => what === 'Cursor, pause screen and grades')).toBeDefined();
 	});
 
 	test('notes of one colour that stand still, and stretched bodies', async () => {
-		const { layout, items } = await written((layout) => {
+		const { layout } = await written((layout) => {
 			const { note } = layout.columns[0]!;
 			const frame = (colour: Colour) => drawn('n', 'fill', colour, 100, 40);
 			layout.columns[0]!.note = [note[0], { frames: [frame(GREEN), frame(BLUE)], ms: 60 }];
@@ -1671,9 +1339,6 @@ describe('writing', () => {
 		const note = await painted(layout.columns[0]!.note[0].frames[0]);
 		expect(note(0.5, 0.95)).toEqual([...GREEN]);
 		expect(layout.columns[1]!.tail).toBeNull();
-		expect(items.map(({ what }) => what)).toEqual(
-			expect.arrayContaining(['Note colours', 'Animated notes', 'Hold bodies', 'Ends of holds'])
-		);
 	});
 
 	test('the file has what the game wants', async () => {
@@ -1896,25 +1561,13 @@ describe('writing', () => {
 			expect(skins[0]).toMatchObject({ name: 'Sample', author: 'Watari' });
 			expect(skins[0]!.layouts.map((layout) => layout.keys)).toEqual([keys]);
 		}
-		// What concerns the whole skin is said once.
-		const lines = two.report.map((line) => JSON.stringify(line));
-		expect(new Set(lines).size).toBe(lines.length);
-		expect(two.report.filter(({ what }) => what === 'Judgements')).toHaveLength(1);
-		expect(two.report.filter(({ what }) => what === 'Notes and holds')).toHaveLength(2);
 	});
 
 	test('1K to 3K are left out, and refused if nothing else is chosen', async () => {
 		const ini = [1, 3, 4].map((keys) => `[Mania]\nKeys: ${keys}\n`).join('\n');
 		const skin = { ...osuSkin, 'skin.ini': osuIni(ini) };
-		const { fileName, report } = await convert(skin, 'a.osk', only([1, 3, 4]));
+		const { fileName } = await convert(skin, 'a.osk', only([1, 3, 4]));
 		expect(fileName).toBe('Sample skin 4K.msp');
-		for (const keys of [1, 3])
-			expect(report).toContainEqual({
-				level: 'dropped',
-				what: `${keys}K`,
-				why: expect.stringContaining('4K to 10K'),
-				chart: keys
-			});
 		const error = await convert(skin, 'a.osk', only([1, 3])).catch((error) => error);
 		expect(error).toBeInstanceOf(InputError);
 		expect(error.message).toContain('4K to 10K');
@@ -1926,9 +1579,8 @@ describe('writing', () => {
 		const { file } = await session.convertSkin({
 			...{ skin: id, target: 'etterna', name, author, layouts, rhythm: 0 }
 		});
-		const { report, fileName } = await convert(file, 'a.zip');
+		const { fileName } = await convert(file, 'a.zip');
 		expect(fileName).toBe('Sample.zip');
-		expect(report.map(({ what }) => what)).toContain('Judgements, combo, score and accuracy');
 	});
 });
 
@@ -1975,10 +1627,9 @@ describe.skipIf(!existsSync(samples))('real skins', () => {
 		expect(skins).toHaveLength(1);
 		const { id, name, author, layouts } = skins[0]!;
 		expect(layouts.map(({ keys }) => keys)).toEqual([4]);
-		const { report } = await session.convertSkin({
+		await session.convertSkin({
 			...{ skin: id, target: 'osu', name, author, layouts, rhythm: 0 }
 		});
-		expect(report.filter(({ what }) => what === 'Missing pictures')).toEqual([]);
 	});
 });
 

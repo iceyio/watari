@@ -88,8 +88,6 @@ export interface Mui {
 	/** Degrees, null for a flat stage. */
 	tilt: number | null;
 	author: string;
-	/** What could not be read, for the report. */
-	problems: string[];
 }
 
 /** Undefined if it would be outside of the skin. */
@@ -118,7 +116,6 @@ class Parser {
 	#nodes = new Map<string, MuiNode>();
 	#atlases = new Set<string>();
 	#sounds = new Map<string, string>();
-	#problems = new Set<string>();
 	#definitions = new Map<string, string>();
 	/** The scripts that are being read, one inside of the other. */
 	#open = new Set<string>();
@@ -139,21 +136,14 @@ class Parser {
 			atlases: [...this.#atlases],
 			sounds: this.#sounds,
 			tilt: this.#tilted ? this.#angle : null,
-			author: this.#author,
-			problems: [...this.#problems]
+			author: this.#author
 		};
 	}
 
 	async run(path: string): Promise<void> {
-		if (this.#open.has(path) || this.#open.size === DEEPEST) {
-			this.#problems.add(`${path} is included by itself.`);
-			return;
-		}
+		if (this.#open.has(path) || this.#open.size === DEEPEST) return;
 		const text = await this.#read(path);
-		if (text === undefined) {
-			this.#problems.add(`${path} is missing.`);
-			return;
-		}
+		if (text === undefined) return;
 		this.#open.add(path);
 		await this.#script(text, folderOf(path));
 		this.#open.delete(path);
@@ -171,10 +161,7 @@ class Parser {
 			if (this.#tooLong()) return;
 			const line = raw.trim();
 			if (line === '' || line.startsWith('//')) continue;
-			if (line.length > LONGEST_LINE) {
-				this.#problems.add('A line is too long and is left out.');
-				continue;
-			}
+			if (line.length > LONGEST_LINE) continue;
 			if (line.startsWith('#')) {
 				this.#author ||=
 					/^#\s*(?:made\s+by|author\s*[:：]|作者\s*[:：])\s*(.+)$/i.exec(line)?.[1] ?? '';
@@ -216,9 +203,7 @@ class Parser {
 	}
 
 	#tooLong(): boolean {
-		if (this.#lines <= MOST_LINES) return false;
-		this.#problems.add('The script is too long, so only its start is read.');
-		return true;
+		return this.#lines > MOST_LINES;
 	}
 
 	/** Whether the script ends here. */
@@ -234,8 +219,7 @@ class Parser {
 				const [, condition, file = argument] = CONDITION.exec(argument) ?? [];
 				if (condition !== undefined && !this.#holds(condition)) return false;
 				const path = resolve(folder, file);
-				if (path === undefined) this.#problems.add(`${file} is outside of the skin.`);
-				else await this.run(path);
+				if (path !== undefined) await this.run(path);
 				return name === 'includex';
 			}
 			case 'del':
@@ -268,19 +252,15 @@ class Parser {
 			case 'define': {
 				const [, key = '', text = ''] = /^(\S+)\s+(.+)$/.exec(argument) ?? [];
 				const value = this.#length(text, height);
-				if (value === undefined) this.#problems.add(`@define ${argument} is not understood.`);
 				// It is worked out once, with the units that count here.
-				else this.#definitions.set(key.replace(/^\{|\}$/g, ''), `${value.toFixed(6)}px`);
+				if (value !== undefined)
+					this.#definitions.set(key.replace(/^\{|\}$/g, ''), `${value.toFixed(6)}px`);
 				return false;
 			}
 			case 'version': {
 				const parts = argument.split('.').map((part) => parseInt(part, 10));
 				const at = CLIENT.findIndex((own, i) => (parts[i] ?? 0) !== own);
-				if (at < 0 || (parts[at] ?? 0) < (CLIENT[at] ?? 0)) return false;
-				this.#problems.add(
-					`A script is for version ${argument} of Malody. Watari reads those up to ${CLIENT.join('.')}.`
-				);
-				return true;
+				return !(at < 0 || (parts[at] ?? 0) < (CLIENT[at] ?? 0));
 			}
 		}
 		return false;
@@ -302,20 +282,14 @@ class Parser {
 		const names: string[] = ranges === undefined ? [line] : [];
 		for (const range of ranges?.split(',') ?? []) {
 			const [from = NaN, to = from] = range.split('-').map(Number);
-			if (!(from <= to) || to - from + names.length >= MOST_IN_GROUP) {
-				this.#problems.add(`The group ${line} is not understood.`);
-				return [];
-			}
+			if (!(from <= to) || to - from + names.length >= MOST_IN_GROUP) return [];
 			for (let n = from; n <= to; n++) names.push(`${start}${n}`);
 		}
 		const nodes: MuiNode[] = [];
 		for (const name of names) {
 			let node = this.#nodes.get(name);
 			if (!node) {
-				if (this.#nodes.size === MOST_NODES) {
-					this.#problems.add(`Only the first ${MOST_NODES} parts of the layout are read.`);
-					break;
-				}
+				if (this.#nodes.size === MOST_NODES) break;
 				node = new MuiNode(name);
 				this.#nodes.set(name, node);
 			}
@@ -325,7 +299,7 @@ class Parser {
 	}
 
 	#point(
-		node: MuiNode,
+		_node: MuiNode,
 		key: string,
 		text: string,
 		step: number,
@@ -343,10 +317,7 @@ class Parser {
 			return value === undefined || more === undefined ? undefined : value + step * more;
 		};
 		const [x, y] = [length(across, base.width), length(up, base.height)];
-		if (x === undefined || y === undefined) {
-			this.#problems.add(`${node.name}: ${key}=${text.slice(0, 60)} is not understood.`);
-			return undefined;
-		}
+		if (x === undefined || y === undefined) return undefined;
 		return { x: start.x + x * TO_UNITS, y: start.y + y * TO_UNITS };
 	}
 

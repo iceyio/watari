@@ -1,5 +1,4 @@
 /** What the readers of both versions of Malody share: pictures on the stage, by their place. */
-import type { Report } from './folder.ts';
 import { shrink, type Layer } from './image.ts';
 import {
 	SCREEN_WIDTH,
@@ -175,7 +174,7 @@ export function sliced(art: Art, box: Box, edges: number[], unit: number, share 
 }
 
 /** Everything the skin draws around the notes, as one picture for each place the other games have. */
-export function decorate(layout: Layout, left: number, items: Decoration[], report: Report): void {
+export function decorate(layout: Layout, left: number, items: Decoration[]): void {
 	const up = layout.scroll === 'up';
 	const right = left + stageWidth(layout);
 	const all = items.filter(({ box }) => box.width > 0 && box.height > 0);
@@ -187,20 +186,10 @@ export function decorate(layout: Layout, left: number, items: Decoration[], repo
 		const { box } = item;
 		const covered = Math.min(right, box.x + box.width) - Math.max(left, box.x);
 		if (covered <= 0.5) continue;
-		const { bottom, middle } = fromTop(box, up);
+		const { middle } = fromTop(box, up);
 		const thin = box.height <= THIN && Math.abs(middle - layout.hitY) <= THIN;
 		if (thin && covered >= (right - left) * 0.8) line.push(item);
-		else {
-			behind.push(item);
-			// Below the hit line there are no notes that it could cover.
-			if (item.inFront && bottom - box.height < layout.hitY - 2)
-				report.add(
-					'approximated',
-					'Pictures in front of the notes',
-					'The other games have no place for them, so they are behind the notes.',
-					layout.keys
-				);
-		}
+		else behind.push(item);
 	}
 	const paint = (what: string, area: Box, items: Decoration[]): Art | null => {
 		const sharp = SHARP * shrink(area.width * SHARP, area.height * SHARP);
@@ -245,35 +234,21 @@ export function decorate(layout: Layout, left: number, items: Decoration[], repo
 }
 
 /** Only osu! has hit lighting for each column. */
-export function lightAll(layout: Layout, report: Report): void {
+export function lightAll(layout: Layout): void {
 	for (const scale of ['tapScale', 'holdScale'] as const) {
 		const some = layout.columns.find((column) => column[scale] > 0)?.[scale];
 		for (const column of layout.columns)
-			if (some !== undefined && column[scale] === 0) {
-				column[scale] = some;
-				report.add(
-					'approximated',
-					'Hit lighting of some columns',
-					'The skin has none there. The other games have one picture for all columns, so all light up.',
-					layout.keys
-				);
-			}
+			if (some !== undefined && column[scale] === 0) column[scale] = some;
 	}
 }
 
 /** Puts a combo that is beside the judgement above it. Both have the size and place in the skin. */
-export function stack(layout: Layout, burst: Box, combo: Box, report: Report): void {
+export function stack(layout: Layout, burst: Box, combo: Box): void {
 	const apart = (burst.height + combo.height) / 2;
 	const middle = ({ x, width }: Box) => x + width / 2;
 	if (Math.abs(middle(burst) - middle(combo)) <= apart) return;
 	if (Math.abs(layout.comboY - layout.judgementY) >= apart) return;
 	layout.comboY = layout.judgementY - apart;
-	report.add(
-		'approximated',
-		'Combo position',
-		'The skin has it beside the judgement. The other games have both in the middle, so it is above.',
-		layout.keys
-	);
 }
 
 /** The digits of the score with the point and the percent sign of the accuracy, in their size. */
