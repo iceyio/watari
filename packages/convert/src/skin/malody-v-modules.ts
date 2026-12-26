@@ -7,7 +7,7 @@ import { Message } from './protobuf.ts';
 /** The track is 1680 wide and 20000 long. A unit is 1/1080 of that, and of the height of the screen. */
 export const TRACK_UNIT = 20000 / 1080;
 export const TRACK_WIDTH = 1680 / TRACK_UNIT;
-export const V_SCREEN = { width: 1920, height: 1080 };
+const V_SCREEN = { width: 1920, height: 1080 };
 /** Units of the model for one of the screen. */
 export const TO_UNITS = 768 / V_SCREEN.height;
 /** Heights on a stage of scale 1, in units of the screen: the hit line, and a note. */

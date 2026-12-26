@@ -562,7 +562,7 @@ export const pairs: Pair[] = [
 			'Animated notes and holds stand still.',
 			'Cursor, pause screen, health bar, grades, menus and the other osu! modes.',
 			'Pictures the skin does not have. osu! fills them in with its own, which may not be copied.',
-			'For Malody V also 1K to 3K, the sounds, and the space between columns, which all get the average width. A stage at the side moves to the middle, and notes always fall down.'
+			'For Malody V also 1K to 3K, the sounds, the space between columns, and different widths of columns, which all get the average. A stage at the side moves to the middle, and notes always fall down.'
 		],
 		more: [
 			{

@@ -363,12 +363,15 @@ class Reader {
 				'Motion',
 				'Lights of columns and pictures of the stage stand still in the other games.'
 			);
-		if (picture?.glows && !isHit(module))
-			this.#say(
-				'approximated',
-				'Pictures that glow',
-				'Malody adds their light to what is behind them. Here they cover it.'
-			);
+		if (picture?.glows && !isHit(module)) this.#glow();
+	}
+
+	#glow(): void {
+		this.#say(
+			'approximated',
+			'Pictures that glow',
+			'Malody adds their light to what is behind them. Here they cover it.'
+		);
 	}
 
 	/** The layout, or why there is none. */
@@ -497,6 +500,13 @@ class Reader {
 			// An empty slot means that there is none.
 			const strip = picture && (await this.#pictures.strip(picture));
 			if (!strip) return null;
+			if (picture.glows) this.#glow();
+			if (picture.slice.some((edge) => edge !== 0))
+				this.#say(
+					'approximated',
+					'Edges of notes and ends',
+					'Malody keeps their size. The other games stretch the whole picture.'
+				);
 			const height = heightOf(picture);
 			// In the other games the picture itself has these proportions.
 			const size = (art: Art) => stretched(shown(picture, art, height), height / width);
@@ -531,12 +541,16 @@ class Reader {
 				'Hold bodies',
 				'The skin has no picture for some columns, so they stay empty.'
 			);
+		if (body && middle?.glows) this.#glow();
 		if (body && middle?.slice.some((edge) => edge !== 0))
 			this.#say(
 				'approximated',
 				'Ends of hold bodies',
 				'Malody keeps their size. The other games stretch or repeat the whole picture.'
 			);
+		const tail = await read(end);
+		if (tail && tail.frames.length > 1)
+			this.#say('dropped', 'Motion', 'Ends of holds stand still and show their first picture.');
 		const nothing: Strip = { frames: [drawn('blank', 'fill', NOTHING, 256, 64)], ms: 30 };
 		return {
 			column: {
@@ -551,7 +565,7 @@ class Reader {
 								)
 							}
 						: nothing,
-				tail: (await read(end))?.frames[0] ?? null
+				tail: tail?.frames[0] ?? null
 			},
 			heights: [heightOf(tap ?? start), ...(start ? [heightOf(start)] : [])]
 		};

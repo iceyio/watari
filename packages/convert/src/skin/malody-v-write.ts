@@ -253,10 +253,18 @@ class Writer {
 		const one = NOTE_HEIGHT * this.#scale * TO_UNITS;
 		const height = clamp(tallest / one, FACTOR) * one;
 		const isLow = height - tallest > 0.5;
-		const gap = this.#layout.columns.some(
-			(column) => height / 2 - this.#tall(this.#still(column).head) > 0.5
-		);
-		const holds = `Holds start and end in the middle of that height${gap ? ', so heads lower than half of it leave a gap before the body' : ''}.`;
+		const { columns } = this.#layout;
+		// Bodies run from the middle of the head to the middle of the end.
+		const isShort = (art: Art) => height / 2 - this.#tall(art) > 0.5;
+		const effects = [
+			...(columns.some((column) => isShort(this.#still(column).head))
+				? ['heads lower than half of it leave a gap before the body']
+				: []),
+			...(columns.some(({ tail }) => tail && isShort(tail))
+				? ['ends lower than half of it let the body show above them, which makes holds look longer']
+				: [])
+		];
+		const holds = `Holds start and end in the middle of that height${effects.length > 0 ? `, so ${effects.join(', and ')}` : ''}.`;
 		if (heights.some((other) => tallest - other > 0.5))
 			this.#say(
 				'approximated',

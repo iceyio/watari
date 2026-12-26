@@ -423,6 +423,50 @@ describe('choosing modules', () => {
 			expect(said).toContain(what);
 	});
 
+	test('what pictures of notes and holds lose is reported once', async () => {
+		const files = { 'e-0.png': png(20, 10, RED), 'e-1.png': png(20, 10, BLUE) };
+		const [glow, edges, body, motion] = [
+			'Pictures that glow',
+			'Edges of notes and ends',
+			'Ends of hold bodies',
+			'Motion'
+		];
+		const lost = async (tap: object, ...holds: object[]) => {
+			const hold = ['head.png', 'body.png', 'end.png'].map((file, i) => ({ file, ...holds[i] }));
+			const { items } = await read(
+				{
+					modules: [1, 2, 3, 4].flatMap((n) => [
+						vNote(n, { file: 'note.png', ...tap }),
+						vModule({ usage: 1, type: 6, when: [[1, 0, n]], notes: hold })
+					])
+				},
+				files
+			);
+			const lines = items.filter(({ what }) => [glow, edges, body, motion].includes(what));
+			for (const line of lines) expect(line).toMatchObject({ chart: 4 });
+			return lines.map(({ what }) => what);
+		};
+		expect(await lost({})).toEqual([]);
+		const [blend, slice] = [{ blend: 1 }, { slice: [0, 1, 0, 1] }];
+		expect(await lost(blend)).toEqual([glow]);
+		expect(await lost({}, blend)).toEqual([glow]);
+		expect(await lost({}, {}, blend)).toEqual([glow]);
+		expect(await lost({}, {}, {}, blend)).toEqual([glow]);
+		expect(await lost(slice)).toEqual([edges]);
+		expect(await lost({}, slice)).toEqual([edges]);
+		expect(await lost({}, {}, slice)).toEqual([body]);
+		expect(await lost({}, {}, {}, slice)).toEqual([edges]);
+		const all = { ...blend, ...slice };
+		expect((await lost(all, all, all, all)).sort()).toEqual([edges, body, glow]);
+		// Nothing is lost of a picture that is not there.
+		expect(await lost({}, {}, {}, { ...all, file: '' })).toEqual([]);
+		// Notes, heads and bodies keep their frames.
+		const frames = { file: 'e-0.png', filebase: 'e-', frames: 2 };
+		expect(await lost(frames, frames, frames)).toEqual([]);
+		expect(await lost({}, {}, {}, frames)).toEqual([motion]);
+		expect(await lost({}, {}, {}, { ...frames, frames: 1 })).toEqual([]);
+	});
+
 	test('hold bodies that are named as frames', async () => {
 		const files = { 'b-0.png': png(20, 10, RED), 'b-1.png': png(20, 10, BLUE) };
 		const hold = (base: string) =>
@@ -1426,6 +1470,33 @@ describe('writing', () => {
 		const both = await heads(20, 5);
 		expect(both.why('Heights of notes and ends')).not.toContain(gap);
 		expect(both.why('Low notes')).toContain(gap);
+	});
+
+	test('ends that stop below the middle, where bodies end, are reported', async () => {
+		const longer = 'let the body show above them, which makes holds look longer';
+		const ends = (note: number, tail: number | null, colour: Colour = RED) =>
+			written((layout) => {
+				notesOf({ note })(layout);
+				const art = tail && { ...drawn('tail', 'fill', colour, 100, tail), density: 1 };
+				for (const column of layout.columns) column.tail = art || null;
+			});
+		expect((await ends(80, 30)).why('Heights of notes and ends')).toMatch(
+			new RegExp(`in the middle of that height, so ends lower than half of it ${longer}\\.$`)
+		);
+		// Some skins of osu! have an empty picture one pixel high.
+		expect((await ends(80, 1, CLEAR)).why('Heights of notes and ends')).toContain(longer);
+		expect((await ends(80, 60)).why('Heights of notes and ends')).not.toContain(longer);
+		expect((await ends(80, 80)).why('Heights of notes and ends')).toBeUndefined();
+		// All are 10 high, and the format wants 26.7.
+		const low = await ends(10, 10);
+		expect(low.why('Heights of notes and ends')).toBeUndefined();
+		expect(low.why('Low notes')).toMatch(
+			new RegExp(`gap before the body, and ends lower than half of it ${longer}\\.$`)
+		);
+		// Without ends there is a line of its own.
+		const none = await ends(10, null);
+		expect(none.why('Low notes')).not.toContain(longer);
+		expect(none.why('Ends of holds')).toContain('half a note further');
 	});
 
 	test('notes that are too low or too high for the format', async () => {
