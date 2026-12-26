@@ -486,9 +486,7 @@ test('what fails in a batch is listed after it', async ({ page }) => {
 	await page.getByRole('radio', { name: /Etterna/ }).check();
 	await page.getByRole('button', { name: 'Convert 2 to Etterna' }).click();
 	const outcome = page.getByRole('region', { name: '1 of 2 converted for Etterna' });
-	await expect(outcome.getByRole('listitem').filter({ hasText: 'Song 1' })).toContainText(
-		'This song is not open.'
-	);
+	await expect(outcome.getByRole('listitem').filter({ hasText: 'Song 1' })).toContainText('Failed');
 });
 
 test('the background and the banner can be chosen and removed', async ({ page }) => {

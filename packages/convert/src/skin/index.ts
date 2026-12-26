@@ -2,6 +2,7 @@ import { TooLarge, writeArchive, type OutputFile, type Source } from '../archive
 import { extensionOf, folderOf, nameOf, safeName } from '../paths.ts';
 import {
 	InputError,
+	GONE,
 	SKIN_KEYS,
 	skinKeys,
 	type Converted,
@@ -206,7 +207,7 @@ export class Skins {
 
 	#entry(id: number): Entry {
 		const entry = this.#entries[id];
-		if (!entry) throw new InputError('This skin is not open.');
+		if (!entry) throw new InputError(GONE);
 		return entry;
 	}
 

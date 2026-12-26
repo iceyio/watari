@@ -4,7 +4,6 @@
 	import PictureField from './PictureField.svelte';
 	import Preview from './Preview.svelte';
 	import { twoScripts, type SongEdit } from './edits.svelte.ts';
-	import { games } from './games.ts';
 
 	interface Props {
 		song: Song;
@@ -89,11 +88,6 @@
 					>
 						Preview
 					</button>
-					{#if target && !has(row.chart.keys)}
-						<p class="col-span-full col-start-2 text-soft">
-							Left out - {games[target].name} has no mode with {row.chart.keys} keys.
-						</p>
-					{/if}
 				</li>
 			{/each}
 		</ul>

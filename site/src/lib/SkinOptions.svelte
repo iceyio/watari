@@ -16,7 +16,6 @@
 	import MalodyOption from './MalodyOption.svelte';
 	import SkinPreview from './SkinPreview.svelte';
 	import type { SkinEdit } from './edits.svelte.ts';
-	import { skinKeysOf } from './text.ts';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
@@ -69,9 +68,6 @@
 			.find(Boolean) ?? edit.layouts[0]
 	);
 	const has = (keys: number) => !target || skinKeys(target, malody).includes(keys);
-	const left = $derived(
-		edit.layouts.filter(({ keys }) => !has(keys)).map(({ keys }) => `${keys}K`)
-	);
 	/** Etterna leaves the places and the width to the player. */
 	const tunable = $derived(target !== 'etterna');
 	/** Quaver and Etterna keep the colours of all rhythms. */
@@ -141,7 +137,6 @@
 							type="checkbox"
 							bind:checked={layout.picked}
 							disabled={!has(layout.keys)}
-							aria-describedby={has(layout.keys) ? undefined : `${id}-left`}
 							{onchange}
 						/>
 						{layout.keys}K
@@ -158,11 +153,6 @@
 				</li>
 			{/each}
 		</ul>
-		{#if target && left.length > 0}
-			<p id="{id}-left" class="mt-3 text-soft">
-				Left out - {left.join(', ')}. {skinKeysOf(target, malody)}
-			</p>
-		{/if}
 	</fieldset>
 
 	{#if shown && own}
@@ -184,9 +174,6 @@
 					<p class="grid h-130 place-items-center rounded-lg bg-page text-soft md:h-160">
 						{failed ? 'No preview' : 'Reading the images'}
 					</p>
-				{/if}
-				{#if look?.scroll === 'up'}
-					<p class="text-soft">The notes of this skin go up. Here they fall down.</p>
 				{/if}
 			</section>
 

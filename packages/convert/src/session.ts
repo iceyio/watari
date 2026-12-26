@@ -19,6 +19,7 @@ import {
 	MAP_DEFAULTS,
 	MAP_KEYS,
 	OWN_PICTURES,
+	GONE,
 	type Batch,
 	type BatchEntry,
 	type BatchItem,
@@ -158,7 +159,7 @@ export class Session {
 			const chart = song.charts.find(({ id }) => id === source.chart);
 			if (chart) return new Media(song, group).picture(chart[source.kind] ?? '');
 		}
-		throw new InputError('This difficulty is not open.');
+		throw new InputError(GONE);
 	}
 
 	convertSkin(request: SkinRequest): Promise<Converted> {
@@ -365,7 +366,7 @@ export class Session {
 
 	#song(id: number) {
 		const entry = this.#songs[id];
-		if (!entry) throw new InputError('This song is not open.');
+		if (!entry) throw new InputError(GONE);
 		return entry;
 	}
 
@@ -385,7 +386,7 @@ export class Session {
 		const charts = [];
 		for (const { id, name } of request.charts) {
 			const chart = song.charts.find((chart) => chart.id === id);
-			if (!chart) throw new InputError('This difficulty is not open.');
+			if (!chart) throw new InputError(GONE);
 			if (!MAP_KEYS[request.target].includes(chart.keys)) {
 				media.report.add(
 					'dropped',

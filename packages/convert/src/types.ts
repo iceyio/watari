@@ -238,5 +238,9 @@ export interface InputFile {
 export class InputError extends Error {
 	override name = 'InputError';
 }
+
+/** What the page asks for is gone, since the worker crashed and a new one started without the files. */
+export const GONE = 'Failed';
+
 /** What was asked for is not wanted any more, since other files are opened. */
 export class Cancelled extends InputError {}

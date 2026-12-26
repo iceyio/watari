@@ -208,9 +208,6 @@ test('a skin for Malody V is a .msp for each key count from 4K', async ({ page }
 	// The old result is gone.
 	await expect(convert).toBeVisible();
 	await expect(three).toBeDisabled();
-	await expect(
-		page.getByText('Left out - 3K. Watari makes 4K to 10K skins for Malody V.')
-	).toBeVisible();
 	await convert.click();
 	const several = await download(page);
 	expect(several.name).toBe('Sample skin.zip');
