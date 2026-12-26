@@ -16,7 +16,7 @@
 				: 'from 4K to 8K'
 	);
 	const others = $derived(
-		[games.osu, games.quaver, games.etterna]
+		Object.values(games)
 			.filter((game) => game !== from && game !== to)
 			.map(({ name }) => name)
 			.join(' and ')

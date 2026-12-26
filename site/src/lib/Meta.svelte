@@ -16,6 +16,9 @@
 	<meta property="og:image" content="{origin}/social.png" />
 	<meta property="og:image:width" content="1280" />
 	<meta property="og:image:height" content="640" />
-	<meta property="og:image:alt" content="Watari, with the logos of osu!mania, Quaver and Etterna" />
+	<meta
+		property="og:image:alt"
+		content="Watari, with the logos of osu!mania, Quaver, Etterna and Malody"
+	/>
 	<meta name="twitter:card" content="summary_large_image" />
 </svelte:head>
