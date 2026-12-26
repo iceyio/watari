@@ -241,6 +241,17 @@ describe('ways of writing a noteskin', () => {
 		expect(skipped[0]?.reason).toBe('The scripts of this noteskin take too much work to read.');
 	});
 
+	it('is not slowed down by a long name full of brackets', async () => {
+		const start = performance.now();
+		const { skins } = await open({
+			'dance/Long/metrics.ini': metrics,
+			[`dance/Long/Fallback Tap Note ${'('.repeat(60_000)}.png`]: png(64, 64, RED)
+		});
+		expect(skins).toHaveLength(1);
+		// It took 15 s and more.
+		expect(performance.now() - start).toBeLessThan(4000);
+	});
+
 	it('reads a variant of a noteskin of Etterna that has only a sheet', async () => {
 		// Nine colours of 64 make 576, in a texture of 1024: a step is 64 / 1024.
 		const { info, picture } = await convert(

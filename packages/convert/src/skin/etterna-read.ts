@@ -1,6 +1,6 @@
 import { TooLarge, type Source } from '../archive.ts';
 import { InputError } from '../types.ts';
-import { Folder, MOST_FRAMES } from './folder.ts';
+import { Files, Folder, MOST_FRAMES } from './folder.ts';
 import { drawn, type Layer } from './image.ts';
 import { number, Section } from './ini.ts';
 import {
@@ -554,7 +554,8 @@ class Noteskin {
 		let [columns, rows] = [Number(grid?.[1] ?? 1), Number(grid?.[2] ?? 1)];
 		if (columns < 1 || rows < 1 || columns > sheet.width || rows > sheet.height)
 			[columns, rows] = [1, 1];
-		const size = /\([^)]*res (\d{1,5})x(\d{1,5}).*\)/.exec(path);
+		// Stops at every bracket: names can have thousands of them.
+		const size = /\([^()]*res (\d{1,5})x(\d{1,5})[^()]*\)/.exec(path);
 		const half = path.includes('doubleres') ? 2 : 1;
 		const [width, height] = [Math.floor(sheet.width / columns), Math.floor(sheet.height / rows)];
 		const part = /head/i.test(element) ? 'HoldHead' : 'TapNote';
@@ -822,7 +823,7 @@ function compose(name: string, list: Shown[], half: number, rhythm = 0): Art {
 }
 
 /** The skin a noteskin falls back to, with what stands in when it is not in the archive. */
-async function chainOf(mode: Mode, sources: Source[], root: string) {
+async function chainOf(mode: Mode, input: Files, root: string) {
 	const { known: skins, metrics: base } = baseOf(mode);
 	const slash = root.lastIndexOf('/');
 	const parent = root.slice(0, slash + 1);
@@ -833,7 +834,7 @@ async function chainOf(mode: Mode, sources: Source[], root: string) {
 	let onDefault = false;
 	let name = root.slice(slash + 1);
 	for (let depth = 0; depth < 20; depth++) {
-		let folder = new Folder(sources, `${parent}${name}`);
+		let folder = new Folder(input, `${parent}${name}`);
 		const known = name.toLowerCase();
 		const files = Object.hasOwn(skins, known) && skins[known];
 		if (depth > 0 && folder.paths().length === 0 && files) {
@@ -843,7 +844,7 @@ async function chainOf(mode: Mode, sources: Source[], root: string) {
 				size: text.length,
 				read: async () => new Blob([text])
 			}));
-			folder = new Folder(own, '');
+			folder = new Folder(new Files(own), '');
 		}
 		const text = await folder.text('metrics.ini');
 		if (depth > 0 && folder.paths().length === 0) {
@@ -870,7 +871,7 @@ async function chainOf(mode: Mode, sources: Source[], root: string) {
  * Reads a noteskin for the game types it is for. Its folder says which one, and without that what is
  * in it. Says why if there is no picture of a note that Watari can find.
  */
-export async function readEtterna(sources: Source[], root: string): Promise<Skin | string> {
+export async function readEtterna(input: Files, root: string): Promise<Skin | string> {
 	const folder = /(?:^|\/)(dance|kb7|pump|beat|popn|solo)\/[^/]*$/i.exec(root)?.[1]?.toLowerCase();
 	const modes = ETTERNA_MODES.filter((mode) => mode.folder === (folder ?? mode.folder));
 	if (modes.length === 0)
@@ -878,8 +879,8 @@ export async function readEtterna(sources: Source[], root: string): Promise<Skin
 	const layouts: Layout[] = [];
 	let problem = '';
 	for (const mode of modes) {
-		if (!folder && mode.keys !== 4 && !(await namesKeys(sources, root))) continue;
-		const layout = await readMode(mode, sources, root).catch((error: unknown) => {
+		if (!folder && mode.keys !== 4 && !(await namesKeys(input, root))) continue;
+		const layout = await readMode(mode, input, root).catch((error: unknown) => {
 			if (error instanceof TooLarge) throw error;
 			// Commands that nest without end run out of stack.
 			if (error instanceof InputError || error instanceof RangeError) return TOO_MUCH;
@@ -904,16 +905,16 @@ export async function readEtterna(sources: Source[], root: string): Promise<Skin
 }
 
 /** Whether a noteskin has anything for the columns of 7K. */
-async function namesKeys(sources: Source[], root: string): Promise<boolean> {
-	const folder = new Folder(sources, root);
+async function namesKeys(input: Files, root: string): Promise<boolean> {
+	const folder = new Folder(input, root);
 	if (folder.paths().some((path) => /^_?key\d? /.test(path))) return true;
 	const text = await folder.text('noteskin.lua');
 	return /\bkey1\b/i.test(text ?? '');
 }
 
-async function readMode(mode: Mode, sources: Source[], root: string): Promise<Layout | string> {
+async function readMode(mode: Mode, input: Files, root: string): Promise<Layout | string> {
 	const { keys, buttons } = mode;
-	const { chain, metrics, onDefault, lacking } = await chainOf(mode, sources, root);
+	const { chain, metrics, onDefault, lacking } = await chainOf(mode, input, root);
 	const [own] = chain;
 	const nothing = `Watari found no ${keys}K notes in this noteskin. Its script may be of a kind Watari cannot read.`;
 	if (!own) return nothing;

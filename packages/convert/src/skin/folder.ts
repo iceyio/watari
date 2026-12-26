@@ -9,18 +9,53 @@ const TEXT_BYTES = 1024 * 1024;
 /** Longer animations are cut. */
 export const MOST_FRAMES = 240;
 
+/** All files of the input, sorted so that those of one skin are found without going over the others. */
+export class Files {
+	#sorted: { path: string; at: number; source: Source }[];
+
+	constructor(sources: Source[]) {
+		this.#sorted = sources
+			.map((source, at) => ({ path: source.path.toLowerCase(), at, source }))
+			.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+	}
+
+	*#under(start: string) {
+		let [low, high] = [0, this.#sorted.length];
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			if ((this.#sorted[middle]?.path ?? '') < start) low = middle + 1;
+			else high = middle;
+		}
+		for (let file = this.#sorted[low]; file?.path.startsWith(start); file = this.#sorted[++low])
+			yield file;
+	}
+
+	/** What is in a folder, by its path from there in lower case, in the order of the input. */
+	in(root: string): [path: string, source: Source][] {
+		const start = startOf(root);
+		return [...this.#under(start)]
+			.sort((a, b) => a.at - b.at)
+			.map(({ path, source }) => [path.slice(start.length), source]);
+	}
+
+	/** Whether a folder has a file whose path from there, in lower case, is like this. */
+	has(root: string, like: RegExp): boolean {
+		const start = startOf(root);
+		for (const { path } of this.#under(start)) if (like.test(path.slice(start.length))) return true;
+		return false;
+	}
+}
+
+const startOf = (root: string): string => (root === '' ? '' : `${root.toLowerCase()}/`);
+
 /** The files of a skin by path, whatever the case. */
 export class Folder {
-	#files = new Map<string, Source>();
+	#files: Map<string, Source>;
 	#arts = new Map<string, Promise<Art | null>>();
 	#texts = new Map<string, Promise<string | undefined>>();
 
-	constructor(sources: Source[], root: string) {
-		const start = root === '' ? '' : `${root.toLowerCase()}/`;
-		for (const source of sources) {
-			const path = source.path.toLowerCase();
-			if (path.startsWith(start)) this.#files.set(path.slice(start.length), source);
-		}
+	constructor(input: Files, root: string) {
+		this.#files = new Map(input.in(root));
 	}
 
 	has(path: string): boolean {

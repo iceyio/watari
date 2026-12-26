@@ -13,7 +13,7 @@ import {
 	type Skipped
 } from '../types.ts';
 import { SILENCE } from '../silence.ts';
-import { Folder } from './folder.ts';
+import { Files, Folder } from './folder.ts';
 import type { Layer, Painter } from './image.ts';
 import { plain } from './ini.ts';
 import {
@@ -71,11 +71,12 @@ export class Skins {
 	async find(sources: Source[], name: string, skipped: Skipped[]): Promise<SkinInfo[]> {
 		const found: SkinInfo[] = [];
 		const noteskins = new Map<string, { skin: Skin; root: string }>();
-		for (const [root, game] of roots(sources)) {
+		const input = new Files(sources);
+		for (const [root, game] of roots(sources, input)) {
 			const label = root || name;
 			try {
 				if (game === 'etterna') {
-					const skin = await readEtterna(sources, root);
+					const skin = await readEtterna(input, root);
 					if (typeof skin === 'string') {
 						skipped.push({ name: label, reason: skin });
 						continue;
@@ -89,7 +90,7 @@ export class Skins {
 					} else noteskins.set(twin ? root : key, { skin, root });
 					continue;
 				}
-				const folder = new Folder(sources, root);
+				const folder = new Folder(input, root);
 				if (game === 'malody') {
 					const skin = await this.#malody(folder, label, skipped);
 					if (skin) found.push(this.#add(skin, root, name));
@@ -333,29 +334,31 @@ interface Found {
 }
 
 /** Folders that hold a skin, and the game it is for. */
-function roots(sources: Source[]): Map<string, Game> {
+function roots(sources: Source[], input: Files): Map<string, Game> {
 	const found = new Map<string, Game>();
-	const paths = sources.map(({ path }) => path);
+	// A folder inside of a skin belongs to it.
+	const isKnown = (root: string) =>
+		[...found.keys()].some(
+			(known) => known === '' || root === known || root.startsWith(`${known}/`)
+		);
 	const add = (root: string, game: Game) => {
-		// A folder inside of a skin belongs to it.
-		for (const known of found.keys())
-			if (known === '' || root === known || root.startsWith(`${known}/`)) return;
-		found.set(root, game);
+		if (!isKnown(root)) found.set(root, game);
 	};
 	// Outer folders first. The names of pictures are a guess, this file is not.
 	const rank = (path: string) => path.split('/').length - (isInfo(path) ? 0.5 : 0);
-	const sorted = [...paths].sort((a, b) => rank(a) - rank(b));
+	const sorted = sources.map(({ path }) => path).sort((a, b) => rank(a) - rank(b));
 	const scripts: string[] = [];
 	for (const path of sorted) {
 		const root = folderOf(path);
 		const file = nameOf(path).toLowerCase();
 		if (isInfo(path) || /^script-key-\d+k\.mui$/.test(file)) add(root, 'malody');
 		else if (extensionOf(file) === 'mui') scripts.push(root);
-		else if (file === 'skin.ini') add(root, isQuaver(paths, root) ? 'quaver' : 'osu');
+		else if (file === 'skin.ini' && !isKnown(root))
+			found.set(root, input.has(root, QUAVER) ? 'quaver' : 'osu');
 		else if (
 			file === 'noteskin.lua' ||
 			// A variant may have nothing but pictures for the scripts of the skin it builds on.
-			(file === 'metrics.ini' && !isTheme(paths, root)) ||
+			(file === 'metrics.ini' && !isKnown(root) && !input.has(root, THEME)) ||
 			/^(left|down|up|right|key\d?|fallback) (tap note|receptor)/.test(file)
 		)
 			add(root, 'etterna');
@@ -376,27 +379,9 @@ function roots(sources: Source[]): Map<string, Game> {
 const isInfo = (path: string): boolean => nameOf(path).toLowerCase() === 'info.asm';
 
 /** Themes of Etterna have a metrics.ini too. */
-function isTheme(paths: string[], root: string): boolean {
-	const start = root === '' ? '' : `${root}/`;
-	return paths.some(
-		(path) =>
-			path.startsWith(start) &&
-			/^(themeinfo\.ini$|(bganimations|graphics|languages)\/)/i.test(path.slice(start.length))
-	);
-}
-
-function isQuaver(paths: string[], root: string): boolean {
-	const start = root === '' ? '' : `${root.toLowerCase()}/`;
-	return paths.some((path) => {
-		const lower = path.toLowerCase();
-		return (
-			lower.startsWith(start) &&
-			/^((\d+|shared)k\/(hitobjects|receptors|stage|lighting)|judgements\/judge-|numbers\/(combo|score)-)/.test(
-				lower.slice(start.length)
-			)
-		);
-	});
-}
+const THEME = /^(themeinfo\.ini$|(bganimations|graphics|languages)\/)/;
+const QUAVER =
+	/^((\d+|shared)k\/(hitobjects|receptors|stage|lighting)|judgements\/judge-|numbers\/(combo|score)-)/;
 
 /** Pixels per unit of the pictures on the page. */
 const SHARP = 2;

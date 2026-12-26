@@ -3,7 +3,7 @@
 </script>
 
 <Page
-	title="Watari - map and skin converter for osu!mania, Quaver and Etterna"
+	title="Watari - map and skin converter for osu!mania, Quaver, Etterna and Malody"
 	description="Convert 4K, 7K and other maps between osu!mania, Quaver, Etterna and Malody, and skins too, in your browser, one or many at once. Nothing is uploaded."
 	path="/"
 	heading="Convert maps and skins"

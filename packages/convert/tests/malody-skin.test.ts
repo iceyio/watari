@@ -5,7 +5,7 @@ import { describe, expect, test } from 'vitest';
 import { BlobReader, BlobWriter, ZipReader } from '@zip.js/zip.js';
 import { Converter } from '../wasm/watari_maps.js';
 import { Session } from '../src/session.ts';
-import { Folder } from '../src/skin/folder.ts';
+import { Files as Input, Folder } from '../src/skin/folder.ts';
 import { malodyScripts, readMalody } from '../src/skin/malody-read.ts';
 import {
 	RANKS,
@@ -51,7 +51,7 @@ async function read(files: Files) {
 		const blob = new Blob([data]);
 		return { path, size: blob.size, read: async () => blob };
 	});
-	const folder = new Folder(sources, '');
+	const folder = new Folder(new Input(sources), '');
 	const keys = [...malodyScripts(folder).keys()].filter((count) => count <= 10);
 	const { skin, refused } = await readMalody(folder, keys as Some<number>);
 	return {

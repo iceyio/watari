@@ -87,6 +87,7 @@ const lines = [
 	'  [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).',
 	'- Etterna: from [its repository](https://github.com/etternagame/etterna) (MIT), without the',
 	'  background. The licence is below.',
+	'- Malody: from [its site](https://m.mugzone.net), unchanged. No licence for it was found.',
 	'',
 	'| Package | Version | Licence |',
 	'|---|---|---|',

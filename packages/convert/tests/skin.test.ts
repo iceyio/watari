@@ -1,8 +1,9 @@
 import { BlobReader, BlobWriter, ZipReader } from '@zip.js/zip.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Converter } from '../wasm/watari_maps.js';
-import { LIMITS } from '../src/archive.ts';
+import { LIMITS, type Source } from '../src/archive.ts';
 import { Session } from '../src/session.ts';
+import { Files as Input, Folder } from '../src/skin/folder.ts';
 import { imageSize } from '../src/skin/image.ts';
 import { parseOsuIni } from '../src/skin/ini.ts';
 import { TUNABLE } from '../src/skin/model.ts';
@@ -107,6 +108,24 @@ function measures(look: Look) {
 		left: look.left!.width
 	};
 }
+
+describe('the files of one skin', () => {
+	const source = (path: string): Source => ({ path, size: 0, read: async () => new Blob() });
+	const input = new Input(
+		['b/z.png', 'B/a.png', 'a/skin.ini', 'b c/x.png', 'b/a.png', 'b.png', 'b/d/e.png'].map(source)
+	);
+
+	it('are found whatever the case, in the order of the input', () => {
+		expect(new Folder(input, 'b').paths()).toEqual(['z.png', 'a.png', 'd/e.png']);
+		expect(new Folder(input, 'B/D').paths()).toEqual(['e.png']);
+		expect(new Folder(input, 'c').paths()).toEqual([]);
+		expect(new Folder(input, '').paths()).toHaveLength(6);
+	});
+
+	it('of two that differ only in case the last one counts', () => {
+		expect(input.in('b').findLast(([path]) => path === 'a.png')?.[1].path).toBe('b/a.png');
+	});
+});
 
 describe('finding skins', () => {
 	it('tells the games apart by what is inside', async () => {

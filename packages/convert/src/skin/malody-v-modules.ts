@@ -50,14 +50,13 @@ export interface Picture {
 	/** Edges that keep their size, in pixels: left, top, right, bottom. */
 	slice: number[];
 	colour: Colour | null;
-	glows: boolean;
 	/** One of the pictures of the game itself, which are in no file. */
 	builtIn: boolean;
 }
 
 const NO_PICTURE: Picture = {
 	...{ file: '', base: '', start: 0, count: 0, fps: 0, width: null, height: null },
-	...{ flipX: false, flipY: false, slice: [], colour: null, glows: false, builtIn: false }
+	...{ flipX: false, flipY: false, slice: [], colour: null, builtIn: false }
 };
 
 /** Lengths are in units, and y goes up. */
@@ -81,7 +80,6 @@ export interface Module {
 	dy: number;
 	/** x is the middle of the column. */
 	anchored: boolean;
-	moves: boolean;
 	pictures: Picture[];
 	/** What the digits show, and the space between them. */
 	text: string;
@@ -93,7 +91,6 @@ export interface Module {
 export interface SkinFile {
 	name: string;
 	author: string;
-	cover: string;
 	script: string;
 	/** For another mode than Key. */
 	foreign: boolean;
@@ -122,7 +119,6 @@ export function parseSkinFile(data: Uint8Array): SkinFile {
 	return {
 		name: meta.text(1),
 		author: meta.text(3),
-		cover: meta.text(4),
 		script: meta.text(23),
 		foreign: meta.int(5) !== 0 || meta.has(8) || meta.has(9),
 		keys: stage.int(4),
@@ -171,7 +167,6 @@ function readModule(module: Message): Module {
 		flipY: image.int(9) !== 0,
 		slice: image.ints(10).slice(0, 4),
 		colour: hexColour(image.text(15)),
-		glows: image.int(19) === 1,
 		// A file of its own goes first.
 		builtIn: image.int(2) !== 0 && image.text(1) === '' && image.text(11) === ''
 	});
@@ -201,7 +196,6 @@ function readModule(module: Message): Module {
 		dx: across(place, 11, 13),
 		dy: up(place, 12, 14),
 		anchored: place.int(15) !== 0,
-		moves: module.has(20),
 		pictures: pictures(),
 		text: number.text(2),
 		padding: sane(number.float(4)),

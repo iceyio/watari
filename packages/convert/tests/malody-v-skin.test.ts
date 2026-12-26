@@ -5,7 +5,7 @@ import { describe, expect, test } from 'vitest';
 import { Converter } from '../wasm/watari_maps.js';
 import { listArchive } from '../src/archive.ts';
 import { Session } from '../src/session.ts';
-import { Folder, MOST_FRAMES } from '../src/skin/folder.ts';
+import { Files as Input, Folder, MOST_FRAMES } from '../src/skin/folder.ts';
 import { drawn } from '../src/skin/image.ts';
 import { parseSkinFile } from '../src/skin/malody-v-modules.ts';
 import { readMalodyV } from '../src/skin/malody-v-read.ts';
@@ -50,7 +50,7 @@ async function result(files: Files) {
 		const blob = new Blob([data]);
 		return { path, size: blob.size, read: async () => blob };
 	});
-	return [await readMalodyV(new Folder(sources, ''))] as const;
+	return [await readMalodyV(new Folder(new Input(sources), ''))] as const;
 }
 
 /** What the reader makes of a skin, without the rest of the converter. */
@@ -912,7 +912,7 @@ describe('hostile files', () => {
 			...Object.fromEntries(Object.entries(inside).map(([path, data]) => [`Skin/${path}`, data]))
 		});
 		const { sources } = await listArchive('skin.msp', file);
-		const skin = await readMalodyV(new Folder(sources, 'Skin'));
+		const skin = await readMalodyV(new Folder(new Input(sources), 'Skin'));
 		if (typeof skin === 'string') throw new Error(skin);
 		expect(behind(skin.layouts[0]!)).toEqual([]);
 	});
@@ -946,7 +946,7 @@ describe('hostile files', () => {
 		);
 		const asm = new Blob([vAsm({ keys: 10, modules: [...ten, ...modules] })]);
 		const source = { path: 'info.asm', size: asm.size, read: async () => asm };
-		expect(await readMalodyV(new Counted([source], ''))).toBeTypeOf('object');
+		expect(await readMalodyV(new Counted(new Input([source]), ''))).toBeTypeOf('object');
 		expect(lookups).toBeLessThan(25_000);
 	});
 
@@ -962,7 +962,7 @@ describe('hostile files', () => {
 		const module = vModule({ type: 5002, on: [[15, 0, 1]], place: { anchorNote: 1 }, image });
 		const asm = new Blob([vAsm({ modules: withNotes(module) })]);
 		const source = { path: 'info.asm', size: asm.size, read: async () => asm };
-		expect(await readMalodyV(new Measured([source], ''))).toBeTypeOf('object');
+		expect(await readMalodyV(new Measured(new Input([source]), ''))).toBeTypeOf('object');
 		expect(longest).toBeLessThan(1100);
 	});
 

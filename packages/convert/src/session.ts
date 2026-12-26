@@ -361,8 +361,10 @@ export class Session {
 		// The same for every difficulty. Undefined if each keeps its own.
 		const background = await media.chosen(request.background);
 		const banner = !BANNERS.includes(target) ? null : await media.chosen(request.banner);
-		let firstBg: string | null = background ?? null;
-		let firstBanner: string | null = banner ?? null;
+		// The difficulties of Etterna share one picture of each kind, so the first is enough.
+		const shared = target === 'etterna';
+		let firstBg: string | null = null;
+		let firstBanner: string | null = null;
 		const unsupported = new Set<string>();
 		const charts = [];
 		for (const { id, name } of request.charts) {
@@ -374,20 +376,21 @@ export class Session {
 			}
 			const sounds: Record<string, string> = {};
 			// Etterna has no use for them.
-			for (const sound of chart.sounds) {
-				const file = await media.sound(sound, request.target !== 'etterna');
-				if (file) sounds[sound] = file;
-			}
-			const chartBg =
+			if (!shared)
+				for (const sound of chart.sounds) {
+					const file = await media.sound(sound);
+					if (file) sounds[sound] = file;
+				}
+			const chartBg: string | null =
 				background === undefined
-					? await media.image(chart.background, target !== 'etterna' || firstBg === null)
+					? (shared && firstBg) || (await media.image(chart.background))
 					: background;
-			if (firstBg === null && chartBg !== null) firstBg = chartBg;
-			const chartBanner =
+			firstBg ??= chartBg;
+			const chartBanner: string | null =
 				banner === undefined
-					? await media.image(chart.banner, target !== 'etterna' || firstBanner === null)
+					? (shared && firstBanner) || (await media.image(chart.banner))
 					: banner;
-			if (firstBanner === null && chartBanner !== null) firstBanner = chartBanner;
+			firstBanner ??= chartBanner;
 			charts.push({
 				id,
 				name,
@@ -540,15 +543,10 @@ class Media {
 		return this.#take(source);
 	}
 
-	async image(reference: string | null, copy = true): Promise<string | null> {
+	async image(reference: string | null): Promise<string | null> {
 		if (!reference) return null;
 		const source = this.#find(reference);
-		if (!source) return copy ? null : `${reference}\0`;
-		if (!copy) {
-			const known = this.#taken.get(source);
-			return known !== undefined ? known : `${source.path}\0`;
-		}
-		return this.#take(source);
+		return source ? this.#take(source) : null;
 	}
 
 	/** What is chosen for all difficulties, undefined if each keeps its own. */
@@ -576,14 +574,13 @@ class Media {
 		return data;
 	}
 
-	async sound(reference: string, copy: boolean): Promise<string | null> {
+	async sound(reference: string): Promise<string | null> {
 		// osu! takes any audio file of that name, whatever the extension.
 		const stem = reference.replace(/\.[^./\\]+$/, '');
 		const source =
 			this.#find(reference) ??
 			AUDIO.map((extension) => this.#find(`${stem}.${extension}`)).find(Boolean);
 		if (!source) return null;
-		if (!copy) return nameOf(source.path);
 		const name = await this.#take(source);
 		const file = name === null ? undefined : this.files.get(name);
 		if (name !== null && file) this.files.set(name, playable(file));

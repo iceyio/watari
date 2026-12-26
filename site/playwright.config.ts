@@ -4,6 +4,8 @@ export default defineConfig({
 	testDir: 'e2e',
 	fullyParallel: true,
 	workers: 3,
+	// WebKit fails now and then on the machines of GitHub. What needed another try is listed as flaky.
+	retries: process.env['CI'] ? 2 : 0,
 	forbidOnly: !!process.env['CI'],
 	reporter: 'list',
 	use: { baseURL: 'http://localhost:4173' },
