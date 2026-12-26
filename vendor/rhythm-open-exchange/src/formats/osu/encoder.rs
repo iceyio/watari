@@ -18,8 +18,7 @@ use super::types::{
 
 /// Encoder for osu!mania beatmaps.
 ///
-/// osu! has no mines and no rolls: mines are left out and rolls are written as holds. Call
-/// [`RoxChart::remove_unsupported_notes`] first to be told about them.
+/// osu! has no mines and no rolls: mines are left out and rolls are written as holds.
 pub struct OsuEncoder;
 crate::impl_format!(OsuEncoder, ["osu"]);
 

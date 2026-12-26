@@ -1,5 +1,6 @@
 <script lang="ts">
 	import {
+		pictures,
 		RHYTHMS,
 		skinKeys,
 		TUNABLE,
@@ -47,22 +48,7 @@
 	let problem = $state('');
 
 	function closeLook(target: Look | undefined) {
-		if (!target) return;
-		for (const column of target.columns) {
-			column.note.image?.close();
-			column.head.image?.close();
-			column.body?.close();
-			column.tail?.image?.close();
-			column.receptor.image?.close();
-			column.pressed.image?.close();
-		}
-		target.backdrop?.image?.close();
-		target.left?.image?.close();
-		target.right?.image?.close();
-		target.hint?.image?.close();
-		target.light?.image?.close();
-		target.judgement?.image?.close();
-		for (const digit of target.combo?.digits ?? []) digit.image?.close();
+		for (const image of pictures(target)) image.close();
 	}
 
 	function setLook(next: Look | undefined) {

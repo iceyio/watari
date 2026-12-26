@@ -26,7 +26,6 @@ macro_rules! impl_format {
 pub mod codec;
 pub mod error;
 pub mod model;
-pub mod prelude;
 
 #[cfg(feature = "formats")]
 pub mod formats;
@@ -36,8 +35,6 @@ mod test_utils;
 #[cfg(test)]
 pub use test_utils::get_test_asset;
 
-#[cfg(feature = "std")]
-pub use codec::convert_file;
-pub use codec::{Decoder, Encoder, Format, convert};
+pub use codec::{Decoder, Encoder, Format};
 pub use error::{RoxError, RoxResult};
 pub use model::{Hitsound, Metadata, Note, NoteType, RoxChart, TimingPoint};

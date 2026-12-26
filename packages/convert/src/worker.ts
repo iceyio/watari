@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import init, { Converter } from '../wasm/watari_maps.js';
 import { room, sweep } from './batch.ts';
+import { pictures } from './pictures.ts';
 import { Session } from './session.ts';
 import { InputError, type Progress } from './types.ts';
 import type { Request, Response } from './client.ts';
@@ -67,14 +68,6 @@ async function shrunk(file: Blob, width: number, height: number): Promise<ImageB
 	return small;
 }
 
-/** The pictures of a look are moved to the page. Copies would stay here until memory runs short. */
-function pictures(value: unknown, found = new Set<ImageBitmap>()): Set<ImageBitmap> {
-	if (value instanceof ImageBitmap) found.add(value);
-	else if (value && typeof value === 'object' && !(value instanceof Blob))
-		for (const part of Object.values(value)) pictures(part, found);
-	return found;
-}
-
 self.onmessage = async ({ data }: MessageEvent<Request & { id: number }>) => {
 	let response: Response;
 	let last = Date.now();
@@ -89,6 +82,7 @@ self.onmessage = async ({ data }: MessageEvent<Request & { id: number }>) => {
 		const known = error instanceof InputError;
 		response = { id: data.id, ok: false, known, message: String(known ? error.message : error) };
 	}
+	// The pictures of a look are moved to the page. Copies would stay here until memory runs short.
 	const moved =
 		['look', 'picture'].includes(data.method) && response.ok ? [...pictures(response.value)] : [];
 	self.postMessage(response, moved);
