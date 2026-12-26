@@ -1,4 +1,5 @@
 import {
+	Cancelled,
 	InputError,
 	type Batch,
 	type BatchItem,
@@ -105,7 +106,7 @@ export class Client {
 	close(): void {
 		this.#worker?.terminate();
 		this.#worker = undefined;
-		for (const { reject } of this.#waiting.values()) reject(new InputError('Cancelled.'));
+		for (const { reject } of this.#waiting.values()) reject(new Cancelled('Cancelled.'));
 		this.#waiting.clear();
 	}
 

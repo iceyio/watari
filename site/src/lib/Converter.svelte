@@ -11,7 +11,7 @@
 		type MalodyVersion,
 		type Skipped
 	} from '@watari/convert';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import Backdrop from './Backdrop.svelte';
 	import BatchOptions from './BatchOptions.svelte';
 	import Failures from './Failures.svelte';
@@ -26,7 +26,8 @@
 	import { filesOf } from './drop.ts';
 	import { SkinEdit, SongEdit } from './edits.svelte.ts';
 	import { games, malodySkins } from './games.ts';
-	import { about, nameOf, problemOf, refuses, skinKeysOf, type Entry } from './text.ts';
+	import { about, bytes, nameOf, problemOf, refuses, skinKeysOf, type Entry } from './text.ts';
+	import { dismissAll, toast } from './toasts.svelte.ts';
 	import { view } from './view.svelte.ts';
 
 	interface Props {
@@ -42,6 +43,7 @@
 	const client = new Client();
 	onDestroy(() => {
 		client.close();
+		dismissAll();
 		view.open = false;
 		if (url) URL.revokeObjectURL(url);
 		shownCover?.close();
@@ -49,9 +51,6 @@
 	});
 
 	let status = $state<'idle' | 'opening' | 'open' | 'converting' | 'done'>('idle');
-	let problem = $state('');
-	/** How many files were left out because they cannot be read. */
-	let broken = $state(0);
 	let over = $state(false);
 	/** Everything that was found, the songs before the skins. */
 	let entries = $state.raw<Entry[]>([]);
@@ -108,8 +107,7 @@
 	);
 	const working = $derived(progress && chosenEntries[progress.done]);
 	/** What is missing before the conversion can start. */
-	const lacking = $derived.by(() => {
-		if (!target || !nothingPicked) return '';
+	function lacking(target: Game): string {
 		if (several) return 'Choose at least one map or skin.';
 		const none = !entry?.edit.picked.length;
 		if (skin)
@@ -118,7 +116,7 @@
 				: `${skinKeysOf(target, malody)} Choose one of them.`;
 		if (none) return 'Choose at least one difficulty.';
 		return `${games[target].name} has no mode for the difficulties you chose.`;
-	});
+	}
 	const results = $derived(
 		(batch?.entries ?? []).flatMap((result, i) => {
 			const entry = chosenEntries[i];
@@ -154,6 +152,27 @@
 		};
 	});
 
+	/** The problem or the hint of the last try. The next one takes it away. */
+	let unsay = () => {};
+	function say(text: string, hint = false) {
+		unsay();
+		unsay = toast(text, hint);
+	}
+
+	/** Whether the result of a batch will probably not fit into the storage of the browser. */
+	const tight = $derived(
+		several &&
+			space !== undefined &&
+			chosenEntries.reduce((sum, { song }) => sum + (song?.bytes ?? 0), 0) > space
+	);
+	$effect(() => {
+		// Other files are warned about again.
+		if (tight && entries.length > 0)
+			return toast(
+				`This browser has room for about ${bytes(untrack(() => space) ?? 0)}, and these need more. The conversion will probably stop before the end. Choose fewer at a time.`
+			);
+	});
+
 	function explain(error: unknown): string {
 		if (error instanceof InputError) return error.message;
 		console.error(error);
@@ -164,7 +183,7 @@
 		if (inputs.length + lost.length === 0) return;
 		forget();
 		const mine = run;
-		problem = '';
+		dismissAll();
 		// What was open stays on the screen until then. Most files take no time that is worth showing.
 		status = 'opening';
 		const began = performance.now();
@@ -182,18 +201,21 @@
 				})
 			];
 			const skipped = [...lost, ...found.skipped];
-			broken = skipped.filter((file) => file.broken).length;
 			view.open = entries.length > 0;
 			if (entries.length === 0) {
 				const reasons = new Set(skipped.map(({ reason }) => reason));
-				problem = reasons.size
-					? ['Nothing in these files can be converted.', ...[...reasons].slice(0, 3)].join(' ')
-					: 'There is no map or skin in these files. Watari reads .osz, .osu, .qp, .qua, .sm, .ssc, .mcz, .mc, .osk, .qs, .msz, .msp and zipped song or skin folders.';
+				say(
+					reasons.size
+						? ['Nothing in these files can be converted.', ...[...reasons].slice(0, 3)].join(' ')
+						: 'There is no map or skin in these files. Watari reads .osz, .osu, .qp, .qua, .sm, .ssc, .mcz, .mc, .osk, .qs, .msz, .msp and zipped song or skin folders.'
+				);
 				status = 'idle';
 				return;
 			}
 			status = 'open';
 			picks = entries.map(() => true);
+			const broken = skipped.filter((file) => file.broken).length;
+			if (broken) toast(`${count(broken, 'file')} could not be opened`);
 			editing = undefined;
 			// The page of a conversion has its target. Elsewhere it is the first game that takes everything.
 			if (to && targets.includes(to)) chosen = to;
@@ -208,7 +230,7 @@
 		} catch (error) {
 			if (mine !== run) return;
 			clear();
-			problem = explain(error);
+			say(explain(error));
 			status = 'idle';
 		} finally {
 			if (mine === run) progress = undefined;
@@ -268,11 +290,12 @@
 		event.preventDefault();
 		if (editing !== undefined) return leave();
 		if (!entry && !several) return;
-		if (!target || nothingPicked) return;
+		if (!target) return;
+		if (nothingPicked) return say(lacking(target), true);
 		if (!entry) return convertAll(target);
 		forget();
 		const mine = run;
-		problem = '';
+		unsay();
 		status = 'converting';
 		try {
 			const made = await (entry.skin
@@ -296,7 +319,7 @@
 			outcome?.focus();
 		} catch (error) {
 			if (mine !== run) return;
-			problem = explain(error);
+			say(explain(error));
 			status = 'open';
 		}
 	}
@@ -304,7 +327,7 @@
 	async function convertAll(target: Game) {
 		forget();
 		const mine = run;
-		problem = '';
+		unsay();
 		status = 'converting';
 		stopping = false;
 		stop = new AbortController();
@@ -335,7 +358,7 @@
 		} catch (error) {
 			if (mine !== run) return;
 			progress = undefined;
-			problem = explain(error);
+			say(explain(error));
 			status = 'open';
 		}
 	}
@@ -400,9 +423,6 @@
 	/>
 {/if}
 
-{#if problem && entries.length === 0}
-	<p role="alert" class="column-width pt-6 font-bold text-bad">{problem}</p>
-{/if}
 {#if entries.length > 0}
 	<div class="relative isolate min-h-[calc(100svh-3.75rem)]">
 		{#if cover}<Backdrop image={cover} />{/if}
@@ -446,16 +466,6 @@
 				{/if}
 				{#if status === 'opening' && progress}
 					<Working label="Reading maps" {...progress} oncancel={cancelOpening} />
-				{/if}
-			</div>
-
-			<!-- `contents` leaves no gap while it is empty. -->
-			<div role="alert" class="contents">
-				{#if problem}<p class="panel font-bold text-bad">{problem}</p>{/if}
-			</div>
-			<div role="status" class="contents">
-				{#if broken}
-					<p class="panel font-bold text-bad">{count(broken, 'file')} could not be opened</p>
 				{/if}
 			</div>
 
@@ -526,7 +536,8 @@
 							<button
 								type="submit"
 								class="btn-main min-h-15 text-xl shadow-[0_8px_24px_hsl(333_20%_4%/0.5)]"
-								disabled={!target || nothingPicked || status === 'converting'}
+								disabled={status === 'converting'}
+								aria-disabled={nothingPicked}
 							>
 								{status === 'converting'
 									? 'Converting'
@@ -546,8 +557,6 @@
 										}}
 									/>
 								</div>
-							{:else if lacking}
-								<p class="rounded-panel border border-line bg-raised px-4 py-3">{lacking}</p>
 							{/if}
 						</div>
 						{#if batch}
@@ -583,7 +592,6 @@
 							bind:picks
 							{target}
 							{malody}
-							{space}
 							disabled={status === 'converting'}
 							onchange={forget}
 							onedit={edit}

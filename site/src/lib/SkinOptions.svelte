@@ -1,5 +1,6 @@
 <script lang="ts">
 	import {
+		Cancelled,
 		pictures,
 		RHYTHMS,
 		skinKeys,
@@ -16,6 +17,7 @@
 	import SkinPreview from './SkinPreview.svelte';
 	import type { SkinEdit } from './edits.svelte.ts';
 	import { skinKeysOf } from './text.ts';
+	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
 		skin: SkinInfo;
@@ -45,7 +47,7 @@
 	let look = $state.raw<Look>();
 	let shownLook: Look | undefined;
 	let reading = $state(false);
-	let problem = $state('');
+	let failed = $state(false);
 
 	function closeLook(target: Look | undefined) {
 		for (const image of pictures(target)) image.close();
@@ -97,7 +99,8 @@
 	$effect(() => {
 		if (!shown) return;
 		let current = true;
-		problem = '';
+		let dismiss = () => {};
+		failed = false;
 		reading = true;
 		client.look(skin.id, shown.keys, rhythm).then(
 			(result) => {
@@ -109,13 +112,15 @@
 				reading = false;
 			},
 			(error: Error) => {
-				if (!current) return;
-				problem = error.message;
+				if (!current || error instanceof Cancelled) return;
+				dismiss = toast(error.message);
+				failed = true;
 				reading = false;
 			}
 		);
 		return () => {
 			current = false;
+			dismiss();
 		};
 	});
 </script>
@@ -175,11 +180,9 @@
 						tuning={tunable ? shown.tuning : own}
 						paused={converting || reading}
 					/>
-				{:else if problem}
-					<p>{problem}</p>
 				{:else}
 					<p class="grid h-130 place-items-center rounded-lg bg-page text-soft md:h-160">
-						Reading the images
+						{failed ? 'No preview' : 'Reading the images'}
 					</p>
 				{/if}
 				{#if look?.scroll === 'up'}

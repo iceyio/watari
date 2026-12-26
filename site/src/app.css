@@ -52,6 +52,14 @@
 		}
 	}
 
+	/* How long a hint stays. */
+	--animate-hint: hint 6s;
+	@keyframes hint {
+		to {
+			visibility: visible;
+		}
+	}
+
 	/* From `md` on, the preview of a skin has room beside its sliders. */
 	--breakpoint-xs: 30rem;
 	--breakpoint-md: 52rem;
@@ -237,7 +245,8 @@
 			@apply bg-accent-light;
 		}
 
-		&:disabled {
+		&:disabled,
+		&[aria-disabled='true'] {
 			@apply cursor-default bg-hover text-soft;
 		}
 	}

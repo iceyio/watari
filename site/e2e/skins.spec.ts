@@ -219,9 +219,10 @@ test('a skin for Malody V is a .msp for each key count from 4K', async ({ page }
 	for (const keys of [4, 7, 9])
 		await page.getByRole('checkbox', { name: new RegExp(`^${keys}K`) }).uncheck();
 	await expect(convert).toBeDisabled();
-	await expect(
-		page.getByText('Watari makes 4K to 10K skins for Malody V. Choose one of them.')
-	).toBeVisible();
+	await convert.press('Enter');
+	await expect(page.getByRole('alert')).toHaveText(
+		'Watari makes 4K to 10K skins for Malody V. Choose one of them.'
+	);
 	await page.getByRole('checkbox', { name: /^4K/ }).check();
 	await convert.click();
 	const { name, files } = await download(page);
@@ -423,9 +424,10 @@ test('for Etterna only 4K and 7K can be chosen, and there are no sliders', async
 	await page.getByRole('checkbox', { name: /^4K/ }).uncheck();
 	await page.getByRole('checkbox', { name: /^7K/ }).uncheck();
 	await expect(convert).toBeDisabled();
-	await expect(
-		page.getByText('Watari makes 4K and 7K skins for Etterna. Choose one of them.')
-	).toBeVisible();
+	await convert.press('Enter');
+	await expect(page.getByRole('alert')).toHaveText(
+		'Watari makes 4K and 7K skins for Etterna. Choose one of them.'
+	);
 	await page.getByRole('checkbox', { name: /^4K/ }).check();
 	await convert.click();
 	await expect(page.getByRole('heading', { name: 'Your Etterna skin is ready' })).toBeVisible();
@@ -433,6 +435,25 @@ test('for Etterna only 4K and 7K can be chosen, and there are no sliders', async
 	await page.getByRole('radio', { name: /osu!mania/ }).check();
 	await expect(slider).toHaveValue('500');
 	await expect(page.getByRole('checkbox', { name: /^5K/ })).toBeEnabled();
+});
+
+test('a preview that fails is explained, and its box stays', async ({ page }) => {
+	await page.addInitScript(() => {
+		const { postMessage } = Worker.prototype;
+		Worker.prototype.postMessage = function (data: { method: string; keys: number }) {
+			if (data.method === 'look' && data.keys === 7) data.keys = 3.5;
+			postMessage.call(this, data);
+		};
+	});
+	await page.goto('/');
+	await choose(page, 'sample.osk', osuSkin);
+	const seven = page.getByRole('button', { name: 'Preview 7K' });
+	await seven.click();
+	await expect(page.getByRole('alert')).toHaveText('The skin has no such key count.');
+	await expect(page.getByText('No preview')).toBeVisible();
+	await page.getByRole('button', { name: 'Preview 4K' }).click();
+	await expect(page.getByRole('alert')).toBeEmpty();
+	await expect(page.locator('canvas')).toBeVisible();
 });
 
 test('the preview moves unless less motion is wanted', async ({ page }) => {

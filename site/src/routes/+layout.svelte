@@ -3,6 +3,7 @@
 	import '../app.css';
 	import { page } from '$app/state';
 	import GameIcon from '#lib/GameIcon.svelte';
+	import Toasts from '#lib/Toasts.svelte';
 	import { games, pairs } from '#lib/games.ts';
 	import { view } from '#lib/view.svelte.ts';
 	import type { Game } from '@watari/convert';
@@ -98,3 +99,5 @@
 		</p>
 	</footer>
 {/if}
+
+<Toasts />

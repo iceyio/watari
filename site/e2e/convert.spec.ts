@@ -150,6 +150,67 @@ test('files that can not be used are explained', async ({ page }) => {
 	await expect(page.getByRole('alert')).toContainText('There is no map or skin in these files');
 });
 
+test('warnings lie over the page, and can be closed from the keyboard', async ({ page }) => {
+	await page.setViewportSize({ width: 320, height: 700 });
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	const open = async (names: string[]) =>
+		page.getByLabel('Map or skin files').setInputFiles(
+			await Promise.all(
+				names.map(async (name) => ({
+					name,
+					mimeType: '',
+					buffer: name === 'set.osz' ? await osz() : Buffer.from('PK nothing')
+				}))
+			)
+		);
+	const form = page.getByRole('form', { name: 'Conversion options' });
+	const alert = page.getByRole('alert');
+	await open(['set.osz']);
+	await expect(form).toBeFocused();
+	const place = await form.boundingBox();
+	await open(['set.osz', 'broken.osz']);
+	await expect(alert).toHaveText('1 file could not be opened');
+	await expect(form).toBeFocused();
+	expect(await form.boundingBox()).toEqual(place);
+	await expect
+		.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+		.toBeLessThanOrEqual(320);
+	const box = (await alert.boundingBox())!;
+	expect(box.x).toBeGreaterThanOrEqual(0);
+	expect(box.x + box.width).toBeLessThanOrEqual(320);
+
+	// The hint of the button is there once, however often it is asked for.
+	await page
+		.getByRole('checkbox', { name: /^Convert / })
+		.first()
+		.uncheck();
+	await page
+		.getByRole('checkbox', { name: /^Convert / })
+		.last()
+		.uncheck();
+	const convert = page.getByRole('button', { name: /^Convert to/ });
+	await convert.press('Enter');
+	await convert.press('Enter');
+	const close = alert.getByRole('button', { name: 'Close' });
+	await expect(close).toHaveCount(2);
+	await expect(alert).toContainText('Choose at least one difficulty.');
+
+	// It waits for whoever is on it, and the focus goes back where it was.
+	await close.last().focus();
+	await page.waitForTimeout(6500);
+	await expect(close).toHaveCount(2);
+	await close.last().press('Enter');
+	await expect(close).toBeFocused();
+	await close.press('Enter');
+	await expect(close).toHaveCount(0);
+	await expect(convert).toBeFocused();
+
+	await convert.press('Enter');
+	await expect(close).toHaveCount(1);
+	await expect(close).toHaveCount(0, { timeout: 8000 });
+});
+
 test('files can be dropped anywhere, also while others are open', async ({ page }) => {
 	await page.goto('/');
 	await page.waitForLoadState('networkidle');
@@ -452,10 +513,10 @@ test('the background and the banner can be chosen and removed', async ({ page })
 
 	const file = (name: string, buffer: Buffer) => ({ name, mimeType: 'image/png', buffer });
 	await page.getByLabel('Banner file').setInputFiles(file('text.png', Buffer.from('text')));
-	await expect(banner.getByRole('alert')).toHaveText('text.png is not a PNG or JPEG picture.');
+	await expect(page.getByRole('alert')).toHaveText('text.png is not a PNG or JPEG picture.');
 	await page.getByLabel('Banner file').setInputFiles(file('mine.png', picture));
 	await expect(banner.locator('canvas')).toBeVisible();
-	await expect(banner.getByRole('alert')).toBeEmpty();
+	await expect(page.getByRole('alert')).toBeEmpty();
 	await background.getByRole('button', { name: 'Remove background' }).click();
 	await expect(background).toContainText('None');
 	await expect(backdrop).toHaveCount(0);
@@ -502,7 +563,10 @@ test('a batch can be cancelled and started again', async ({ page }) => {
 	await expect(page.getByRole('form', { name: 'Conversion options' })).toBeFocused();
 	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Choose none' }).click();
-	await expect(page.getByText('Choose at least one map or skin.')).toBeVisible();
+	const none = page.getByRole('button', { name: 'Convert 0 to Quaver' });
+	await expect(none).toBeDisabled();
+	await none.press('Enter');
+	await expect(page.getByRole('alert')).toHaveText('Choose at least one map or skin.');
 	await page.getByRole('checkbox', { name: /Song 7,?\b/ }).check();
 	await page.getByRole('button', { name: 'Convert 1 to Quaver' }).click();
 	await expect(page.getByRole('heading', { name: '1 of 1 converted' })).toBeVisible();
@@ -526,7 +590,13 @@ test('a batch without enough room warns first', async ({ page }) => {
 			() => false
 		)
 	);
-	if (stored) await expect(warning).toBeVisible();
+	if (stored) {
+		await expect(warning).toBeVisible();
+		// It comes back with other files.
+		await choose(page, 'pack.zip', await pack(3, Buffer.alloc(4000, 'x')));
+		await expect(page.getByRole('heading', { name: '3 of 3 chosen' })).toBeVisible();
+		await expect(warning).toHaveCount(1);
+	}
 	await page.getByRole('button', { name: 'Choose none' }).click();
 	await expect(warning).toHaveCount(0);
 });

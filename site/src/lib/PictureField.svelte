@@ -1,5 +1,6 @@
 <script lang="ts">
 	import {
+		Cancelled,
 		InputError,
 		type Chart,
 		type Client,
@@ -7,6 +8,7 @@
 		type PictureChoices
 	} from '@watari/convert';
 	import { onDestroy } from 'svelte';
+	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
 		label: string;
@@ -27,7 +29,8 @@
 	let image = $state.raw<ImageBitmap | null>(null);
 	let shownImage: ImageBitmap | null = null;
 	let missing = $state('');
-	let problem = $state('');
+	/** Takes away what was wrong with the last file. */
+	let dismiss = () => {};
 	let gone = false;
 
 	function setImage(next: ImageBitmap | null) {
@@ -77,18 +80,19 @@
 		if (!file) return;
 		const before = choice;
 		const chosen = { path: file.name, file };
-		problem = '';
+		dismiss();
 		try {
 			(await client.picture(chosen))?.close();
 			// Something else can have been chosen or opened since.
 			if (!gone && choice === before) set(chosen);
 		} catch (error) {
-			problem = error instanceof InputError ? error.message : `${file.name} cannot be read.`;
+			if (error instanceof Cancelled) return;
+			dismiss = toast(error instanceof InputError ? error.message : `${file.name} cannot be read.`);
 		}
 	}
 
 	function set(next: PictureChoice) {
-		problem = '';
+		dismiss();
 		choice = next;
 		onchange();
 		// The button that was pressed can be gone.
@@ -128,9 +132,6 @@
 				Undo<span class="sr-only"> {label.toLowerCase()}</span>
 			</button>
 		{/if}
-	</div>
-	<div role="alert">
-		{#if problem}<p class="text-bad">{problem}</p>{/if}
 	</div>
 	<input
 		bind:this={picker}

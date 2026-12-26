@@ -238,3 +238,5 @@ export interface InputFile {
 export class InputError extends Error {
 	override name = 'InputError';
 }
+/** What was asked for is not wanted any more, since other files are opened. */
+export class Cancelled extends InputError {}

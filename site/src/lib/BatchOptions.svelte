@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Game, MalodyVersion } from '@watari/convert';
-	import { about, bytes, nameOf, problemOf, refuses, type Entry } from './text.ts';
+	import { about, nameOf, problemOf, refuses, type Entry } from './text.ts';
 
 	interface Props {
 		entries: Entry[];
@@ -8,8 +8,6 @@
 		picks: boolean[];
 		target: Game | undefined;
 		malody: MalodyVersion;
-		/** How many bytes the result can have, once that is known. */
-		space: number | undefined;
 		disabled: boolean;
 		onchange: () => void;
 		onedit: (index: number) => void;
@@ -20,7 +18,6 @@
 		picks = $bindable(),
 		target,
 		malody,
-		space,
 		disabled,
 		onchange,
 		onedit
@@ -31,12 +28,6 @@
 		entries.map((entry) => (target ? problemOf(entry, target, malody) : ''))
 	);
 	const count = $derived(picks.filter((pick, i) => pick && !against[i]).length);
-	const size = $derived(
-		entries.reduce(
-			(sum, { song }, i) => sum + (picks[i] && !against[i] ? (song?.bytes ?? 0) : 0),
-			0
-		)
-	);
 </script>
 
 <fieldset {disabled}>
@@ -53,14 +44,6 @@
 		>
 			{count === 0 ? 'Choose all' : 'Choose none'}
 		</button>
-	</div>
-	<div role="status">
-		{#if space !== undefined && size > space}
-			<p class="my-3 font-semibold text-bad">
-				These need about {bytes(size)}, and this browser has room for about {bytes(space)}. The
-				conversion will probably stop before the end. Choose fewer at a time.
-			</p>
-		{/if}
 	</div>
 	<ul class="-mb-2 divide-y divide-line">
 		{#each entries as entry, i (i)}
