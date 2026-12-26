@@ -10,7 +10,8 @@
 		"dev": "vite dev",
 		"build": "vite build",
 		"preview": "vite preview",
-		"deploy": "vite build && npx --yes wrangler@4.177.0 deploy",
+		"deploy": "vite build && npm run upload",
+		"upload": "npx --yes wrangler@4.177.0 deploy",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
 		"test:e2e": "playwright test"
 	},
