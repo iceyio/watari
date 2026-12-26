@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::malody::{Details, write_mc};
 use crate::model::{Game, Item, Level, Map, count};
+use crate::read::{ON_TOP, dropped};
 
 /// Charts of one song to write for a game, with the edits of the user.
 #[derive(Debug, Clone, Deserialize)]
@@ -160,6 +161,16 @@ fn job<'a>(map: &'a Map, chart: &'a ChartRequest, name: String, request: &Reques
         let (TimingPoint::Bpm { time_us, .. } | TimingPoint::Sv { time_us, .. }) = tp;
         *time_us += offset_us;
     }
+    // The others have whole milliseconds or hardly more. Etterna has rows, and moves a note to the next.
+    let mut seen = BTreeSet::new();
+    let before = rox.notes.len();
+    if request.target != Game::Etterna {
+        rox.notes.retain(|note| {
+            let ms = (note.time_us + 500).div_euclid(1000);
+            seen.insert((ms, note.column, note.is_mine()))
+        });
+    }
+    let double = before - rox.notes.len();
     let early = rox
         .notes
         .iter()
@@ -177,6 +188,9 @@ fn job<'a>(map: &'a Map, chart: &'a ChartRequest, name: String, request: &Reques
     meta.difficulty_value = None;
     let mut items = vec![Item::new(Level::Converted, contents(&rox), "")];
     items.extend(map.losses.iter().cloned());
+    if double > 0 {
+        items.push(dropped(count(double, "note"), ON_TOP));
+    }
     if early > 0 {
         items.push(Item::new(
             Level::Approximated,

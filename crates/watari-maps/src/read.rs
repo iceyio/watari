@@ -66,6 +66,8 @@ pub fn read(name: &str, data: &[u8]) -> ReadResult {
     result
 }
 
+pub(crate) const ON_TOP: &str = "On top of another note of the same column.";
+
 pub(crate) fn dropped(what: impl Into<String>, why: &str) -> Item {
     Item::new(Level::Dropped, what, why)
 }
@@ -114,10 +116,7 @@ fn clean(map: &mut Map) {
         ));
     }
     if double > 0 {
-        losses.push(dropped(
-            count(double, "note"),
-            "On top of another note of the same column.",
-        ));
+        losses.push(dropped(count(double, "note"), ON_TOP));
     }
     if short > 0 {
         losses.push(Item::new(

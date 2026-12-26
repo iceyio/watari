@@ -258,9 +258,41 @@ fn unsnapped_charts_stay_within_the_limit() {
 }
 
 #[test]
+fn notes_that_fall_onto_each_other_are_reported() {
+    // Rows of a BPM so high that they all get the same millisecond. The mine is no such note.
+    let text = "#TITLE:a;#BPMS:0=150,4=9999999,6=150;#NOTES:dance-single:::1::\n1000\n0100\n0010\n0001\n,\n1000\n1000\n0100\n0M00\n0001\n0001\n1000\n0100;";
+    let map = one("x.sm", text);
+    for (target, left) in [(Game::Osu, 10), (Game::Quaver, 11), (Game::Malody, 10)] {
+        let maps = [map.clone()];
+        let result = write(&maps, &request(target, &maps)).unwrap();
+        let said = |what: &str| {
+            let mut items = result.report.iter();
+            items.any(|item| item.what == what && item.why.starts_with("On top of another"))
+        };
+        assert!(said("1 note"), "{:?}", result.report);
+        let text = &result.files[0].text;
+        let written = match target {
+            Game::Osu => text
+                .split("[HitObjects]")
+                .nth(1)
+                .unwrap()
+                .trim()
+                .lines()
+                .count(),
+            Game::Quaver => text.matches("Lane:").count(),
+            _ => text.matches("\"column\"").count() - 1,
+        };
+        assert_eq!(written, left, "{text}");
+    }
+}
+
+#[test]
 fn broken_input_never_panics() {
+    let osu_map = osu(7, &song(7, false));
+    let malody = convert(&one("x.osu", &osu_map), Game::Malody).1;
     let sources = [
-        ("x.osu", osu(7, &song(7, false))),
+        ("x.mc", malody.files[0].text.clone()),
+        ("x.osu", osu_map),
         ("x.qua", qua(4, &song(4, false))),
         ("x.ssc", ssc(7, &song(7, true))),
         (
@@ -283,7 +315,7 @@ fn broken_input_never_panics() {
                 }
             }
             let maps = read(name, &bytes).maps;
-            for target in [Game::Osu, Game::Quaver, Game::Etterna] {
+            for target in [Game::Osu, Game::Quaver, Game::Etterna, Game::Malody] {
                 if maps.first().is_some_and(|map| map.game != target) {
                     let _ = write(&maps, &request(target, &maps));
                 }
