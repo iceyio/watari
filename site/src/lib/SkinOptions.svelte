@@ -216,14 +216,9 @@
 	</fieldset>
 
 	{#if shown && own}
-		<div
-			class={[
-				'grid grid-cols-1 items-start gap-6',
-				tunable && 'md:grid-cols-[24rem_minmax(0,1fr)]'
-			]}
-		>
+		<div class="grid grid-cols-1 items-start gap-6 md:grid-cols-[24rem_minmax(0,1fr)]">
 			<section class="grid gap-3" aria-label="Preview">
-				<h2 class={[tunable && 'md:leading-11']}>{shown.keys}K, to scale</h2>
+				<h2 class="md:leading-11">{shown.keys}K, to scale</h2>
 				{#if look && look.keys === shown.keys}
 					<SkinPreview
 						{look}
@@ -238,8 +233,8 @@
 				{/if}
 			</section>
 
-			{#if tunable}
-				<div class="grid gap-6">
+			<div class="grid gap-6">
+				{#if tunable}
 					<fieldset
 						class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3"
 						oninput={onchange}
@@ -294,39 +289,38 @@
 							{/each}
 						</fieldset>
 					{/if}
-				</div>
-			{/if}
+				{/if}
+				<fieldset class="grid cols-fit-48 gap-4" oninput={onchange}>
+					<legend class={['col-span-full mb-0', !tunable && 'md:leading-11']}>Details</legend>
+					<label class="field">Name<input type="text" bind:value={edit.name} required /></label>
+					<label class="field">Author<input type="text" bind:value={edit.author} /></label>
+					{#if skin.byRhythm && oneColour}
+						<label class="field">
+							Note colour
+							<select bind:value={edit.rhythm}>
+								{#each RHYTHMS as rhythm, index (rhythm)}
+									<option value={index}>{rhythm} notes</option>
+								{/each}
+							</select>
+						</label>
+					{/if}
+					{#if skin.hitSounds && audible}
+						<label class="field">
+							Hit sounds
+							<select bind:value={edit.hitSounds}>
+								{#if skin.soundSets.length > 1}
+									{#each skin.soundSets as set, index (set)}
+										<option value={index === 0 ? '' : set}>{SETS[set]}</option>
+									{/each}
+								{:else}
+									<option value="">From the skin</option>
+								{/if}
+								<option value="none">None</option>
+							</select>
+						</label>
+					{/if}
+				</fieldset>
+			</div>
 		</div>
 	{/if}
-
-	<fieldset class="grid cols-fit-48 gap-4" oninput={onchange}>
-		<legend class="col-span-full mb-0">Details</legend>
-		<label class="field">Name<input type="text" bind:value={edit.name} required /></label>
-		<label class="field">Author<input type="text" bind:value={edit.author} /></label>
-		{#if skin.byRhythm && oneColour}
-			<label class="field">
-				Note colour
-				<select bind:value={edit.rhythm}>
-					{#each RHYTHMS as rhythm, index (rhythm)}
-						<option value={index}>{rhythm} notes</option>
-					{/each}
-				</select>
-			</label>
-		{/if}
-		{#if skin.hitSounds && audible}
-			<label class="field">
-				Hit sounds
-				<select bind:value={edit.hitSounds}>
-					{#if skin.soundSets.length > 1}
-						{#each skin.soundSets as set, index (set)}
-							<option value={index === 0 ? '' : set}>{SETS[set]}</option>
-						{/each}
-					{:else}
-						<option value="">From the skin</option>
-					{/if}
-					<option value="none">None</option>
-				</select>
-			</label>
-		{/if}
-	</fieldset>
 </div>

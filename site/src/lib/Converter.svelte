@@ -18,6 +18,7 @@
 	import GameIcon from './GameIcon.svelte';
 	import MalodyOption from './MalodyOption.svelte';
 	import MapOptions, { type Emptied } from './MapOptions.svelte';
+	import Notes from './Notes.svelte';
 	import Outcome from './Outcome.svelte';
 	import SkinOptions from './SkinOptions.svelte';
 	import SongOptions from './SongOptions.svelte';
@@ -425,7 +426,20 @@
 
 {#if entries.length > 0}
 	<div class="relative isolate min-h-[calc(100svh-3.75rem)]">
-		{#if cover}<Backdrop image={cover} />{/if}
+		{#if cover}
+			<Backdrop image={cover} />
+		{:else}
+			<!-- As tall as the window, not the page, and only where there is room beside the options. It waits a
+			     moment, since the background of a map takes its place. -->
+			<div
+				class="absolute inset-0 -z-1 overflow-clip transition-opacity delay-300 duration-500 max-xl:hidden starting:opacity-0"
+				aria-hidden="true"
+			>
+				<div class="sticky top-0 h-svh">
+					<Notes {over} sides />
+				</div>
+			</div>
+		{/if}
 		<div class={['column-width grid grid-cols-1 gap-4 pt-6 pb-20', skin && '[--column:60rem]']}>
 			<div class="flex flex-wrap items-center gap-x-4 gap-y-3 pb-2">
 				{#if cover}

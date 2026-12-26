@@ -1,28 +1,41 @@
 <script lang="ts">
 	import type { Game } from '@watari/convert';
 
-	/** Something is held over the page. */
-	let { over = false }: { over?: boolean } = $props();
+	interface Props {
+		/** Something is held over the page. */
+		over?: boolean;
+		/** Only the two lanes at each edge, beside the options. They stand still. */
+		sides?: boolean;
+	}
 
-	const ROWS = 24;
-	/** The few notes of each lane: row, length in rows (0 for a tap), and the game that lends its colour. */
+	let { over = false, sides = false }: Props = $props();
+
+	/** An arrow to the top right. */
+	const ARROW =
+		'M5.5 2h14A2.5 2.5 0 0 1 22 4.5v14a3.5 3.5 0 0 1-7 0v-4.55l-7.025 7.025a3.5 3.5 0 0 1-4.95-4.95L10.05 9H5.5a3.5 3.5 0 0 1 0-7Z';
+	/** Left, down, up and right, as the columns of 4K. */
+	const TURNS = [-135, 135, -45, 45];
+	/** The few arrows of each lane: the height, up to 43 of 50, and the game that lends its colour. */
 	// prettier-ignore
-	const lanes: [row: number, length: number, game?: Game][][] = [
-		[[3, 0], [15, 5, 'osu']],
-		[[10, 0]],
-		[[4, 0], [21, 0, 'etterna']],
-		[[14, 0]],
-		[[1, 0, 'quaver']],
-		[[18, 0]],
-		[[8, 0]],
-		[[22, 0]],
-		[[2, 0], [15, 0, 'osu']],
-		[[19, 4]],
-		[[5, 5, 'quaver'], [17, 0]],
-		[[2, 0], [13, 0, 'etterna']]
+	const lanes: [top: number, game?: Game][][] = [
+		[[6, 'osu'], [29]],
+		[[17]],
+		[[38]],
+		[[11, 'malody'], [33]],
+		[[24]],
+		[[43]],
+		[[3, 'etterna']],
+		[[36]],
+		[[20]],
+		[[8, 'quaver'], [41]],
+		[[28]],
+		[[14], [43, 'malody']]
 	];
+	const shown = $derived(
+		lanes.map((notes, i) => (sides && i > 1 && i < lanes.length - 2 ? [] : notes))
+	);
 	/** Fainter towards the middle, where the text is. */
-	const rest = (lane: number) => 0.1 + 0.05 * Math.abs(lane - (lanes.length - 1) / 2);
+	const rest = (lane: number) => 0.22 + 0.045 * Math.abs(lane - (lanes.length - 1) / 2);
 </script>
 
 <!--
@@ -31,25 +44,30 @@
 -->
 <div class="absolute inset-0 -z-1 overflow-hidden" aria-hidden="true">
 	<div
-		class="absolute inset-x-0 top-0 grid h-[200%] grid-cols-4 motion-safe:animate-fall max-md:*:nth-[n+9]:hidden max-sm:*:nth-[n+5]:hidden sm:grid-cols-8 md:grid-cols-12"
+		class={[
+			'absolute inset-x-0 top-0 grid h-[200%] grid-cols-4 max-md:*:nth-[n+9]:hidden max-sm:*:nth-[n+5]:hidden sm:grid-cols-8 md:grid-cols-12',
+			!sides && 'motion-safe:animate-fall'
+		]}
 	>
-		{#each lanes as notes, i (i)}
+		{#each shown as notes, i (i)}
 			<div
 				class={[
 					'relative transition-opacity duration-250',
-					over ? 'opacity-50' : 'opacity-20 md:opacity-(--rest)'
+					over ? 'opacity-70' : 'opacity-25 md:opacity-(--rest)'
 				]}
 				style:--rest={rest(i)}
 			>
-				{#each [...notes, ...notes.map(([row, ...note]) => [row + ROWS, ...note] as const)] as [row, length, game] (row)}
-					<div
-						style:--note={game ? `var(--color-${game})` : 'var(--color-edge)'}
-						style:top="{(row / ROWS) * 50}%"
-						style:height={length ? `${(length / ROWS) * 50}%` : undefined}
-						class="absolute inset-x-2 flex min-h-3 items-end rounded-sm bg-(--note)/20"
+				{#each [...notes, ...notes.map(([top, game]) => [top + 50, game] as const)] as [top, game] (top)}
+					<svg
+						class="absolute left-1/2 size-10 -translate-x-1/2 fill-current/18 stroke-current stroke-[1.3] md:size-13.5"
+						style:color={game ? `var(--color-${game})` : 'var(--color-edge)'}
+						style:top="{top}%"
+						style:rotate="{TURNS[i % 4]}deg"
+						viewBox="1 1 22 22"
+						stroke-linejoin="round"
 					>
-						<div class="h-3 w-full rounded-sm bg-(--note)/45"></div>
-					</div>
+						<path d={ARROW} />
+					</svg>
 				{/each}
 			</div>
 		{/each}

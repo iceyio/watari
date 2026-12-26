@@ -76,12 +76,13 @@
 				height="46"
 				fill="none"
 				stroke="currentColor"
-				stroke-width="1.3"
+				stroke-width="1.5"
+				stroke-linecap="round"
 				stroke-linejoin="round"
 			>
-				<path
-					d="M5.5 2h14A2.5 2.5 0 0 1 22 4.5v14a3.5 3.5 0 0 1-7 0v-4.55l-7.025 7.025a3.5 3.5 0 0 1-4.95-4.95L10.05 9H5.5a3.5 3.5 0 0 1 0-7Z"
-				/>
+				<path d="M9 18V6l11-2.5v12" />
+				<circle cx="6.5" cy="18" r="2.7" />
+				<circle cx="17.5" cy="15.5" r="2.7" />
 			</svg>
 		</div>
 		<button

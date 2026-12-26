@@ -25,8 +25,6 @@ https://github.com/user-attachments/assets/57334ffe-d9bd-49b8-afb7-4015b18abb5a
 
 **Keys:** 1K to 10K, in Etterna 4K to 8K for maps, and 4K and 7K for skins
 
-What a game does not have is left out. Nothing is uploaded: it all runs in your browser.
-
 ## Screenshots
 
 ### Map
