@@ -14,6 +14,20 @@
 	const sources: Game[] = ['osu', 'quaver', 'etterna', 'malody'];
 </script>
 
+<!-- SvelteKit leaves scrollRestoration on 'manual', which flashes the top of the page on reload
+     before hydration runs. Hand it back to the browser when leaving the document. -->
+<svelte:window
+	onbeforeunload={() => {
+		history.scrollRestoration = 'auto';
+	}}
+	onpagehide={() => {
+		history.scrollRestoration = 'auto';
+	}}
+	onpageshow={(event) => {
+		if (event.persisted) history.scrollRestoration = 'manual';
+	}}
+/>
+
 <header class="flex h-15 items-center justify-between gap-4 px-[clamp(1rem,3vw,1.5rem)]">
 	<!-- Loads the page anew, which also closes the files that are open. -->
 	<a

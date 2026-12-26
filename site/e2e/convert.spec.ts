@@ -639,3 +639,25 @@ test('a batch is not wider than the screen', async ({ page }) => {
 		expect(overflow, `at ${width}`).toBeLessThanOrEqual(0);
 	}
 });
+
+test('reloading while scrolled down restores scroll before hydration', async ({ page }) => {
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	await page.evaluate(() => window.scrollTo(0, 600));
+	expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(400);
+	await page.addInitScript(() => {
+		document.addEventListener('DOMContentLoaded', () => {
+			(window as unknown as { __scrollAtDcl?: number }).__scrollAtDcl = window.scrollY;
+		});
+	});
+	await page.route('**/*.js', async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 150));
+		await route.continue();
+	});
+	await page.reload({ waitUntil: 'networkidle' });
+	await page.unroute('**/*.js');
+	const scrollAtDcl = await page.evaluate(
+		() => (window as unknown as { __scrollAtDcl?: number }).__scrollAtDcl ?? 0
+	);
+	expect(scrollAtDcl).toBeGreaterThan(400);
+});
