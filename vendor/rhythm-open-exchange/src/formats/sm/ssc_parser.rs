@@ -412,8 +412,8 @@ fn measures(data: &str, columns: u8) -> Result<Vec<Row<'_>>, String> {
 fn place(rows: &[Row<'_>], columns: u8, timing: &TimingData) -> (Vec<SmNote>, LeftOut) {
     let mut notes = Vec::new();
     let mut left_out = LeftOut::default();
-    // Per column, whether the hold being read was kept.
-    let mut open: Vec<Option<bool>> = vec![None; usize::from(columns)];
+    // Per column the hold being read: where its head is in `notes`, if it was kept.
+    let mut open: Vec<Option<Option<usize>>> = vec![None; usize::from(columns)];
     for row in rows {
         let warped = timing.is_warped(row.beat);
         let playable = !warped && !timing.is_fake(row.beat);
@@ -426,24 +426,28 @@ fn place(rows: &[Row<'_>], columns: u8, timing: &TimingData) -> (Vec<SmNote>, Le
                 '2' => SmNoteType::HoldHead,
                 '4' => SmNoteType::RollHead,
                 '3' => {
-                    if open[column].take() == Some(true) {
+                    if let Some(Some(_)) = open[column].take() {
                         notes.push(note(time_us, column, SmNoteType::Tail));
                     }
                     continue;
                 }
-                'F' | 'f' => {
-                    left_out.fakes += 1;
-                    continue;
-                }
+                'F' | 'f' => SmNoteType::Fake,
                 'K' | 'k' => {
                     left_out.keysounds += 1;
                     continue;
                 }
                 _ => continue,
             };
+            // As in Etterna, a hold that another note interrupts has no end.
+            if let Some(Some(head)) = open[column].take() {
+                notes[head].note_type = SmNoteType::Empty;
+            }
+            if note_type == SmNoteType::Fake {
+                left_out.fakes += 1;
+                continue;
+            }
             if matches!(note_type, SmNoteType::HoldHead | SmNoteType::RollHead) {
-                left_out.open_holds += usize::from(open[column] == Some(true));
-                open[column] = Some(playable);
+                open[column] = Some(playable.then_some(notes.len()));
             }
             if playable {
                 notes.push(note(time_us, column, note_type));
@@ -455,7 +459,12 @@ fn place(rows: &[Row<'_>], columns: u8, timing: &TimingData) -> (Vec<SmNote>, Le
             }
         }
     }
-    left_out.open_holds += open.iter().filter(|hold| **hold == Some(true)).count();
+    for head in open.into_iter().flatten().flatten() {
+        notes[head].note_type = SmNoteType::Empty;
+    }
+    let read = notes.len();
+    notes.retain(|note| note.note_type != SmNoteType::Empty);
+    left_out.open_holds = read - notes.len();
     (notes, left_out)
 }
 

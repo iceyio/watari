@@ -221,6 +221,33 @@ fn what_a_chart_loses_is_counted() {
 }
 
 #[test]
+fn a_hold_that_another_note_interrupts_is_lost() {
+    // As in Etterna: an end belongs to the nearest start, and to none if a note is between them.
+    let read = |rows: &str| {
+        let text = format!("#BPMS:0=60;\n#NOTES:\ndance-single:\n:\nHard:\n1:\n0:\n{rows}\n;\n");
+        let file = rox::formats::sm::parser::parse(text.as_bytes()).unwrap();
+        let notes = SmDecoder::decode(text.as_bytes()).unwrap().notes;
+        (notes, file.charts[0].left_out.open_holds)
+    };
+    let hold = Note::hold(1_000_000, 1_000_000, 0);
+    let roll = Note::burst(1_000_000, 1_000_000, 0);
+    assert_eq!(read("2000\n2000\n3000\n0000"), (vec![hold], 1));
+    assert_eq!(read("2000\n4000\n3000\n0000"), (vec![roll], 1));
+    let tap = Note::tap(1_000_000, 0);
+    assert_eq!(read("2000\n1000\n3000\n0000"), (vec![tap.clone()], 1));
+    assert_eq!(read("2000\nL000\n3000\n0000"), (vec![tap], 1));
+    let mine = Note::mine(1_000_000, 0);
+    assert_eq!(read("2000\nM000\n3000\n0000"), (vec![mine], 1));
+    // A fake note counts too, a sound that plays by itself does not. Nor does another column.
+    let other = Note::tap(3_000_000, 1);
+    assert_eq!(read("2000\nF000\n3000\n0100"), (vec![other.clone()], 1));
+    let whole = Note::hold(0, 2_000_000, 0);
+    assert_eq!(read("2000\nK000\n3000\n0100"), (vec![whole.clone(), other], 0));
+    let beside = Note::tap(1_000_000, 1);
+    assert_eq!(read("2000\n0100\n3000\n0000"), (vec![whole, beside], 0));
+}
+
+#[test]
 fn a_roll_stays_a_roll() {
     let read = ssc(&chart(
         4,

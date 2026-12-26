@@ -412,7 +412,11 @@ fn sm_map(file: &SmFile, source: &SmChart) -> Map {
             "automatic keysound",
             "The other games have no equal of it.",
         ),
-        (lost.open_holds, "hold", "They have no end in the file."),
+        (
+            lost.open_holds,
+            "hold",
+            "They have no end in the file, or another note before it.",
+        ),
     ] {
         if n > 0 {
             losses.push(dropped(count(n, what), why));

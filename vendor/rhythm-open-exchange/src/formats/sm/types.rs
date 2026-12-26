@@ -13,7 +13,7 @@ pub struct LeftOut {
     pub warped: usize,
     /// Automatic keysounds (`K`).
     pub keysounds: usize,
-    /// Holds and rolls without an end.
+    /// Holds and rolls without an end, or with another note before it.
     pub open_holds: usize,
     /// Whether `#SPEEDS` changes the scroll speed.
     pub speeds: bool,
