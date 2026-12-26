@@ -54,7 +54,6 @@
 	let over = $state(false);
 	/** Everything that was found, the songs before the skins. */
 	let entries = $state.raw<Entry[]>([]);
-	let skipped = $state.raw<Skipped[]>([]);
 	/** Which of several is open to be edited. */
 	let editing = $state<number>();
 	let chosen = $state<Game>();
@@ -178,7 +177,6 @@
 				if (mine === run && performance.now() - began > 300) progress = { done, total };
 			});
 			if (mine !== run) return;
-			skipped = [...lost, ...found.skipped];
 			entries = [
 				...found.songs.map((song) => {
 					return { song, skin: undefined, game: song.game, edit: new SongEdit(song) };
@@ -189,8 +187,9 @@
 			];
 			view.open = entries.length > 0;
 			if (entries.length === 0) {
-				problem = skipped.length
-					? 'Nothing in these files can be converted.'
+				const reasons = new Set([...lost, ...found.skipped].map(({ reason }) => reason));
+				problem = reasons.size
+					? ['Nothing in these files can be converted.', ...[...reasons].slice(0, 3)].join(' ')
 					: 'There is no map or skin in these files. Watari reads .osz, .osu, .qp, .qua, .sm, .ssc, .mcz, .mc, .osk, .qs, .msz, .msp and zipped song or skin folders.';
 				status = 'idle';
 				return;
@@ -229,7 +228,6 @@
 
 	function clear() {
 		entries = [];
-		skipped = [];
 		view.open = false;
 	}
 
@@ -615,29 +613,10 @@
 				{/if}
 				{#if editing !== undefined}<button class="btn-main min-h-15 text-xl">Done</button>{/if}
 			</form>
-
-			{@render notConverted()}
 		</div>
 	</div>
-{:else}
-	<div class="column-width">{@render notConverted()}</div>
 {/if}
 
 {#snippet failures()}
 	<Failures {failed} />
-{/snippet}
-
-{#snippet notConverted()}
-	{#if skipped.length > 0 && editing === undefined}
-		<section class="panel">
-			<h2>Not converted</h2>
-			<ul class="mt-2">
-				{#each skipped as { name, reason }, index (index)}
-					<li class="border-t border-line py-[0.6rem]">
-						<strong>{name}</strong> <span class="block text-soft">{reason}</span>
-					</li>
-				{/each}
-			</ul>
-		</section>
-	{/if}
 {/snippet}

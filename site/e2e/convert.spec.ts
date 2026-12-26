@@ -217,11 +217,10 @@ test('a dropped folder opens without the files that cannot be read', async ({ pa
 			[names, sample('osu/mania_4k.osu')] as const
 		);
 	await drop(['gone.mp3']);
-	await expect(page.getByText('Nothing in these files can be converted.')).toBeVisible();
-	await expect(page.getByText('Song/gone.mp3')).toBeVisible();
+	await expect(page.getByRole('alert')).toContainText('Nothing in these files can be converted.');
 	await drop(['gone.mp3', 'a.osu']);
 	await expect(page.getByText(/^osu!mania, 1 difficulty/)).toBeVisible();
-	await expect(page.getByText('Song/gone.mp3')).toBeVisible();
+	await expect(page.getByText('gone.mp3')).toHaveCount(0);
 });
 
 test('the preview of a map plays by itself, and a click anywhere on it stops it', async ({
@@ -351,7 +350,7 @@ for (const storage of ['the storage of the browser', 'memory'])
 			{ name: 'broken.osz', mimeType: '', buffer: Buffer.from('PK nothing') }
 		]);
 		await expect(page.getByRole('heading', { name: '4 of 4 chosen' })).toBeVisible();
-		await expect(page.getByText('broken.osz is not a readable archive')).toBeVisible();
+		await expect(page.getByText('broken.osz')).toHaveCount(0);
 		await page.getByRole('radio', { name: /Etterna/ }).check();
 		await page.getByRole('checkbox', { name: /Song 1/ }).uncheck();
 		await page.getByRole('textbox', { name: 'Pack' }).fill('Mine');
