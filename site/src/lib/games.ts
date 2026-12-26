@@ -498,7 +498,7 @@ export const pairs: Pair[] = [
 		more: [
 			{
 				heading: 'Which skins of Malody can be converted?',
-				text: 'Those for the Key mode. A .msz file, for Malody 4.3.7, needs a layout for it (script-key-4K.mui, for example). A .msp file, for Malody V, needs notes of its own, since some leave them to a script. It has one key count and becomes a skin of its own.'
+				text: 'Those for the Key mode, both .msz (4.3.7) and .msp (V). Some skins for V leave their notes to a script. Watari never runs it, so those cannot be converted.'
 			}
 		]
 	},
@@ -523,10 +523,6 @@ export const pairs: Pair[] = [
 			{
 				heading: 'Why does a key count say that it is left out?',
 				text: 'A skin for Malody 4.3.7 can send notes from any side of the screen. Quaver has straight columns only, so layouts with notes from several directions are not converted. The other key counts of the skin still are.'
-			},
-			{
-				heading: 'Can I convert several .msp files at once?',
-				text: 'Yes. Each has one key count and becomes a skin of its own. If they are in a .zip, unpack it first and choose all files in it.'
 			}
 		]
 	},
@@ -563,12 +559,6 @@ export const pairs: Pair[] = [
 			'Cursor, pause screen, health bar, grades, menus and the other osu! modes.',
 			'Pictures the skin does not have. osu! fills them in with its own, which may not be copied.',
 			'For Malody V also 1K to 3K, the sounds, the space between columns, and different widths of columns, which all get the average. A stage at the side moves to the middle, and notes always fall down.'
-		],
-		more: [
-			{
-				heading: 'Is there a file for Malody V?',
-				text: 'Yes, if you choose V as the Malody version. You get a .msp file for each key count. The .msz file is only for 4.3.7.'
-			}
 		]
 	},
 	{
@@ -587,12 +577,6 @@ export const pairs: Pair[] = [
 			'Mines, lane covers, hit bubbles, the health bar and the scoreboard.',
 			'Cursor, pause screen and grades. They are not part of a skin for the Key mode.',
 			'For Malody V also 1K to 3K, the sounds, and the space between columns. A stage at the side moves to the middle.'
-		],
-		more: [
-			{
-				heading: 'Is there a file for Malody V?',
-				text: 'Yes, if you choose V as the Malody version. A skin for it has one key count, so 4K and 7K become two .msp files in one .zip.'
-			}
 		]
 	},
 	{
@@ -610,12 +594,6 @@ export const pairs: Pair[] = [
 			'Colours by rhythm. Malody colours notes by column, so you choose one of the colours.',
 			'Movement and glow. A noteskin is partly a program, which Watari reads as text and never runs, so unusual ones may come out incomplete.',
 			'Mines and rolls. Noteskins made of 3D models are not supported.'
-		],
-		more: [
-			{
-				heading: 'Is there a file for Malody V?',
-				text: 'Yes, if you choose V as the Malody version. A noteskin for 4K and 7K becomes two .msp files then, and one .msz file for 4.3.7.'
-			}
 		]
 	}
 ];
