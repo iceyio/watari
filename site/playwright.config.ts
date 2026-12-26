@@ -12,7 +12,13 @@ export default defineConfig({
 	projects: [
 		{ name: 'chromium', use: devices['Desktop Chrome'] },
 		{ name: 'firefox', use: devices['Desktop Firefox'] },
-		{ name: 'webkit', use: devices['Desktop Safari'] },
+		{
+			name: 'webkit',
+			use: devices['Desktop Safari'],
+			// The first pages can take over 5 s to load the converter on the machines of GitHub.
+			timeout: 60_000,
+			expect: { timeout: 30_000 }
+		},
 		{ name: 'phone', use: devices['Pixel 7'] }
 	]
 });
