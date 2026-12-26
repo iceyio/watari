@@ -387,7 +387,14 @@ test('the sliders change the picture and the result, and go back', async ({ page
 	expect((await moved.files.get('skin.ini')!.text()).split('[7K]')[0]).toContain(
 		'ComboPosY = -284'
 	);
-	await page.getByRole('button', { name: 'Reset' }).click();
+	const reset = page.getByRole('button', { name: 'Reset' });
+	await reset.click();
+	await expect.poll(picture).toBe(drawn);
+	// The sizes for all key counts go back too.
+	await expect(reset).toBeDisabled();
+	await page.getByRole('slider', { name: 'Combo size' }).fill('150');
+	await expect.poll(picture).not.toBe(drawn);
+	await reset.click();
 	await expect.poll(picture).toBe(drawn);
 	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
 });
@@ -410,9 +417,6 @@ test('direction, keys, sizes, stage and sounds change the result', async ({ page
 		drawn = await picture();
 	};
 	await changes(page.getByRole('combobox', { name: 'Scroll direction' }).selectOption('Up'));
-	const keys = page.getByRole('combobox', { name: 'Keys' });
-	const other = (await keys.inputValue()) === 'true' ? 'Below notes' : 'Above notes';
-	await keys.selectOption(other);
 	await changes(page.getByRole('slider', { name: 'Combo size' }).fill('150'));
 	await changes(page.getByRole('slider', { name: 'Column spacing' }).fill('16'));
 	await malodyV();
@@ -427,7 +431,6 @@ test('direction, keys, sizes, stage and sounds change the result', async ({ page
 	const { files } = await download(page);
 	const four = (await files.get('skin.ini')!.text()).split('Keys: 4')[1]!.split('[Mania]')[0]!;
 	expect(four).toContain('UpsideDown: 1');
-	expect(four).toContain(`KeysUnderNotes: ${other === 'Below notes' ? 1 : 0}`);
 	expect(four).toContain('ColumnSpacing: 10,10,10');
 	expect(files.get('soft-hitnormal.wav')!.size).toBe(926);
 

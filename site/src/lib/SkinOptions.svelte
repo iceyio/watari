@@ -76,7 +76,11 @@
 	const oneColour = $derived(target === 'osu' || target === 'malody');
 	const rhythm = $derived(oneColour ? edit.rhythm : 0);
 	const own = $derived(skin.layouts.find(({ keys }) => keys === shown?.keys)?.tuning);
-	const changed = $derived(own && shown && !sameTuning(own, shown.tuning));
+	const changed = $derived(
+		(own && shown && !sameTuning(own, shown.tuning)) ||
+			edit.sizes.judgement !== OWN_SIZES.judgement ||
+			edit.sizes.combo !== OWN_SIZES.combo
+	);
 
 	/** In Malody V notes fall down, and the stage is in the middle and has no gaps. */
 	const flat = $derived(target === 'malody' && malody === 'V');
@@ -215,11 +219,11 @@
 		<div
 			class={[
 				'grid grid-cols-1 items-start gap-6',
-				tunable && 'md:grid-cols-[minmax(0,1fr)_20rem]'
+				tunable && 'md:grid-cols-[24rem_minmax(0,1fr)]'
 			]}
 		>
 			<section class="grid gap-3" aria-label="Preview">
-				<h2>{shown.keys}K, to scale</h2>
+				<h2 class={[tunable && 'md:leading-11']}>{shown.keys}K, to scale</h2>
 				{#if look && look.keys === shown.keys}
 					<SkinPreview
 						{look}
@@ -228,7 +232,7 @@
 						paused={converting || reading}
 					/>
 				{:else}
-					<p class="grid h-130 place-items-center rounded-lg bg-page text-soft md:h-160">
+					<p class="grid h-130 place-items-center rounded-lg bg-page text-soft md:h-140">
 						{failed ? 'No preview' : 'Reading the images'}
 					</p>
 				{/if}
@@ -236,52 +240,49 @@
 
 			{#if tunable}
 				<div class="grid gap-6">
-					<fieldset class="grid gap-3" oninput={onchange}>
+					<fieldset
+						class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3"
+						oninput={onchange}
+					>
 						<legend class="mb-0">Layout in {shown.keys}K</legend>
-						<div class="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-3">
-							{#if directed}
-								<label class="field">
-									Scroll direction
-									<select bind:value={shown.tuning.scroll}>
-										<option value="down">Down</option>
-										<option value="up">Up</option>
-									</select>
-								</label>
-							{/if}
-							<label class="field">
-								Keys
-								<select bind:value={shown.tuning.receptorsOnTop}>
-									<option value={true}>Above notes</option>
-									<option value={false}>Below notes</option>
-								</select>
-							</label>
-						</div>
-						{#each sliders as { key, label } (key)}
-							{const min = $derived(Math.min(TUNING_LIMITS[key][0], Math.floor(own[key])))}
-							{const max = $derived(Math.max(TUNING_LIMITS[key][1], Math.ceil(own[key])))}
-							{@render slider(
-								{ key, label },
-								[min, max, 'any'],
-								String(Math.round(shown.tuning[key])),
-								() => shown.tuning[key],
-								(value) => (shown.tuning[key] = value)
-							)}
-						{/each}
 						<button
 							type="button"
-							class="btn justify-self-start"
+							class="btn"
 							disabled={!changed}
 							onclick={() => {
 								Object.assign(shown.tuning, own);
+								Object.assign(edit.sizes, OWN_SIZES);
 								onchange();
 							}}
 						>
 							Reset
 						</button>
+						{#if directed}
+							<label class="field col-span-full">
+								Scroll direction
+								<select bind:value={shown.tuning.scroll}>
+									<option value="down">Down</option>
+									<option value="up">Up</option>
+								</select>
+							</label>
+						{/if}
+						<div class="col-span-full grid cols-fit-48 gap-x-4 gap-y-3">
+							{#each sliders as { key, label } (key)}
+								{const min = $derived(Math.min(TUNING_LIMITS[key][0], Math.floor(own[key])))}
+								{const max = $derived(Math.max(TUNING_LIMITS[key][1], Math.ceil(own[key])))}
+								{@render slider(
+									{ key, label },
+									[min, max, 'any'],
+									String(Math.round(shown.tuning[key])),
+									() => shown.tuning[key],
+									(value) => (shown.tuning[key] = value)
+								)}
+							{/each}
+						</div>
 					</fieldset>
 					{#if sizes.length > 0}
-						<fieldset class="grid gap-3" oninput={onchange}>
-							<legend class="mb-0">All key counts</legend>
+						<fieldset class="grid cols-fit-48 gap-x-4 gap-y-3" oninput={onchange}>
+							<legend class="col-span-full mb-0">All key counts</legend>
 							{#each sizes as { key, label } (key)}
 								{@render slider(
 									{ key, label },
@@ -298,7 +299,7 @@
 		</div>
 	{/if}
 
-	<fieldset class="grid cols-fit-56 gap-4" oninput={onchange}>
+	<fieldset class="grid cols-fit-48 gap-4" oninput={onchange}>
 		<legend class="col-span-full mb-0">Details</legend>
 		<label class="field">Name<input type="text" bind:value={edit.name} required /></label>
 		<label class="field">Author<input type="text" bind:value={edit.author} /></label>

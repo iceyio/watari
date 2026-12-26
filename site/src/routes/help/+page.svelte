@@ -107,8 +107,8 @@
 	<h2>A skin feels off in osu!mania, Quaver or Malody</h2>
 	<p>
 		Move “Hit position” and convert again. The positions count from the top of a screen that is 768
-		high, and Watari turns them into the numbers of the game. “Reset” goes back to those of the
-		skin.
+		high, and Watari turns them into the numbers of the game. “Reset” goes back to the layout and
+		sizes of the skin.
 	</p>
 
 	<h2>Notes still go down in osu!lazer</h2>

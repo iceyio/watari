@@ -426,7 +426,7 @@
 {#if entries.length > 0}
 	<div class="relative isolate min-h-[calc(100svh-3.75rem)]">
 		{#if cover}<Backdrop image={cover} />{/if}
-		<div class={['column-width grid grid-cols-1 gap-4 pt-6 pb-20', skin && '[--column:80rem]']}>
+		<div class={['column-width grid grid-cols-1 gap-4 pt-6 pb-20', skin && '[--column:60rem]']}>
 			<div class="flex flex-wrap items-center gap-x-4 gap-y-3 pb-2">
 				{#if cover}
 					<canvas
@@ -503,7 +503,7 @@
 								<GameIcon {game} />
 								<span class="text-(--own)">{games[game].name}</span>
 								{#if entry}
-									<small class="ml-auto text-sm font-semibold text-soft max-sm:hidden">
+									<small class="ml-auto text-sm font-semibold text-soft max-md:hidden">
 										{outputOf(game)} file
 									</small>
 								{/if}

@@ -76,7 +76,7 @@
 
 /* The one column of the converter. Skins set a wider `--column`. */
 @utility column-width {
-	width: min(100% - 2rem, var(--column, 46rem));
+	width: min(100% - 2rem, var(--column, 50rem));
 	margin-inline: auto;
 }
 
@@ -157,6 +157,56 @@
 	input[type='number'],
 	select {
 		@apply min-h-11 w-full rounded-control border border-edge bg-page px-3 py-[0.4rem] font-medium;
+	}
+
+	select {
+		@apply cursor-pointer appearance-none pr-10;
+		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff99c7' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+		background-position: right 0.8rem center;
+		background-size: 1.1rem;
+		background-repeat: no-repeat;
+
+		&:hover {
+			@apply border-accent-light;
+		}
+	}
+
+	/* Browsers without this open their own list. */
+	@supports (appearance: base-select) {
+		select,
+		::picker(select) {
+			appearance: base-select;
+		}
+
+		select {
+			align-items: center;
+		}
+
+		select::picker-icon {
+			display: none;
+		}
+
+		::picker(select) {
+			@apply my-1 rounded-control border border-edge bg-raised p-1 shadow-[0_8px_24px_hsl(333_20%_4%/0.5)];
+		}
+
+		option {
+			@apply min-h-10 rounded-md px-2.5;
+		}
+
+		option:hover,
+		option:focus-visible {
+			@apply bg-hover outline-none;
+		}
+
+		option:checked {
+			@apply text-accent-light;
+		}
+
+		option::checkmark {
+			order: 1;
+			margin-left: auto;
+		}
 	}
 
 	input[type='checkbox'],

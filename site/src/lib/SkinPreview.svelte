@@ -260,7 +260,7 @@
 <div class="group/player relative" bind:clientWidth={width} bind:clientHeight={height}>
 	<div role="img" aria-label="The {look.keys}K stage with falling notes">
 		<!-- The dark of a playfield, since most skins are drawn for it. -->
-		<canvas class="h-130 w-full rounded-lg bg-[hsl(333_10%_8%)] md:h-160" bind:this={canvas}
+		<canvas class="h-130 w-full rounded-lg bg-[hsl(333_10%_8%)] md:h-140" bind:this={canvas}
 		></canvas>
 	</div>
 	<PlayButton {playing} onclick={() => (playing = !playing)} />

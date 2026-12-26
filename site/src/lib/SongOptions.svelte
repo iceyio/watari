@@ -60,7 +60,7 @@
 		<ul class="grid gap-3">
 			{#each edit.rows as row (row.chart.id)}
 				<li
-					class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)_13rem_auto]"
+					class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[auto_minmax(0,1fr)_15rem_auto]"
 				>
 					<input
 						type="checkbox"
