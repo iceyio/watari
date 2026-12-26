@@ -50,6 +50,8 @@
 
 	let status = $state<'idle' | 'opening' | 'open' | 'converting' | 'done'>('idle');
 	let problem = $state('');
+	/** How many files were left out because they cannot be read. */
+	let broken = $state(0);
 	let over = $state(false);
 	/** Everything that was found, the songs before the skins. */
 	let entries = $state.raw<Entry[]>([]);
@@ -179,9 +181,11 @@
 					return { song: undefined, skin, game: skin.game, edit: new SkinEdit(skin) };
 				})
 			];
+			const skipped = [...lost, ...found.skipped];
+			broken = skipped.filter((file) => file.broken).length;
 			view.open = entries.length > 0;
 			if (entries.length === 0) {
-				const reasons = new Set([...lost, ...found.skipped].map(({ reason }) => reason));
+				const reasons = new Set(skipped.map(({ reason }) => reason));
 				problem = reasons.size
 					? ['Nothing in these files can be converted.', ...[...reasons].slice(0, 3)].join(' ')
 					: 'There is no map or skin in these files. Watari reads .osz, .osu, .qp, .qua, .sm, .ssc, .mcz, .mc, .osk, .qs, .msz, .msp and zipped song or skin folders.';
@@ -448,6 +452,11 @@
 			<!-- `contents` leaves no gap while it is empty. -->
 			<div role="alert" class="contents">
 				{#if problem}<p class="panel font-bold text-bad">{problem}</p>{/if}
+			</div>
+			<div role="status" class="contents">
+				{#if broken}
+					<p class="panel font-bold text-bad">{count(broken, 'file')} could not be opened</p>
+				{/if}
 			</div>
 
 			<form

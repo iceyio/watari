@@ -152,6 +152,8 @@ test('other modes and key counts are listed with a reason', async () => {
 	expect(songs).toEqual([]);
 	expect(skipped[0]!.reason).toContain('osu!taiko');
 	expect(skipped[1]!.reason).toContain('12K');
+	// They can be read, so the page does not count them as broken.
+	expect(skipped.some(({ broken }) => broken)).toBe(false);
 });
 
 test('a .mcz opens, and leaves out the other modes of Malody', async () => {
@@ -297,7 +299,9 @@ test('a file that cannot be read does not stop the others', async () => {
 		{ path: 'a.osu', file: new Blob([sample('osu/mania_4k.osu')]) }
 	]);
 	expect(songs).toHaveLength(1);
-	expect(skipped).toEqual([{ name: 'gone.mp3', reason: 'The browser cannot read this file.' }]);
+	expect(skipped).toEqual([
+		{ name: 'gone.mp3', reason: 'The browser cannot read this file.', broken: true }
+	]);
 });
 
 test('Etterna skips unpacking later differing backgrounds and banners and reports them', async () => {
@@ -452,7 +456,7 @@ describe('a batch', () => {
 	test('puts everything it can into one archive', async () => {
 		const { from, opened } = await mixed();
 		expect(opened.songs).toHaveLength(4);
-		expect(opened.skipped).toHaveLength(1);
+		expect(opened.skipped).toEqual([expect.objectContaining({ name: 'broken.osz', broken: true })]);
 		expect(opened.songs[0]!.bytes).toBe(audio.length + image.length);
 
 		await from.startBatch('etterna', MAP_DEFAULTS);

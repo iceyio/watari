@@ -26,7 +26,11 @@ const pathOf = ({ fullPath }: FileSystemEntry): string => fullPath.replace(/^\//
 async function walk(folder: FileSystemDirectoryEntry, dropped: Dropped): Promise<void> {
 	const reader = folder.createReader();
 	const lose = (entry: FileSystemEntry) => () => {
-		dropped.lost.push({ name: pathOf(entry), reason: 'The browser cannot read this file.' });
+		dropped.lost.push({
+			name: pathOf(entry),
+			reason: 'The browser cannot read this file.',
+			broken: true
+		});
 		return null;
 	};
 	for (;;) {

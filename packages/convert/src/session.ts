@@ -110,7 +110,7 @@ export class Session {
 			} catch (error) {
 				if (!(error instanceof InputError)) throw error;
 				failures.push(error);
-				skipped.push({ name: nameOf(input.path), reason: error.message });
+				skipped.push({ name: nameOf(input.path), reason: error.message, broken: true });
 			}
 		}
 		if (loose.length > 0) listings.push({ sources: loose, skipped: [], name: 'Skin' });
@@ -193,7 +193,7 @@ export class Session {
 				result = JSON.parse(this.#converter.read(nameOf(source.path), new Uint8Array(data)));
 			} catch (error) {
 				if (!(error instanceof InputError)) throw error;
-				skipped.push({ name: source.path, reason: error.message });
+				skipped.push({ name: source.path, reason: error.message, broken: true });
 				continue;
 			}
 			for (const { name, reason } of result.skipped)

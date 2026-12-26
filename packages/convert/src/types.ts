@@ -66,6 +66,8 @@ export interface Chart {
 export interface Skipped {
 	name: string;
 	reason: string;
+	/** The file cannot be read at all. */
+	broken?: true;
 }
 
 /** The difficulties of one folder of the input. */
