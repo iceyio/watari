@@ -1,7 +1,9 @@
+import { playable } from '../silence.ts';
 import { drawn, shrink, type Layer } from './image.ts';
 import {
 	columnEdges,
 	mapSome,
+	QUAVER_JUDGEMENT,
 	meanWidth,
 	stageWidth,
 	top,
@@ -45,11 +47,15 @@ export async function writeQuaver(
 	const heights = bursts.map(({ height }) => height);
 	if (heights.length > 0) {
 		// Quaver gives all of them one height, so the smaller ones get space around them.
-		const height = Math.min(255, Math.max(1, Math.round(Math.max(...heights))));
+		const largest = Math.max(...heights);
+		const height = Math.min(QUAVER_JUDGEMENT, Math.max(1, Math.round(largest)));
+		// Quaver has no larger ones.
+		const fit = Math.min(1, QUAVER_JUDGEMENT / largest);
 		common.push(`JudgementHitBurstScale = ${height}`);
 		const fps = Math.max(...[...skin.judgements.values()].map(({ strip }) => 1000 / strip.ms));
 		common.push(`JudgementHitBurstFps = ${Math.max(1, Math.round(fps))}`);
-		for (const { rank, box, scale, height: own } of bursts) {
+		for (const { rank, box, ...burst } of bursts) {
+			const [scale, own] = [burst.scale * fit, burst.height * fit];
 			const factor = Math.max(1, 1 / scale);
 			const frames = mapSome(box.frames, (layers) =>
 				resize(layers, scale * factor, scale * factor).map((layer) => ({
@@ -189,8 +195,9 @@ async function extras(out: Output, skin: Skin): Promise<boolean> {
 			await out.paint(path, side, side, [{ art, x, y, width: art.width, height: art.height }]);
 		} else await out.copy(path, art, 1 / art.density);
 	}
-	for (const [sound, { file, extension }] of skin.sounds)
-		if (extension === 'wav') out.files.set(`${QUAVER_SOUNDS[sound]}.wav`, file);
+	// Quaver only looks for this extension, but goes by what is in the file.
+	for (const [sound, { file }] of skin.sounds)
+		out.files.set(`${QUAVER_SOUNDS[sound]}.wav`, playable(file));
 	return health;
 }
 
@@ -222,6 +229,8 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 	/** What Quaver makes of it. */
 	const drawnHeight = (boxHeight / boxWidth) * size;
 	const offset = Math.round(768 - lower);
+	/** From the middle of the screen. osu! turns these places over with the notes, Quaver does not. */
+	const fixed = (y: number) => Math.round(layout.scroll === 'up' ? 384 - y : y - 384);
 	const receptorTop = 768 - offset - drawnHeight;
 
 	const coloured = columns.some(({ note, head }) => note.length > 1 || head.length > 1);
@@ -269,8 +278,8 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 		`ReceptorPosOffsetY = ${offset}`,
 		`HitPosOffsetY = ${Math.round(layout.hitY - receptorTop)}`,
 		`WidthForNoteHeightScale = ${Math.abs(layout.noteBase - size) < 0.5 ? 0 : Math.round(layout.noteBase / QUAVER_PIXEL)}`,
-		`ComboPosY = ${Math.round(layout.comboY - 384)}`,
-		`JudgementBurstPosY = ${Math.round(layout.judgementY - 384)}`,
+		`ComboPosY = ${fixed(layout.comboY)}`,
+		`JudgementBurstPosY = ${fixed(layout.judgementY)}`,
 		`ReceptorsOverHitObjects = ${layout.receptorsOnTop ? 'True' : 'False'}`,
 		`FlipNoteImagesOnUpscroll = ${layout.flipNotes ? 'True' : 'False'}`,
 		`FlipNoteEndImagesOnUpscroll = ${layout.flipTails ? 'True' : 'False'}`,

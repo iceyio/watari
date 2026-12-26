@@ -12,14 +12,19 @@ import {
 	type SkinRequest,
 	type Skipped
 } from '../types.ts';
+import { SILENCE } from '../silence.ts';
 import { Folder } from './folder.ts';
 import type { Layer, Painter } from './image.ts';
 import { plain } from './ini.ts';
 import {
 	columnEdges,
+	HIT_SOUNDS,
 	meanWidth,
+	OWN_SIZES,
 	RANKS,
+	resized,
 	RHYTHMS,
+	SIZE_LIMITS,
 	stageWidth,
 	tune,
 	tuningOf,
@@ -28,7 +33,8 @@ import {
 	type Art,
 	type Layout,
 	type Placed,
-	type Skin
+	type Skin,
+	type Sounds
 } from './model.ts';
 import { readEtterna } from './etterna-read.ts';
 import { writeEtterna } from './etterna-write.ts';
@@ -36,7 +42,7 @@ import { malodyScripts, readMalody } from './malody-read.ts';
 import { isMalodyV, readMalodyV } from './malody-v-read.ts';
 import { writeMalodyV } from './malody-v-write.ts';
 import { writeMalody } from './malody-write.ts';
-import { osuIni, readOsu } from './osu-read.ts';
+import { osuIni, readOsu, soundsOf } from './osu-read.ts';
 import { writeOsu } from './osu-write.ts';
 import { Output } from './output.ts';
 import { quaverIni, readQuaver } from './quaver-read.ts';
@@ -128,7 +134,9 @@ export class Skins {
 				keys: layout.keys,
 				tuning: tuningOf(layout)
 			})),
-			byRhythm: skin.layouts.some(({ columns }) => columns.some(({ note }) => note.length > 1))
+			byRhythm: skin.layouts.some(({ columns }) => columns.some(({ note }) => note.length > 1)),
+			hitSounds: HIT_SOUNDS.some((sound) => skin.sounds.has(sound)),
+			soundSets: [...(skin.soundSets?.keys() ?? [])]
 		};
 		this.#entries.push({ info, skin });
 		return info;
@@ -249,7 +257,13 @@ export class Skins {
 		const name = plain(request.name) || 'Skin';
 		const author = plain(request.author) || 'Unknown';
 		const rhythm = Math.min(RHYTHMS.length - 1, Math.max(0, Math.trunc(request.rhythm) || 0));
-		const tuned = { ...skin, layouts };
+		const { sizes = OWN_SIZES, hitSounds } = request;
+		const [least, most] = SIZE_LIMITS;
+		for (const size of [sizes.judgement, sizes.combo])
+			if (!(size >= least && size <= most))
+				throw new InputError('A slider has a value that is not possible.');
+		const sounds = chosenSounds(skin, hitSounds);
+		const tuned = resized({ ...skin, layouts, sounds }, sizes);
 		if (target === 'malody' && request.malody === 'V') {
 			const stem = file ?? safeName(name, 'Skin');
 			const files = await writePackages(tuned, name, author, rhythm, stem, output);
@@ -270,6 +284,18 @@ export class Skins {
 			finished: false
 		};
 	}
+}
+
+function chosenSounds(skin: Skin, choice: SkinRequest['hitSounds']): Sounds {
+	if (!choice) return skin.sounds;
+	const sounds: Sounds =
+		choice === 'none'
+			? // The games play their own if a file is missing.
+				new Map(HIT_SOUNDS.map((sound) => [sound, { file: SILENCE, extension: 'wav' }]))
+			: soundsOf(skin.soundSets ?? new Map(), choice);
+	const miss = skin.sounds.get('miss');
+	if (miss) sounds.set('miss', miss);
+	return sounds;
 }
 
 const filesOf = ({ files }: Output): OutputFile[] =>
@@ -396,16 +422,17 @@ async function lookAt(skin: Skin, layout: Layout, rhythm: number, painter: Paint
 	const edges = columnEdges(layout);
 	const ratio = (art: Art) => art.height / art.width;
 	const mean = meanWidth(layout);
-	const judgement = RANKS.map((rank) => skin.judgements.get(rank)).find(Boolean);
-	// The largest frame is the one it settles on.
-	const burst = judgement?.strip.frames.reduce((a, b) =>
-		b.height / b.density > a.height / a.density ? b : a
-	);
-	const start = judgement?.strip.frames[0];
-	const burstHeight =
-		judgement && burst && start
-			? (judgement.height * burst.height * start.density) / (burst.density * start.height)
-			: 0;
+	const [judgement, ...others] = RANKS.flatMap((rank) => {
+		const shown = skin.judgements.get(rank);
+		if (!shown) return [];
+		const [start] = shown.strip.frames;
+		// The largest frame is the one it settles on.
+		const art = shown.strip.frames.reduce((a, b) =>
+			b.height / b.density > a.height / a.density ? b : a
+		);
+		const height = (shown.height * art.height * start.density) / (art.density * start.height);
+		return [{ art, height }];
+	});
 	const { hint, light, left, right, backdrop } = layout;
 	const wide = width + 2 * layout.padding;
 	return {
@@ -413,8 +440,8 @@ async function lookAt(skin: Skin, layout: Layout, rhythm: number, painter: Paint
 		tuning: tuningOf(layout),
 		width,
 		padding: layout.padding,
-		scroll: layout.scroll,
-		receptorsOnTop: layout.receptorsOnTop,
+		flipNotes: layout.flipNotes,
+		flipTails: layout.flipTails,
 		columns: await Promise.all(
 			layout.columns.map(async (column, i) => {
 				const note = (column.note[rhythm] ?? column.note[0]).frames[0];
@@ -457,14 +484,21 @@ async function lookAt(skin: Skin, layout: Layout, rhythm: number, painter: Paint
 			height: light.height,
 			bottom: light.bottom
 		},
-		judgement: burst
-			? burstHeight >= 1
-				? {
-						image: await show(burst, burstHeight / ratio(burst), burstHeight),
-						width: burstHeight / ratio(burst),
-						height: burstHeight
-					}
-				: { image: null, width: 0, height: 0 }
+		judgement: judgement
+			? {
+					...(judgement.height >= 1
+						? {
+								image: await show(
+									judgement.art,
+									judgement.height / ratio(judgement.art),
+									judgement.height
+								),
+								width: judgement.height / ratio(judgement.art),
+								height: judgement.height
+							}
+						: { image: null, width: 0, height: 0 }),
+					largest: Math.max(judgement.height, ...others.map(({ height }) => height))
+				}
 			: null,
 		combo: skin.combo && {
 			overlap: skin.combo.overlap,

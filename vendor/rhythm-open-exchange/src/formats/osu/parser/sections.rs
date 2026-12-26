@@ -15,6 +15,14 @@ pub fn parse_general(line: &str, general: &mut OsuGeneral) {
         "AudioLeadIn" => general.audio_lead_in = value.parse().unwrap_or(0),
         "PreviewTime" => general.preview_time = value.parse().unwrap_or(-1),
         "Mode" => general.mode = value.parse().unwrap_or(0),
+        "SampleSet" => {
+            general.sample_set = match value {
+                "Normal" => 1,
+                "Soft" => 2,
+                "Drum" => 3,
+                _ => value.parse().unwrap_or(0),
+            }
+        }
         _ => {}
     }
 }

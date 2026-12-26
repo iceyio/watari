@@ -2,9 +2,10 @@
 import { describe, expect, test } from 'vitest';
 import { Converter } from '../wasm/watari_maps.js';
 import { Session } from '../src/session.ts';
-import { TUNABLE, type Tuning } from '../src/skin/model.ts';
+import { TUNABLE } from '../src/skin/model.ts';
 import { isArchive, listArchive } from '../src/archive.ts';
 import {
+	InputError,
 	skinKeys,
 	type ConvertRequest,
 	type Game,
@@ -195,7 +196,9 @@ describe.each(skinDirections)('a skin from $from to $name', ({ from, to, malody 
 	});
 
 	test('sliders', async () => {
-		const by: Tuning = { hitY: -40, columnWidth: 20, judgementY: -60, comboY: 50 };
+		const by = {
+			...{ hitY: -40, columnWidth: 20, judgementY: -60, comboY: 50, spacing: 8, centre: 60 }
+		};
 		const { skin, back, files } = await convert(({ layouts }) => ({
 			layouts: layouts.map(({ keys, tuning }) => {
 				const moved = { ...tuning };
@@ -212,10 +215,79 @@ describe.each(skinDirections)('a skin from $from to $name', ({ from, to, malody 
 			const written = back.layouts.find((layout) => layout.keys === keys)!.tuning;
 			// Settings of osu! are whole numbers on a screen 480 high.
 			// Etterna skins have no judgements and digits, and Malody has no place for them without pictures.
-			const shown = TUNABLE.slice(0, from === 'etterna' && to === 'malody' ? 2 : undefined);
-			for (const key of shown)
-				expect(Math.abs(written[key] - tuning[key] - by[key]), `${keys}K ${key}`).toBeLessThan(1.7);
+			const pictures = !(from === 'etterna' && to === 'malody');
+			for (const key of TUNABLE) {
+				const vertical = key === 'judgementY' || key === 'comboY';
+				if (vertical && !pictures) continue;
+				// A stage of Malody V is in the middle and has no gaps, so the page does not offer them.
+				if ((key === 'spacing' || key === 'centre') && malody === 'V') {
+					expect(written[key]).toBeCloseTo(0);
+					continue;
+				}
+				// osu! and Malody turn these over with the notes, Quaver does not.
+				const turned = vertical && to === 'quaver' && tuning.scroll === 'up';
+				const place = turned ? 768 - tuning[key] - by[key] : tuning[key] + by[key];
+				expect(Math.abs(written[key] - place), `${keys}K ${key}`).toBeLessThan(1.7);
+			}
 		}
+	});
+
+	test('scroll direction and keys above the notes', async () => {
+		const other = ({ tuning }: SkinInfo['layouts'][number]) => ({
+			scroll: tuning.scroll === 'up' ? ('down' as const) : ('up' as const),
+			receptorsOnTop: !tuning.receptorsOnTop
+		});
+		const { skin, back, files } = await convert(({ layouts }) => ({
+			layouts: layouts.map((layout) => ({
+				keys: layout.keys,
+				tuning: { ...layout.tuning, ...other(layout) }
+			}))
+		}));
+		if (to === 'etterna') {
+			expect(files).toEqual((await unchanged()).files);
+			return;
+		}
+		for (const { keys, tuning } of back.layouts) {
+			const wanted = other(skin.layouts.find((layout) => layout.keys === keys)!);
+			expect(tuning.receptorsOnTop).toBe(wanted.receptorsOnTop);
+			// The player chooses it in Quaver, and none is known for Malody V.
+			expect(tuning.scroll).toBe(to === 'quaver' || malody === 'V' ? 'down' : wanted.scroll);
+		}
+	});
+
+	test('sizes', async () => {
+		if (to === 'etterna') return;
+		const heights = async (judgement: number, combo: number) => {
+			const [session, skin] = await (opened ??= source());
+			const made = await session.convertSkin({
+				...{ ...all(skin, to), malody, sizes: { judgement, combo } },
+				layouts: skin.layouts.filter(({ keys }) => keys === 4)
+			});
+			const again = new Session(new Converter(), new NodePainter());
+			const { skins } = await again.open([{ path: made.fileName, file: made.file }]);
+			const look = await again.look(skins[0]!.id, 4, 0);
+			return [look.judgement?.height ?? 0, look.combo?.digits[0]?.height ?? 0];
+		};
+		const [judgement, combo] = await heights(100, 100);
+		const changed = await heights(50, 150);
+		if (from === 'etterna') expect([judgement, combo, ...changed]).toEqual([0, 0, 0, 0]);
+		else {
+			expect(judgement! * combo!).toBeGreaterThan(0);
+			expect(Math.abs(changed[0]! - judgement! / 2)).toBeLessThan(1.1);
+			expect(Math.abs(changed[1]! - combo! * 1.5)).toBeLessThan(1.1);
+		}
+		await expect(heights(10, 100)).rejects.toThrow(InputError);
+	});
+
+	test('no hit sounds', async () => {
+		const { skin, files } = await convert(() => ({ hitSounds: 'none' }));
+		expect(skin.hitSounds).toBe(from !== 'etterna');
+		const names = {
+			...{ osu: 'soft-hitclap.wav', quaver: 'SFX/sound-hitclap.wav', malody: 'hit.wav' },
+			etterna: ''
+		};
+		if (to === 'etterna' || malody === 'V') expect(files).toEqual((await unchanged()).files);
+		else expect(files.get(names[to])).toMatch(/^RIFF.{4}WAVEfmt .{20}data.{4}\0+$/s);
 	});
 });
 

@@ -1,4 +1,4 @@
-import type { Colour, Tuning } from './skin/model.ts';
+import type { Colour, Sizes, SoundSet, Tuning } from './skin/model.ts';
 
 export type Game = 'osu' | 'quaver' | 'etterna' | 'malody';
 
@@ -79,6 +79,9 @@ export interface SkinInfo {
 	layouts: { keys: number; tuning: Tuning }[];
 	/** Notes have a colour for each rhythm, see RHYTHMS. */
 	byRhythm: boolean;
+	hitSounds: boolean;
+	/** Which sets of osu! they are in. */
+	soundSets: SoundSet[];
 }
 
 export interface SkinRequest {
@@ -90,6 +93,10 @@ export interface SkinRequest {
 	layouts: { keys: number; tuning: Tuning }[];
 	/** Which of RHYTHMS colours the notes of a game that has only one colour per column. */
 	rhythm: number;
+	/** Their own if this is left out. */
+	sizes?: Sizes;
+	/** Which set to take hit sounds from first, or none at all. The first of the skin if it is left out. */
+	hitSounds?: SoundSet | 'none';
 	/** For Malody only, 4.3.7 if it is left out. */
 	malody?: MalodyVersion;
 }
@@ -111,8 +118,9 @@ export interface Look {
 	tuning: Tuning;
 	width: number;
 	padding: number;
-	scroll: 'down' | 'up';
-	receptorsOnTop: boolean;
+	/** Whether pictures are turned over when notes go up. */
+	flipNotes: boolean;
+	flipTails: boolean;
 	columns: {
 		x: number;
 		width: number;
@@ -132,7 +140,13 @@ export interface Look {
 	hint: { image: Picture; height: number; y: number } | null;
 	hitLine: Colour | null;
 	light: Box | null;
-	judgement: { image: Picture; width: number; height: number } | null;
+	judgement: {
+		image: Picture;
+		width: number;
+		height: number;
+		/** Height of the largest judgement of the skin. */
+		largest: number;
+	} | null;
 	combo: {
 		overlap: number;
 		digits: { image: Picture; width: number; height: number }[];

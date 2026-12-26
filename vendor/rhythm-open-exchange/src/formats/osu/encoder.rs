@@ -54,6 +54,7 @@ pub fn to_beatmap(chart: &RoxChart) -> OsuBeatmap {
             audio_lead_in: 0,
             preview_time: ms(meta.preview_time_us),
             mode: 3,
+            sample_set: 1,
         },
         metadata: OsuMetadata {
             title: meta.title.to_string(),

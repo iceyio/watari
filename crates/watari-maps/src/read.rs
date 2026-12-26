@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::malody::read_mc;
 use crate::model::{Game, Map};
+use crate::samples;
 
 /// A chart that can not be converted, and why.
 #[derive(Debug, Clone, Serialize)]
@@ -134,6 +135,11 @@ fn read_osu(data: &[u8]) -> Result<Map, String> {
     let mut chart = osu::decoder::from_beatmap(&map);
     chart.metadata.title = map.metadata.title.as_str().into();
     chart.metadata.artist = map.metadata.artist.as_str().into();
+    // They are in `samples`.
+    chart.hitsounds.clear();
+    for note in &mut chart.notes {
+        note.hitsound_index = None;
+    }
     let shift = if (1..5).contains(&map.format_version) {
         24_000
     } else {
@@ -143,9 +149,13 @@ fn read_osu(data: &[u8]) -> Result<Map, String> {
         .hit_objects
         .iter()
         .filter(|ho| ho.hit_sound & 0b1110 != 0)
+        // osu! plays the normal one under the others, whether the map says so or not.
         .map(|ho| {
             let time = i64::from(ho.time) * 1000 + shift;
-            ((time, ho.column(chart.key_count)), ho.hit_sound & 0b1110)
+            (
+                (time, ho.column(chart.key_count)),
+                ho.hit_sound & 0b1111 | 1,
+            )
         })
         .collect();
     let original = |unicode: &Option<String>, plain: &str| {
@@ -162,6 +172,7 @@ fn read_osu(data: &[u8]) -> Result<Map, String> {
         banner: None,
         preview_us: (preview >= 0).then(|| i64::from(preview) * 1000 + shift),
         hit_sounds,
+        samples: samples::of(&map, shift, chart.key_count),
         chart,
     })
 }
@@ -178,7 +189,7 @@ fn read_qua(data: &[u8]) -> Result<Map, String> {
         .map(|ho| {
             #[allow(clippy::cast_possible_truncation)] // a float to int cast saturates
             let time = (ho.start_time * 1000.0).round() as i64;
-            ((time, ho.lane.saturating_sub(1)), ho.hit_sound.0 & 0b1110)
+            ((time, ho.lane.saturating_sub(1)), ho.hit_sound.0 & 0b1111)
         })
         .collect();
     let same = |text: &str| text.to_string();
@@ -189,6 +200,7 @@ fn read_qua(data: &[u8]) -> Result<Map, String> {
         banner: map.banner_file.as_deref().and_then(some),
         preview_us: (map.preview_time > 0).then(|| i64::from(map.preview_time) * 1000),
         hit_sounds,
+        samples: BTreeMap::new(),
         chart,
     })
 }
@@ -238,6 +250,7 @@ fn sm_map(file: &SmFile, source: &SmChart) -> Map {
         banner: some(&meta.banner),
         preview_us: (preview > 0).then_some(preview),
         hit_sounds: BTreeMap::new(),
+        samples: BTreeMap::new(),
         chart,
     }
 }

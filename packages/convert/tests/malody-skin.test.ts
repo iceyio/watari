@@ -468,13 +468,19 @@ describe('to the other games', () => {
 				await session.look(skins[0]!.id, keys, 0),
 				await again.look(opened.skins[0]!.id, keys, 0)
 			];
-			for (const key of ['hitY', 'columnWidth', 'judgementY', 'comboY'] as const)
+			for (const key of ['hitY', 'columnWidth'] as const)
 				expect(Math.abs(after.tuning[key] - before.tuning[key]), key).toBeLessThan(1.7);
+			for (const key of ['judgementY', 'comboY'] as const) {
+				// Quaver has one place for both directions, where osu! turns it over.
+				const turned = target === 'quaver' && before.tuning.scroll === 'up';
+				const place = turned ? 768 - before.tuning[key] : before.tuning[key];
+				expect(Math.abs(after.tuning[key] - place), key).toBeLessThan(1.7);
+			}
 			const [a, b] = [before.columns[0]!, after.columns[0]!];
 			expect(Math.abs(a.note.height - b.note.height)).toBeLessThan(1.7);
 			// osu! has receptors that reach down to the edge of the screen, so only their upper edge stays.
 			expect(Math.abs(upper(a.receptor) - upper(b.receptor))).toBeLessThan(1.7);
-			if (target === 'osu') expect(after.scroll).toBe(before.scroll);
+			if (target === 'osu') expect(after.tuning.scroll).toBe(before.tuning.scroll);
 		}
 	});
 
@@ -553,8 +559,9 @@ describe('from the other games', () => {
 		];
 		const measures = (look: Look) => {
 			const [column] = look.columns;
+			const { hitY, columnWidth, judgementY, comboY, spacing, centre } = look.tuning;
 			return {
-				...look.tuning,
+				...{ hitY, columnWidth, judgementY, comboY, spacing, centre },
 				width: look.width,
 				note: column!.note.height,
 				head: column!.head.height,
@@ -569,7 +576,8 @@ describe('from the other games', () => {
 		const [a, b] = [measures(before), measures(after)];
 		for (const key of Object.keys(a) as (keyof typeof a)[])
 			expect(Math.abs(a[key] - b[key]), `${key}: ${a[key]} and ${b[key]}`).toBeLessThan(1);
-		expect(after).toMatchObject({ scroll: before.scroll, receptorsOnTop: before.receptorsOnTop });
+		const { scroll, receptorsOnTop } = before.tuning;
+		expect(after.tuning).toMatchObject({ scroll, receptorsOnTop });
 	});
 
 	/** The upper and lower edge of a picture that a node names, in the archive. */

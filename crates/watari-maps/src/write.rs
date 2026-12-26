@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rox::formats::osu::encoder::{to_beatmap, write_beatmap};
 use rox::formats::qua::encoder::{to_qua, write_qua};
-use rox::formats::qua::types::QuaHitSounds;
+use rox::formats::qua::types::{QuaAudioSample, QuaHitSounds, QuaKeySound};
 use rox::formats::sm::layout::Layout;
 use rox::formats::sm::writer::{Song, Steps, write_ssc};
 use rox::model::{Hitsound, RoxChart, TimingPoint};
@@ -152,13 +152,17 @@ fn job<'a>(map: &'a Map, chart: &'a ChartRequest, name: String, request: &Reques
     meta.chartset_id = None;
     meta.difficulty_value = None;
     connect_sounds(&mut rox, &chart.sounds);
-    Job {
+    let mut job = Job {
         map,
         request: chart,
         chart: rox,
         name,
         offset_us,
+    };
+    if request.target == Game::Malody {
+        one_sample_each(&mut job);
     }
+    job
 }
 
 /// Gives keysounds the names of their files in the output and removes those without one.
@@ -182,6 +186,44 @@ fn connect_sounds(chart: &mut RoxChart, files: &BTreeMap<String, String>) {
         }
     }
     chart.hitsounds = kept;
+}
+
+/// The sounds of a note that an osu! map brings along, with the hit sound that each of them replaces.
+fn samples(job: &Job, time_us: i64, column: u8) -> Vec<(u8, Hitsound)> {
+    let found = job.map.samples.get(&(time_us - job.offset_us, column));
+    found
+        .into_iter()
+        .flatten()
+        .filter_map(|(bit, sound)| {
+            let file = job.request.sounds.get(sound.file.as_str())?.as_str().into();
+            Some((
+                *bit,
+                Hitsound {
+                    file,
+                    ..sound.clone()
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Notes of Malody have one sound.
+fn one_sample_each(job: &mut Job) {
+    let mut known = BTreeMap::new();
+    for i in 0..job.chart.notes.len() {
+        let note = &job.chart.notes[i];
+        let Some((_, sound)) = samples(job, note.time_us, note.column).into_iter().next() else {
+            continue;
+        };
+        let sounds = &mut job.chart.hitsounds;
+        let index = known
+            .entry((sound.file.clone(), sound.volume))
+            .or_insert_with(|| {
+                sounds.push(sound);
+                sounds.len() - 1
+            });
+        job.chart.notes[i].hitsound_index = u16::try_from(*index).ok();
+    }
 }
 
 /// The hit sound flags of a note in the source map.
@@ -223,8 +265,22 @@ fn write_quaver(job: &Job) -> Result<Written, String> {
         .preview_us()
         .and_then(|time| i32::try_from(time / 1000).ok())
         .unwrap_or(0);
+    let mut known = BTreeMap::new();
     for (object, note) in map.hit_objects.iter_mut().zip(&job.chart.notes) {
-        object.hit_sound = QuaHitSounds(flags(job, note.time_us, note.column));
+        let mut flags = flags(job, note.time_us, note.column);
+        for (bit, sound) in samples(job, note.time_us, note.column) {
+            // The skin would play it too. It always plays the normal one if nothing else is left.
+            flags &= !bit;
+            let files = &mut map.custom_audio_samples;
+            let sample = *known.entry(sound.file.clone()).or_insert_with(|| {
+                let path = sound.file.to_string();
+                files.push(QuaAudioSample { path });
+                files.len()
+            });
+            let volume = sound.volume.unwrap_or(100).into();
+            object.key_sounds.push(QuaKeySound { sample, volume });
+        }
+        object.hit_sound = QuaHitSounds(flags);
     }
     let text = write_qua(&map).map_err(|e| e.to_string())?;
     Ok(Written {

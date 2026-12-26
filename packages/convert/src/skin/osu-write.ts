@@ -3,14 +3,15 @@ import {
 	JUDGEMENT_NAMES,
 	LIGHTING_WIDTH,
 	OSU_EXTRAS,
-	OSU_SOUNDS,
 	OSU_UNIT,
 	SCORE_SCALE,
-	settled
+	settled,
+	soundName
 } from './osu-read.ts';
 import type { Layer } from './image.ts';
 import {
 	SCREEN_WIDTH,
+	SOUND_SETS,
 	stageWidth,
 	type Art,
 	type Colour,
@@ -58,7 +59,9 @@ export async function writeOsu(
 		'Version: latest',
 		`CursorCentre: ${skin.cursorCentred ? 1 : 0}`,
 		'CursorRotate: 0',
-		'CursorTrailRotate: 0'
+		'CursorTrailRotate: 0',
+		// Quaver does not play the normal sound under the others.
+		...(skin.game === 'quaver' ? ['LayeredHitSounds: 0'] : [])
 	];
 	out.files.set(
 		'skin.ini',
@@ -153,7 +156,7 @@ async function shared(out: Output, skin: Skin): Promise<void> {
 		for (const name of ['scorebar-ki', 'scorebar-kidanger', 'scorebar-kidanger2'])
 			await out.blank(`${name}.png`);
 	for (const [sound, { file, extension }] of skin.sounds)
-		out.files.set(`${OSU_SOUNDS[sound]}.${extension}`, file);
+		for (const set of SOUND_SETS) out.files.set(`${soundName(sound, set)}.${extension}`, file);
 	// Without these, osu! would add its own effects.
 	for (const name of ['particle50', 'particle100', 'particle300', 'comboburst-mania', 'star2'])
 		await out.blank(`${name}.png`);

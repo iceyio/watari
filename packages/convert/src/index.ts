@@ -1,4 +1,18 @@
 export { Client } from './client.ts';
 export { pictures } from './pictures.ts';
 export * from './types.ts';
-export { grow, RHYTHMS, TUNABLE, TUNING_LIMITS, type Colour, type Tuning } from './skin/model.ts';
+export {
+	grow,
+	OWN_SIZES,
+	QUAVER_JUDGEMENT,
+	RHYTHMS,
+	SCREEN_WIDTH,
+	SIZE_LIMITS,
+	spaced,
+	TUNABLE,
+	TUNING_LIMITS,
+	type Colour,
+	type Sizes,
+	type SoundSet,
+	type Tuning
+} from './skin/model.ts';

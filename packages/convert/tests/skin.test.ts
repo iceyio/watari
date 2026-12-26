@@ -403,7 +403,7 @@ describe('Quaver to osu!mania', () => {
 		expect(info.layouts[1]!.tuning.columnWidth).toBe(58);
 		expect(info.layouts[1]!.tuning.judgementY).toBe(384 + 108);
 		const look = await session.look(info.id, 7, 0);
-		expect(look.receptorsOnTop).toBe(true);
+		expect(look.tuning.receptorsOnTop).toBe(true);
 		expect(look.columns[0]!.tail).toBeNull();
 	});
 
@@ -610,7 +610,8 @@ describe('the sliders', () => {
 	it('move the hit line, the judgements and the width of the columns', async () => {
 		const [, opened] = await open(osuSkin);
 		const [four] = only(opened).layouts;
-		const tuning = { hitY: 700, judgementY: 100, columnWidth: 100, comboY: 200 };
+		const places = { hitY: 700, judgementY: 100, columnWidth: 100, comboY: 200, spacing: 8 };
+		const tuning = { ...four!.tuning, ...places, centre: 80 };
 		const layouts = [{ keys: four!.keys, tuning }];
 		const { result, out } = await convert(osuSkin, 'quaver', { layouts });
 		expect(ini(out)).not.toContain('[7K]');
@@ -623,9 +624,7 @@ describe('the sliders', () => {
 		const [session, opened] = await open(osuSkin);
 		const info = only(opened);
 		for (const columnWidth of [0, -5, NaN, 1e9]) {
-			const layouts = [
-				{ keys: 4, tuning: { hitY: 700, judgementY: 100, columnWidth, comboY: 200 } }
-			];
+			const layouts = [{ keys: 4, tuning: { ...info.layouts[0]!.tuning, columnWidth } }];
 			await expect(session.convertSkin(request(info, 'quaver', { layouts }))).rejects.toThrow(
 				'A slider has a value that is not possible.'
 			);
@@ -636,6 +635,50 @@ describe('the sliders', () => {
 		await expect(session.convertSkin(request(info, 'quaver', { layouts: [] }))).rejects.toThrow(
 			'at least one key count'
 		);
+	});
+});
+
+describe('sounds', () => {
+	const bytes = (text: string) => new TextEncoder().encode(text.padEnd(60, '.'));
+	const files = {
+		...Object.fromEntries(
+			Object.entries(osuSkin).filter(([name]) => name !== 'normal-hitnormal.wav')
+		),
+		'normal-hitnormal.ogg': bytes('normal hit'),
+		'soft-hitnormal.wav': bytes('soft hit'),
+		'soft-hitclap.mp3': bytes('soft clap'),
+		// Skins mute a sound with an empty file.
+		'drum-hitfinish.wav': new Uint8Array(),
+		'combobreak.mp3': bytes('miss')
+	};
+	const say = (out: Map<string, Uint8Array>, path: string) =>
+		new TextDecoder().decode(out.get(path)).replace(/\.+$/, '');
+
+	it('reach Quaver whatever their extension and set', async () => {
+		const { info, out } = await convert(files, 'quaver', {});
+		expect(info).toMatchObject({ hitSounds: true, soundSets: ['normal', 'soft', 'drum'] });
+		expect(say(out, 'SFX/sound-hit.wav')).toBe('normal hit');
+		expect(say(out, 'SFX/sound-hitclap.wav')).toBe('soft clap');
+		expect(say(out, 'SFX/sound-combobreak.wav')).toBe('miss');
+		expect(out.has('SFX/sound-hitwhistle.wav')).toBe(false);
+		// Quaver would play its own sound in place of an empty file.
+		expect(out.get('SFX/sound-hitfinish.wav')!.length).toBe(926);
+	});
+
+	it('come from the chosen set, or from none', async () => {
+		const soft = await convert(files, 'quaver', { hitSounds: 'soft' });
+		expect(say(soft.out, 'SFX/sound-hit.wav')).toBe('soft hit');
+		expect(say(soft.out, 'SFX/sound-hitclap.wav')).toBe('soft clap');
+		const none = await convert(files, 'malody', { hitSounds: 'none' });
+		expect(none.out.get('hit.wav')!.length).toBe(926);
+		expect(say(none.out, 'miss.mp3')).toBe('miss');
+	});
+
+	it('go into all sets of osu!, which plays the normal one alone as Quaver does', async () => {
+		const { out } = await convert(quaverSkin, 'osu');
+		for (const set of ['normal', 'soft', 'drum'])
+			expect(out.has(`${set}-hitnormal.wav`), set).toBe(true);
+		expect(ini(out)).toContain('LayeredHitSounds: 0');
 	});
 });
 

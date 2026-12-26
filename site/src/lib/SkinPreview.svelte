@@ -1,16 +1,25 @@
 <script lang="ts">
-	import { grow, type Colour, type Look, type Tuning } from '@watari/convert';
+	import {
+		grow,
+		SCREEN_WIDTH,
+		spaced,
+		type Colour,
+		type Look,
+		type Sizes,
+		type Tuning
+	} from '@watari/convert';
 	import { onMount, untrack } from 'svelte';
 	import PlayButton from './PlayButton.svelte';
 
 	interface Props {
 		look: Look;
 		tuning: Tuning;
+		sizes: Sizes;
 		/** Hold still: in WebKit, drawing here slows the canvas of the worker many times over. */
 		paused: boolean;
 	}
 
-	let { look, tuning, paused }: Props = $props();
+	let { look, tuning, sizes, paused }: Props = $props();
 
 	/** Height of the screen in the units of the skin. */
 	const SCREEN = 768;
@@ -67,7 +76,8 @@
 	});
 
 	function draw(context: CanvasRenderingContext2D, w: number, h: number) {
-		const { hitY, judgementY, comboY } = tuning;
+		const { hitY, judgementY, comboY, spacing, centre } = tuning;
+		const up = tuning.scroll === 'up';
 		const factor = tuning.columnWidth / look.tuning.columnWidth;
 		const moved = hitY - look.tuning.hitY;
 		// Gaps keep their width, columns do not.
@@ -76,7 +86,8 @@
 			const next = look.columns[i + 1];
 			const left = x;
 			const own = column.width * factor;
-			x += own + (next ? next.x - column.x - column.width : 0);
+			const gap = next ? next.x - column.x - column.width : 0;
+			x += own + (next ? spaced(gap, look.tuning.spacing, spacing) : 0);
 			const place = (box: typeof column.receptor) => grow(box, look.tuning.hitY, factor);
 			return {
 				...column,
@@ -91,12 +102,27 @@
 		const beside = Math.max(look.left?.width ?? 0, look.right?.width ?? 0, 8);
 		const wide = stage + 2 * (padding + Math.min(beside, 120));
 		// The whole height of the screen, unless the stage is too wide for that.
-		const scale = Math.min(h / SCREEN, w / wide);
+		// The whole width too while the stage is moved, since its place is not to be seen otherwise.
+		const whole = centre !== look.tuning.centre;
+		const scale = Math.min(h / SCREEN, w / (whole ? SCREEN_WIDTH : wide));
+		const middle = w / 2 + (whole ? centre * scale : 0);
 		context.setTransform(1, 0, 0, 1, 0, 0);
 		context.clearRect(0, 0, w, h);
-		context.setTransform(scale, 0, 0, scale, (w - stage * scale) / 2, (h - SCREEN * scale) / 2);
+		context.setTransform(
+			scale,
+			0,
+			0,
+			scale,
+			middle - (stage * scale) / 2,
+			(h - SCREEN * scale) / 2
+		);
 		context.beginPath();
-		context.rect(-w, 0, stage + 2 * w, SCREEN);
+		if (whole) {
+			context.rect(stage / 2 - centre - SCREEN_WIDTH / 2, 0, SCREEN_WIDTH, SCREEN);
+			context.strokeStyle = 'rgb(255 255 255 / 0.4)';
+			context.lineWidth = 2 / scale;
+			context.stroke();
+		} else context.rect(-w, 0, stage + 2 * w, SCREEN);
 		context.save();
 		context.clip();
 
@@ -105,9 +131,20 @@
 			left: number,
 			top: number,
 			width: number,
-			height: number
+			height: number,
+			turned = false
 		) => {
-			if (image && width > 0 && height > 0) context.drawImage(image, left, top, width, height);
+			if (!image || width <= 0 || height <= 0) return;
+			const y = up ? SCREEN - top - height : top;
+			if (!up || !turned) {
+				context.drawImage(image, left, y, width, height);
+				return;
+			}
+			context.save();
+			context.translate(left, y + height);
+			context.scale(1, -1);
+			context.drawImage(image, 0, 0, width, height);
+			context.restore();
 		};
 
 		if (look.backdrop) {
@@ -145,24 +182,24 @@
 				if (pressed[i] && light) {
 					context.globalAlpha = light[3] / 255;
 					const { image, height, bottom } = look.light;
-					picture(image, left, bottom + moved - height, own, height);
+					picture(image, left, bottom + moved - height, own, height, true);
 					context.globalAlpha = 1;
 				}
 
 		const receptors = () => {
 			for (const [i, { receptor, pressed: down, left, own }] of columns.entries()) {
 				const { image, height, bottom } = pressed[i] ? down : receptor;
-				picture(image, left, bottom - height, own, height);
+				picture(image, left, bottom - height, own, height, true);
 			}
 		};
-		if (!look.receptorsOnTop) receptors();
+		if (!tuning.receptorsOnTop) receptors();
 		if (look.hint) {
 			const { image, height, y } = look.hint;
-			picture(image, -padding, hitY + y - height / 2, stage + 2 * padding, height);
+			picture(image, -padding, hitY + y - height / 2, stage + 2 * padding, height, true);
 		}
 		if (look.hitLine) {
 			context.fillStyle = css(look.hitLine);
-			context.fillRect(0, hitY - 0.5, stage, 1);
+			context.fillRect(0, (up ? SCREEN - hitY : hitY) - 0.5, stage, 1);
 		}
 
 		for (const { at, column: i, length } of notes) {
@@ -178,15 +215,17 @@
 				const { tail } = column;
 				const last = hitY - (end - now) * SPEED;
 				const tall = (tail?.height ?? 0) * factor;
-				picture(column.body, left, last - tall / 2, own, y - height / 2 - (last - tall / 2));
-				if (tail) picture(tail.image, left, last - tall, own, tall);
+				const top = last - tall / 2;
+				picture(column.body, left, top, own, y - height / 2 - top, look.flipNotes);
+				if (tail) picture(tail.image, left, last - tall, own, tall, look.flipTails);
 			}
-			picture(note.image, left, y - height, own, height);
+			picture(note.image, left, y - height, own, height, look.flipNotes);
 		}
-		if (look.receptorsOnTop) receptors();
+		if (tuning.receptorsOnTop) receptors();
 
 		const { judgement, combo } = look;
-		const mark = (text: string, y: number) => {
+		const mark = (text: string, from: number) => {
+			const y = up ? SCREEN - from : from;
 			context.font = '600 34px sans-serif';
 			context.textAlign = 'center';
 			context.textBaseline = 'middle';
@@ -199,22 +238,21 @@
 		if (!combo) mark('Combo', comboY);
 		if (!judgement) mark('Judgement', judgementY);
 		if (combo) {
-			let total = combo.digits.reduce((sum, digit) => sum + digit.width - combo.overlap, 0);
-			total += combo.overlap;
+			const size = sizes.combo / 100;
+			const overlap = combo.overlap * size;
+			let total = combo.digits.reduce((sum, digit) => sum + digit.width * size - overlap, 0);
+			total += overlap;
 			let at = (stage - total) / 2;
 			for (const { image, width, height } of combo.digits) {
-				picture(image, at, comboY - height / 2, width, height);
-				at += width - combo.overlap;
+				picture(image, at, comboY - (height * size) / 2, width * size, height * size);
+				at += width * size - overlap;
 			}
 		}
-		if (judgement)
-			picture(
-				judgement.image,
-				(stage - judgement.width) / 2,
-				judgementY - judgement.height / 2,
-				judgement.width,
-				judgement.height
-			);
+		if (judgement) {
+			const size = sizes.judgement / 100;
+			const [width, height] = [judgement.width * size, judgement.height * size];
+			picture(judgement.image, (stage - width) / 2, judgementY - height / 2, width, height);
+		}
 		context.restore();
 	}
 </script>

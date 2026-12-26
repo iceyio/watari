@@ -1041,8 +1041,17 @@ describe('writing', () => {
 
 	const measures = (look: Look) => {
 		const [column] = look.columns;
+		// The stage has no gaps and is in the middle, and notes fall down.
+		const { hitY, columnWidth, judgementY, comboY } = look.tuning;
 		return {
-			...{ ...look.tuning, width: look.width, digit: look.combo!.digits[0]!.height },
+			...{
+				hitY,
+				columnWidth,
+				judgementY,
+				comboY,
+				width: look.width,
+				digit: look.combo!.digits[0]!.height
+			},
 			...{ note: column!.note.height, head: column!.head.height, tail: column!.tail!.height },
 			...{ key: column!.receptor.height, keyBottom: column!.receptor.bottom },
 			...{ down: column!.pressed.height, downBottom: column!.pressed.bottom },

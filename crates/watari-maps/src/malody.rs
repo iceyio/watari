@@ -146,6 +146,7 @@ pub(crate) fn read_mc(data: &[u8]) -> Result<Map, String> {
         banner: None,
         preview_us: meta.preview.and_then(us).filter(|time| *time > 0),
         hit_sounds: BTreeMap::new(),
+        samples: BTreeMap::new(),
         chart,
     })
 }

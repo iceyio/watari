@@ -74,6 +74,103 @@ fn hit_sounds_cross_between_osu_and_quaver() {
     assert_eq!(quaver.hit_sounds.len(), 18);
     let (osu, _) = convert(&quaver, Game::Osu);
     assert_eq!(osu.hit_sounds, map.hit_sounds);
+    // osu! plays the normal one under a whistle, Quaver only if the map says so.
+    assert!(quaver.hit_sounds.values().all(|flags| *flags == 0b0011));
+}
+
+/// Two notes with a clap and one with a finish. Volumes and sets are those of the green line after 1 s.
+const SAMPLES: &str = "osu file format v14\n\n[General]\nMode: 3\nSampleSet: Drum\n\n[Metadata]\nTitle:a\nVersion:b\n\n[Difficulty]\nCircleSize:4\n\n[TimingPoints]\n0,500,4,0,1,40,1,0\n1005,-100,4,2,2,70,0,0\n\n[HitObjects]\n64,192,500,1,8,0:0:0:0:\n64,192,1000,1,8,0:3:0:0:\n64,192,1500,128,4,2000:1:0:3:55:own.ogg\n64,192,2500,1,0,0:0:0:0:\n";
+
+fn sampled(target: Game, files: &[&str]) -> String {
+    let maps = [one("x.osu", SAMPLES)];
+    let mut request = request(target, &maps);
+    request.charts[0].sounds = files
+        .iter()
+        .map(|file| ((*file).to_string(), format!("new-{file}")))
+        .collect();
+    write(&maps, &request).unwrap().files[0].text.clone()
+}
+
+#[test]
+fn an_osu_map_names_the_files_of_its_hit_sounds() {
+    assert_eq!(
+        one("x.osu", SAMPLES).summary().sounds,
+        [
+            "drum-hitclap.wav",
+            "drum-hitclap2.wav",
+            "drum-hitnormal.wav",
+            "normal-hitfinish3.wav",
+            "own.ogg",
+            "soft-hitnormal2.wav",
+        ]
+    );
+}
+
+#[test]
+fn custom_hit_sounds_become_keysounds_in_quaver() {
+    let text = sampled(
+        Game::Quaver,
+        &["drum-hitclap2.wav", "soft-hitnormal2.wav", "own.ogg"],
+    );
+    let map = rox::formats::qua::parser::parse(text.as_bytes()).unwrap();
+    let files: Vec<_> = map.custom_audio_samples.iter().map(|s| &*s.path).collect();
+    assert_eq!(
+        files,
+        [
+            "new-drum-hitclap2.wav",
+            "new-soft-hitnormal2.wav",
+            "new-own.ogg"
+        ]
+    );
+    let notes: Vec<_> = map
+        .hit_objects
+        .iter()
+        .map(|note| {
+            let sounds: Vec<_> = note
+                .key_sounds
+                .iter()
+                .map(|s| (s.sample, s.volume))
+                .collect();
+            (note.hit_sound.0, sounds)
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            // The files are missing, so the skin plays both.
+            (0b1001, vec![]),
+            (0, vec![(1, 70), (2, 70)]),
+            // Its file stands for the normal one, and the finish is the skin's.
+            (0b0100, vec![(3, 55)]),
+            (0, vec![(2, 70)]),
+        ]
+    );
+}
+
+#[test]
+fn malody_gets_one_custom_hit_sound_per_note() {
+    let text = sampled(
+        Game::Malody,
+        &["drum-hitclap2.wav", "soft-hitnormal2.wav", "own.ogg"],
+    );
+    let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let sounds: Vec<_> = (0..4)
+        .map(|i| {
+            (
+                file["note"][i]["sound"].as_str(),
+                file["note"][i]["vol"].as_u64(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sounds,
+        [
+            (None, None),
+            (Some("new-drum-hitclap2.wav"), Some(70)),
+            (Some("new-own.ogg"), Some(55)),
+            (Some("new-soft-hitnormal2.wav"), Some(70)),
+        ]
+    );
 }
 
 #[test]

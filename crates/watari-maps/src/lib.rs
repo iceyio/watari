@@ -4,6 +4,7 @@
 mod malody;
 mod model;
 mod read;
+mod samples;
 mod write;
 
 pub use model::{Game, Map, Summary};

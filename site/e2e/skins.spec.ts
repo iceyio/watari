@@ -2,11 +2,13 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { BlobReader, BlobWriter, ZipReader } from '@zip.js/zip.js';
 import { zip, type Files } from '../../packages/convert/tests/zip.ts';
+import { png } from '../../packages/convert/tests/raster.ts';
 import {
 	malodySkin,
 	malodyVSkin,
 	osuSkin,
-	quaverSkin
+	quaverSkin,
+	RED
 } from '../../packages/convert/tests/skins.ts';
 
 async function choose(page: Page, name: string, files: Files | Blob) {
@@ -388,6 +390,75 @@ test('the sliders change the picture and the result, and go back', async ({ page
 	await page.getByRole('button', { name: 'Reset' }).click();
 	await expect.poll(picture).toBe(drawn);
 	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
+});
+
+test('direction, keys, sizes, stage and sounds change the result', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/');
+	await choose(page, 'sample.qs', quaverSkin);
+	await page.getByRole('radio', { name: /osu!mania/ }).check();
+	const canvas = page.locator('canvas');
+	const picture = () => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
+	let drawn = await picture();
+	const malodyV = async () => {
+		await page.getByRole('radio', { name: /Malody/ }).check();
+		await page.getByRole('radio', { name: /^V / }).check();
+	};
+	const changes = async (change: Promise<unknown>) => {
+		await change;
+		await expect.poll(picture).not.toBe(drawn);
+		drawn = await picture();
+	};
+	await changes(page.getByRole('combobox', { name: 'Scroll direction' }).selectOption('Up'));
+	const keys = page.getByRole('combobox', { name: 'Keys' });
+	const other = (await keys.inputValue()) === 'true' ? 'Below notes' : 'Above notes';
+	await keys.selectOption(other);
+	await changes(page.getByRole('slider', { name: 'Combo size' }).fill('150'));
+	await changes(page.getByRole('slider', { name: 'Column spacing' }).fill('16'));
+	await malodyV();
+	await expect.poll(picture).not.toBe(drawn);
+	const middle = await picture();
+	await page.getByRole('radio', { name: /osu!mania/ }).check();
+	await expect.poll(picture).toBe(drawn);
+	await changes(page.getByRole('slider', { name: 'Stage position' }).fill('-200'));
+	await page.getByRole('combobox', { name: 'Hit sounds' }).selectOption('None');
+	for (const name of [/^5K/, /^7K/]) await page.getByRole('checkbox', { name }).uncheck();
+	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
+	const { files } = await download(page);
+	const four = (await files.get('skin.ini')!.text()).split('Keys: 4')[1]!.split('[Mania]')[0]!;
+	expect(four).toContain('UpsideDown: 1');
+	expect(four).toContain(`KeysUnderNotes: ${other === 'Below notes' ? 1 : 0}`);
+	expect(four).toContain('ColumnSpacing: 10,10,10');
+	expect(files.get('soft-hitnormal.wav')!.size).toBe(926);
+
+	// The player chooses the direction in Quaver, and Malody V has neither gaps nor another place.
+	await malodyV();
+	await expect.poll(picture).toBe(middle);
+	await expect(page.getByRole('slider', { name: 'Combo size' })).toHaveValue('150');
+	for (const name of ['Column spacing', 'Stage position'])
+		await expect(page.getByRole('slider', { name })).toHaveCount(0);
+	for (const name of ['Scroll direction', 'Hit sounds'])
+		await expect(page.getByRole('combobox', { name })).toHaveCount(0);
+});
+
+test('the preview stops where judgements in Quaver stop growing', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/');
+	// All of them have one size, so the largest is what counts, not the one in the preview.
+	const large = png(200, 300, RED);
+	await choose(page, 'sample.osk', { ...osuSkin, 'mania-hit300.png': large });
+	const canvas = page.locator('canvas');
+	const picture = () => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
+	const size = page.getByRole('slider', { name: 'Judgement size' });
+	await page.getByRole('radio', { name: /Quaver/ }).check();
+	await size.fill('190');
+	await expect(page.getByText('190%')).toBeVisible();
+	const largest = await picture();
+	await size.fill('200');
+	await expect(page.getByText('200%')).toBeVisible();
+	expect(await picture()).toBe(largest);
+	await page.getByRole('radio', { name: /Malody/ }).check();
+	await expect.poll(picture).not.toBe(largest);
 });
 
 test('for Etterna only 4K and 7K can be chosen, and there are no sliders', async ({ page }) => {

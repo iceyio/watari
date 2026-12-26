@@ -44,6 +44,13 @@
 		of the music can be missing. Etterna gets only the song.
 	</p>
 
+	<h2>Are custom hit sounds of a map converted?</h2>
+	<p>
+		Those of osu!mania maps, such as soft-hitclap2.wav, become keysounds in Quaver and Malody.
+		Quaver also plays the hit sound of your skin with them, and keysounds have to be on in its
+		options. Malody has one sound per note. Etterna has no hit sounds.
+	</p>
+
 	<h2>Do the notes stay in time?</h2>
 	<p>
 		Between osu!mania and Quaver, to the millisecond. In Etterna, notes on snaps up to 1/16 are
@@ -102,6 +109,12 @@
 		Move “Hit position” and convert again. The positions count from the top of a screen that is 768
 		high, and Watari turns them into the numbers of the game. “Reset” goes back to those of the
 		skin.
+	</p>
+
+	<h2>Notes still go down in osu!lazer</h2>
+	<p>
+		Lazer ignores the scroll direction and the stage position of a skin, and osu!stable uses them.
+		In lazer, set the direction in the osu!mania settings.
 	</p>
 
 	<h2>A noteskin is refused, or parts are missing</h2>

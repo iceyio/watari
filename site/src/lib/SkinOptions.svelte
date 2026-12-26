@@ -1,10 +1,12 @@
 <script lang="ts">
 	import {
 		Cancelled,
+		OWN_SIZES,
+		QUAVER_JUDGEMENT,
 		pictures,
 		RHYTHMS,
+		SIZE_LIMITS,
 		skinKeys,
-		TUNABLE,
 		TUNING_LIMITS,
 		type Client,
 		type Game,
@@ -15,7 +17,7 @@
 	import { onDestroy } from 'svelte';
 	import MalodyOption from './MalodyOption.svelte';
 	import SkinPreview from './SkinPreview.svelte';
-	import type { SkinEdit } from './edits.svelte.ts';
+	import { sameTuning, type SkinEdit } from './edits.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
@@ -74,22 +76,51 @@
 	const oneColour = $derived(target === 'osu' || target === 'malody');
 	const rhythm = $derived(oneColour ? edit.rhythm : 0);
 	const own = $derived(skin.layouts.find(({ keys }) => keys === shown?.keys)?.tuning);
-	const changed = $derived(own && shown && TUNABLE.some((key) => own[key] !== shown.tuning[key]));
+	const changed = $derived(own && shown && !sameTuning(own, shown.tuning));
 
+	/** In Malody V notes fall down, and the stage is in the middle and has no gaps. */
+	const flat = $derived(target === 'malody' && malody === 'V');
+	/** In Quaver the player chooses the direction. */
+	const directed = $derived(target === 'osu' || (target === 'malody' && !flat));
+	const audible = $derived(target !== 'etterna' && !flat);
+	const seen = $derived.by(() => {
+		if (!own || !shown || !tunable) return own;
+		if (!flat) return shown.tuning;
+		return { ...shown.tuning, scroll: 'down' as const, spacing: 0, centre: own.centre };
+	});
+
+	const seenSizes = $derived.by(() => {
+		if (!tunable) return OWN_SIZES;
+		if (target !== 'quaver' || !look?.judgement) return edit.sizes;
+		const most = (QUAVER_JUDGEMENT / look.judgement.largest) * 100;
+		return { ...edit.sizes, judgement: Math.min(edit.sizes.judgement, most) };
+	});
+
+	const SETS = { normal: 'Normal', soft: 'Soft', drum: 'Drum' };
 	const all = [
 		{ key: 'hitY', label: 'Hit position' },
 		{ key: 'columnWidth', label: 'Column width' },
 		{ key: 'judgementY', label: 'Judgement position' },
-		{ key: 'comboY', label: 'Combo position' }
+		{ key: 'comboY', label: 'Combo position' },
+		{ key: 'spacing', label: 'Column spacing' },
+		{ key: 'centre', label: 'Stage position' }
 	] as const;
 	/** A skin for Malody places judgements and combo only if it has pictures of them. The others show their own. */
 	const sliders = $derived(
-		all.filter(
-			({ key }) =>
-				target !== 'malody' ||
-				!look ||
-				(key === 'judgementY' ? look.judgement : key === 'comboY' ? look.combo : true)
-		)
+		all.filter(({ key }) => {
+			if (key === 'spacing') return !flat && shown && shown.keys > 1;
+			if (key === 'centre') return !flat;
+			if (target !== 'malody' || !look) return true;
+			return key === 'judgementY' ? look.judgement : key === 'comboY' ? look.combo : true;
+		})
+	);
+	const sizes = $derived(
+		(
+			[
+				{ key: 'judgement', label: 'Judgement size' },
+				{ key: 'combo', label: 'Combo size' }
+			] as const
+		).filter(({ key }) => look?.[key])
 	);
 
 	$effect(() => {
@@ -120,6 +151,31 @@
 		};
 	});
 </script>
+
+{#snippet slider(
+	{ key, label }: { key: string; label: string },
+	[min, max, step]: readonly [number, number, number | 'any'],
+	text: string,
+	get: () => number,
+	set: (value: number) => void
+)}
+	{const name = $derived(`${id}-${key}`)}
+	<div class="grid grid-cols-[minmax(0,1fr)_auto]">
+		<label class="font-bold" for={name}>{label}</label>
+		<output class="tabular-nums" for={name}>{text}</output>
+		<input
+			class="col-span-full w-full min-w-0"
+			id={name}
+			type="range"
+			{min}
+			{max}
+			{step}
+			style:--fill={(get() - min) / (max - min)}
+			bind:value={get, set}
+			aria-valuetext={text}
+		/>
+	</div>
+{/snippet}
 
 <div class="sheet">
 	{#if target === 'malody' && !several}
@@ -167,7 +223,8 @@
 				{#if look && look.keys === shown.keys}
 					<SkinPreview
 						{look}
-						tuning={tunable ? shown.tuning : own}
+						tuning={seen ?? own}
+						sizes={seenSizes}
 						paused={converting || reading}
 					/>
 				{:else}
@@ -178,39 +235,65 @@
 			</section>
 
 			{#if tunable}
-				<fieldset class="grid gap-3" oninput={onchange}>
-					<legend class="mb-0">Positions in {shown.keys}K</legend>
-					{#each sliders as { key, label } (key)}
-						{const min = $derived(Math.min(TUNING_LIMITS[key][0], Math.floor(own[key])))}
-						{const max = $derived(Math.max(TUNING_LIMITS[key][1], Math.ceil(own[key])))}
-						<div class="grid grid-cols-[minmax(0,1fr)_auto]">
-							<label class="font-bold" for="{id}-{key}">{label}</label>
-							<output class="tabular-nums" for="{id}-{key}">{Math.round(shown.tuning[key])}</output>
-							<input
-								class="col-span-full w-full min-w-0"
-								id="{id}-{key}"
-								type="range"
-								{min}
-								{max}
-								style:--fill={(shown.tuning[key] - min) / (max - min)}
-								step="any"
-								bind:value={shown.tuning[key]}
-								aria-valuetext={String(Math.round(shown.tuning[key]))}
-							/>
+				<div class="grid gap-6">
+					<fieldset class="grid gap-3" oninput={onchange}>
+						<legend class="mb-0">Layout in {shown.keys}K</legend>
+						<div class="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-3">
+							{#if directed}
+								<label class="field">
+									Scroll direction
+									<select bind:value={shown.tuning.scroll}>
+										<option value="down">Down</option>
+										<option value="up">Up</option>
+									</select>
+								</label>
+							{/if}
+							<label class="field">
+								Keys
+								<select bind:value={shown.tuning.receptorsOnTop}>
+									<option value={true}>Above notes</option>
+									<option value={false}>Below notes</option>
+								</select>
+							</label>
 						</div>
-					{/each}
-					<button
-						type="button"
-						class="btn justify-self-start"
-						disabled={!changed}
-						onclick={() => {
-							Object.assign(shown.tuning, own);
-							onchange();
-						}}
-					>
-						Reset
-					</button>
-				</fieldset>
+						{#each sliders as { key, label } (key)}
+							{const min = $derived(Math.min(TUNING_LIMITS[key][0], Math.floor(own[key])))}
+							{const max = $derived(Math.max(TUNING_LIMITS[key][1], Math.ceil(own[key])))}
+							{@render slider(
+								{ key, label },
+								[min, max, 'any'],
+								String(Math.round(shown.tuning[key])),
+								() => shown.tuning[key],
+								(value) => (shown.tuning[key] = value)
+							)}
+						{/each}
+						<button
+							type="button"
+							class="btn justify-self-start"
+							disabled={!changed}
+							onclick={() => {
+								Object.assign(shown.tuning, own);
+								onchange();
+							}}
+						>
+							Reset
+						</button>
+					</fieldset>
+					{#if sizes.length > 0}
+						<fieldset class="grid gap-3" oninput={onchange}>
+							<legend class="mb-0">All key counts</legend>
+							{#each sizes as { key, label } (key)}
+								{@render slider(
+									{ key, label },
+									[...SIZE_LIMITS, 5],
+									`${edit.sizes[key]}%`,
+									() => edit.sizes[key],
+									(value) => (edit.sizes[key] = value)
+								)}
+							{/each}
+						</fieldset>
+					{/if}
+				</div>
 			{/if}
 		</div>
 	{/if}
@@ -226,6 +309,21 @@
 					{#each RHYTHMS as rhythm, index (rhythm)}
 						<option value={index}>{rhythm} notes</option>
 					{/each}
+				</select>
+			</label>
+		{/if}
+		{#if skin.hitSounds && audible}
+			<label class="field">
+				Hit sounds
+				<select bind:value={edit.hitSounds}>
+					{#if skin.soundSets.length > 1}
+						{#each skin.soundSets as set, index (set)}
+							<option value={index === 0 ? '' : set}>{SETS[set]}</option>
+						{/each}
+					{:else}
+						<option value="">From the skin</option>
+					{/if}
+					<option value="none">None</option>
 				</select>
 			</label>
 		{/if}

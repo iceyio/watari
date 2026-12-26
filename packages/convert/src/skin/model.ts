@@ -164,7 +164,12 @@ export type Extra =
 	| 'grade-c'
 	| 'grade-d';
 
-export type Sound = 'hit' | 'clap' | 'whistle' | 'finish' | 'miss';
+export const HIT_SOUNDS = ['hit', 'clap', 'whistle', 'finish'] as const;
+export type Sound = (typeof HIT_SOUNDS)[number] | 'miss';
+export type Sounds = Map<Sound, { file: Blob; extension: string }>;
+/** osu! has three of each hit sound, and the map says which one a note takes. */
+export const SOUND_SETS = ['normal', 'soft', 'drum'] as const;
+export type SoundSet = (typeof SOUND_SETS)[number];
 
 /**
  * Judgements, digits and extras belong to the whole skin. In Etterna they are part of a theme
@@ -179,7 +184,9 @@ export interface Skin {
 	combo: Digits | null;
 	score: Digits | null;
 	extras: Map<Extra, Art>;
-	sounds: Map<Sound, { file: Blob; extension: string }>;
+	sounds: Sounds;
+	/** The hit sounds of osu! by set, for those that the skin has. `sounds` is a choice from them. */
+	soundSets?: Map<SoundSet, Sounds>;
 	cursorCentred: boolean;
 }
 
@@ -202,31 +209,94 @@ export function columnEdges({ columns }: Layout): number[] {
 
 export const top = ({ height, bottom }: Placed): number => bottom - height;
 
-/** What the sliders change, per key count. */
+/** What can be changed per key count. */
 export interface Tuning {
 	hitY: number;
 	/** Mean width of the columns. */
 	columnWidth: number;
 	judgementY: number;
 	comboY: number;
+	/** Mean space between the columns. */
+	spacing: number;
+	/** Middle of the stage, from the middle of the screen. */
+	centre: number;
+	scroll: Layout['scroll'];
+	receptorsOnTop: boolean;
 }
 
-/** The hit positions osu! accepts, and what is sensible for the other two. */
+/** The hit positions osu! accepts, and what is sensible for the others. */
 export const TUNING_LIMITS = {
 	hitY: [384, 768],
 	columnWidth: [24, 160],
 	judgementY: [0, 768],
-	comboY: [0, 768]
+	comboY: [0, 768],
+	spacing: [0, 40],
+	centre: [-480, 480]
 } as const;
-export const TUNABLE = ['hitY', 'columnWidth', 'judgementY', 'comboY'] as const;
+/** The sliders among them. */
+export const TUNABLE = [
+	'hitY',
+	'columnWidth',
+	'judgementY',
+	'comboY',
+	'spacing',
+	'centre'
+] as const;
+
+/** Sizes of the judgements and the combo in percent of their own, for all key counts. */
+export interface Sizes {
+	judgement: number;
+	combo: number;
+}
+export const OWN_SIZES: Sizes = { judgement: 100, combo: 100 };
+export const SIZE_LIMITS = [50, 200] as const;
+/** Height of the largest judgement that Quaver draws. */
+export const QUAVER_JUDGEMENT = 255;
+
+export function resized(skin: Skin, sizes: Sizes): Skin {
+	const [judgement, combo] = [sizes.judgement / 100, sizes.combo / 100];
+	return {
+		...skin,
+		judgements: new Map(
+			[...skin.judgements].map(([rank, { strip, height }]) => [
+				rank,
+				{ strip, height: height * judgement }
+			])
+		),
+		combo: skin.combo && {
+			overlap: skin.combo.overlap * combo,
+			glyphs: new Map(
+				[...skin.combo.glyphs].map(([glyph, { art, height }]) => [
+					glyph,
+					{ art, height: height * combo }
+				])
+			)
+		}
+	};
+}
 
 export function meanWidth({ columns }: Layout): number {
 	return columns.reduce((sum, { width }) => sum + width, 0) / columns.length;
 }
 
+/** The space after the last column does not count. */
+function meanGap({ columns }: Layout): number {
+	const gaps = columns.slice(0, -1).map(({ gap }) => gap);
+	return gaps.reduce((a, b) => a + b, 0) / Math.max(1, gaps.length);
+}
+
 export function tuningOf(layout: Layout): Tuning {
-	const { hitY, judgementY, comboY } = layout;
-	return { hitY, columnWidth: meanWidth(layout), judgementY, comboY };
+	const { hitY, judgementY, comboY, centre, scroll, receptorsOnTop } = layout;
+	return {
+		...{ hitY, columnWidth: meanWidth(layout), judgementY, comboY },
+		...{ spacing: meanGap(layout), centre, scroll, receptorsOnTop }
+	};
+}
+
+/** Gaps of different widths keep their proportions, so that columns side by side stay so. */
+export function spaced(gap: number, mean: number, spacing: number): number {
+	if (spacing === mean) return gap;
+	return mean > 0 ? (gap * spacing) / mean : spacing;
 }
 
 /** Wider columns get larger receptors, which grow from the hit line so that they stay on it. */
@@ -238,17 +308,18 @@ export function grow<Box extends { height: number; bottom: number }>(
 	return { ...box, height: box.height * factor, bottom: hitY + (box.bottom - hitY) * factor };
 }
 
-export function tune(layout: Layout, { hitY, columnWidth, judgementY, comboY }: Tuning): Layout {
+export function tune(layout: Layout, tuning: Tuning): Layout {
+	const { hitY, columnWidth, judgementY, comboY, spacing, centre, scroll, receptorsOnTop } = tuning;
 	const factor = columnWidth / meanWidth(layout);
+	const gap = meanGap(layout);
 	return {
 		...layout,
-		hitY,
-		judgementY,
-		comboY,
+		...{ hitY, judgementY, comboY, centre, scroll, receptorsOnTop },
 		noteBase: layout.noteBase * factor,
 		light: layout.light && { ...layout.light, bottom: layout.light.bottom + hitY - layout.hitY },
-		columns: layout.columns.map((column) => ({
+		columns: layout.columns.map((column, i) => ({
 			...column,
+			gap: i < layout.columns.length - 1 ? spaced(column.gap, gap, spacing) : column.gap,
 			width: column.width * factor,
 			tapScale: column.tapScale * factor,
 			holdScale: column.holdScale * factor,

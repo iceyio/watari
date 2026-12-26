@@ -23,6 +23,8 @@ pub struct OsuGeneral {
     pub audio_lead_in: i32,
     pub preview_time: i32,
     pub mode: u8,
+    /// For timing points without one: 1 normal, 2 soft, 3 drum, 0 if the map does not say.
+    pub sample_set: u8,
 }
 
 /// `[Metadata]` section.

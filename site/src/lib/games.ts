@@ -106,12 +106,13 @@ export const pairs: Pair[] = [
 		kept: [
 			both,
 			'Every note and hold, to the millisecond.',
-			'Scroll velocity, hit sounds and keysounds.'
+			'Scroll velocity, keysounds and hit sounds, also those that the map brings along as files.'
 		],
 		lost: [
 			'Storyboards, videos, breaks and kiai time.',
 			'OD and HP. Quaver sets judgement for the player, not for the map.',
-			'The title in its original script. Quaver has one title, and the romanised one is used.'
+			'The title in its original script. Quaver has one title, and the romanised one is used.',
+			'Custom hit sounds on their own. Quaver always plays one of your skin with them.'
 		]
 	},
 	{
@@ -301,11 +302,11 @@ export const pairs: Pair[] = [
 		kept: [
 			'The whole set in one .mcz file, with audio, background, preview point and both titles.',
 			'Every note and hold, placed on the beats that Malody counts in.',
-			'BPM changes, green lines as scroll effects, time signatures and keysounds.'
+			'BPM changes, green lines as scroll effects, time signatures, keysounds and hit sounds that the map brings along as files.'
 		],
 		lost: [
 			'The exact millisecond. Notes next to a common snap go onto it, which moves them by about 1 ms, and by 2.5 ms at most.',
-			'Whistles, finishes and claps. Malody only plays sounds from files.',
+			'Hit sounds from the skin, since Malody only plays sounds from files. A note has one sound, so a clap, finish or whistle goes before the normal one.',
 			'Storyboards, videos, breaks, kiai time, OD and HP.'
 		],
 		more: [
@@ -360,12 +361,14 @@ export const pairs: Pair[] = [
 		kept: [
 			'Notes, holds, receptors, column lights, hit lighting, judgements and digits for 1K to 10K.',
 			'Hit position, column width, judgement and combo position, worked out from what osu! shows.',
-			'Animated lighting, judgements and hold bodies, @2x images and most of the pause screen.'
+			'Animated lighting, judgements and hold bodies, @2x images and most of the pause screen.',
+			'Hit sounds and the miss sound. If the skin has several sets, you choose one.'
 		],
 		lost: [
 			'Different widths or spacing within one stage. Quaver has one value for all columns, so they get the mean.',
 			'Animated notes stand still. Hold bodies are stretched instead of repeated.',
 			'Pictures the skin does not have. osu! fills them in with its own, which may not be copied.',
+			'Upscroll, which is a setting of the player in Quaver. The judgements and the combo are placed for it if the skin has it.',
 			'Menus, results, combo bursts and the other osu! modes.'
 		]
 	},
@@ -377,7 +380,8 @@ export const pairs: Pair[] = [
 		kept: [
 			'Notes, holds, receptors, column lights, hit lighting, judgements and digits for 1K to 10K.',
 			'Arrows turned by column, note sheets and images shared between key counts.',
-			'Hit position, column width, judgement and combo position, worked out from what Quaver shows.'
+			'Hit position, column width, judgement and combo position, worked out from what Quaver shows.',
+			'Hit sounds and the miss sound, in all three sets of osu!. You choose the scroll direction, which a Quaver skin does not have.'
 		],
 		lost: [
 			'Colours by rhythm. osu!mania colours notes by column, so you choose one of the colours.',

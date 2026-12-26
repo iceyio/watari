@@ -6,7 +6,7 @@
 
 Convert maps and skins between osu!mania, Quaver, Malody and Etterna / StepMania
 
-https://github.com/user-attachments/assets/24ad5d18-08cf-4d73-a56a-f284daee4e8a
+https://github.com/user-attachments/assets/57334ffe-d9bd-49b8-afb7-4015b18abb5a
 
 ## Features
 
@@ -22,7 +22,8 @@ difficulty names, offset, background and banner first, and look at the notes in 
 
 **Skins** can have 1 to 10 keys, in Etterna 4 or 7. For Malody you choose between version 4.3.7
 (`.msz`) and V (`.msp`, from 4 keys). The preview shows the stage to scale. For all games but Etterna,
-sliders move the hit position, the judgements and the combo, and set the width of the columns.
+you can move and resize the judgements and the combo, set the hit position, the columns and the place of
+the stage, and choose the scroll direction and the hit sounds, as far as the game has them in its skins.
 
 **Several files**, or a whole pack, become one `.zip`. Each of them can be edited first.
 

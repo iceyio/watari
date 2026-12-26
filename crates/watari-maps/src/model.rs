@@ -1,7 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rox::model::{NoteType, RoxChart};
 use serde::{Deserialize, Serialize};
+
+use crate::samples::Samples;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -21,9 +23,12 @@ pub struct Map {
     pub banner: Option<String>,
     /// Where the preview starts. `None` lets the game choose.
     pub preview_us: Option<i64>,
-    /// Whistle (2), finish (4) and clap (8) per note, by start time and column. osu! and Quaver
-    /// use the same bits.
+    /// Whistle (2), finish (4) and clap (8) per note, by start time and column, with normal (1) if it
+    /// sounds with them. Notes without them are not here. osu! and Quaver use the same bits.
     pub hit_sounds: BTreeMap<(i64, u8), u8>,
+    /// All sounds that an osu! map brings along. Many of the files are missing as a rule, and the game
+    /// then takes those of the skin.
+    pub samples: Samples,
 }
 
 /// What the page shows about a chart.
@@ -76,14 +81,21 @@ impl Map {
                 .iter()
                 .filter_map(rox::TimingPoint::bpm_value)
         };
-        let mut sounds: Vec<String> = self
+        let sounds = self
             .chart
             .hitsounds
             .iter()
-            .map(|sound| sound.file.to_string())
+            .map(|sound| &sound.file)
+            .chain(
+                self.samples
+                    .values()
+                    .flatten()
+                    .map(|(_, sound)| &sound.file),
+            )
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(ToString::to_string)
             .collect();
-        sounds.sort();
-        sounds.dedup();
         let start = self
             .chart
             .notes

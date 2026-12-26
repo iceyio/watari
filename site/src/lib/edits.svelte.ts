@@ -1,13 +1,17 @@
 import {
 	OWN_PICTURES,
-	TUNABLE,
+	OWN_SIZES,
 	type Chart,
 	type PictureChoices,
 	type SkinChanges,
 	type SkinInfo,
 	type Song,
-	type SongChanges
+	type SongChanges,
+	type Tuning
 } from '@watari/convert';
+
+export const sameTuning = (a: Tuning, b: Tuning): boolean =>
+	(Object.keys(a) as (keyof Tuning)[]).every((key) => a[key] === b[key]);
 
 /** Whether the title or the artist is there in Latin letters and in its original script. */
 export function twoScripts({ charts }: Song): boolean {
@@ -87,6 +91,9 @@ export class SkinEdit {
 	name = $state('');
 	author = $state('');
 	rhythm = $state(0);
+	sizes = $state({ ...OWN_SIZES });
+	/** Empty for those that the skin has first. */
+	hitSounds = $state<NonNullable<SkinChanges['hitSounds']> | ''>('');
 	layouts = $state<(SkinInfo['layouts'][number] & { picked: boolean })[]>([]);
 
 	constructor(skin: SkinInfo) {
@@ -109,10 +116,13 @@ export class SkinEdit {
 			this.name !== this.#skin.name ||
 			this.author !== this.#skin.author ||
 			this.rhythm !== 0 ||
-			this.layouts.some(
-				({ picked, tuning }, i) =>
-					!picked || TUNABLE.some((key) => this.#skin.layouts[i]?.tuning[key] !== tuning[key])
-			)
+			this.sizes.judgement !== OWN_SIZES.judgement ||
+			this.sizes.combo !== OWN_SIZES.combo ||
+			this.hitSounds !== '' ||
+			this.layouts.some(({ picked, tuning }, i) => {
+				const own = this.#skin.layouts[i]?.tuning;
+				return !picked || !own || !sameTuning(own, tuning);
+			})
 		);
 	}
 
@@ -121,6 +131,8 @@ export class SkinEdit {
 			name: this.name,
 			author: this.author,
 			rhythm: this.rhythm,
+			sizes: $state.snapshot(this.sizes),
+			...(this.hitSounds && { hitSounds: this.hitSounds }),
 			layouts: $state.snapshot(this.picked).map(({ keys, tuning }) => ({ keys, tuning }))
 		};
 	}

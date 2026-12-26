@@ -10,6 +10,7 @@ import {
 } from './archive.ts';
 import { BatchFile } from './batch.ts';
 import { Names, extensionOf, folderOf, nameOf, safeName, safePath } from './paths.ts';
+import { playable } from './silence.ts';
 import { noteskinName } from './skin/etterna-write.ts';
 import { CanvasPainter, checkSize, imageSize, type Painter } from './skin/image.ts';
 import { Skins } from './skin/index.ts';
@@ -582,6 +583,10 @@ class Media {
 			this.#find(reference) ??
 			AUDIO.map((extension) => this.#find(`${stem}.${extension}`)).find(Boolean);
 		if (!source) return null;
-		return copy ? this.#take(source) : nameOf(source.path);
+		if (!copy) return nameOf(source.path);
+		const name = await this.#take(source);
+		const file = name === null ? undefined : this.files.get(name);
+		if (name !== null && file) this.files.set(name, playable(file));
+		return name;
 	}
 }

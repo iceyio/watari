@@ -2,8 +2,10 @@ import { Folder, MOST_FRAMES } from './folder.ts';
 import { drawn } from './image.ts';
 import { colour, number, parseOsuIni, plain, Section, type OsuIni } from './ini.ts';
 import {
+	HIT_SOUNDS,
 	RANKS,
 	SCREEN_WIDTH,
+	SOUND_SETS,
 	type Art,
 	type Column,
 	type Colour,
@@ -15,6 +17,8 @@ import {
 	type Skin,
 	type Some,
 	type Sound,
+	type Sounds,
+	type SoundSet,
 	type Strip
 } from './model.ts';
 
@@ -52,13 +56,10 @@ export const OSU_EXTRAS: Record<Extra, string> = {
 	'grade-c': 'ranking-C-small',
 	'grade-d': 'ranking-D-small'
 };
-export const OSU_SOUNDS: Record<Sound, string> = {
-	hit: 'normal-hitnormal',
-	clap: 'normal-hitclap',
-	whistle: 'normal-hitwhistle',
-	finish: 'normal-hitfinish',
-	miss: 'combobreak'
-};
+const HIT_NAMES = { hit: 'hitnormal', clap: 'hitclap', whistle: 'hitwhistle', finish: 'hitfinish' };
+/** The name of a sound in a set. That of a miss is in none. */
+export const soundName = (sound: Sound, set: SoundSet): string =>
+	sound === 'miss' ? 'combobreak' : `${set}-${HIT_NAMES[sound]}`;
 
 const WHITE: Colour = [255, 255, 255, 255];
 type Style = '1' | '2' | 'S';
@@ -105,14 +106,14 @@ export async function readOsu(folder: Folder, ini: OsuIni, keyCounts: Some<numbe
 		const art = (await reader.strip(image, 0))?.frames[0];
 		if (art) extras.set(extra, art);
 	}
-	const sounds: Skin['sounds'] = new Map();
-	for (const [sound, name] of Object.entries(OSU_SOUNDS) as [Sound, string][])
-		for (const extension of ['wav', 'mp3', 'ogg']) {
-			const file = await folder.file(`${name}.${extension}`);
-			if (!file) continue;
-			sounds.set(sound, { file, extension });
-			break;
-		}
+	const soundSets = new Map<SoundSet, Sounds>();
+	for (const set of SOUND_SETS) {
+		const sounds: Sounds = new Map();
+		for (const sound of HIT_SOUNDS) await addSound(sounds, folder, sound, set);
+		if (sounds.size > 0) soundSets.set(set, sounds);
+	}
+	const sounds = soundsOf(soundSets);
+	await addSound(sounds, folder, 'miss', 'normal');
 
 	return {
 		game: 'osu',
@@ -128,8 +129,24 @@ export async function readOsu(folder: Folder, ini: OsuIni, keyCounts: Some<numbe
 		combo: await reader.digits(comboPrefix, number(ini.fonts.get('ComboOverlap')) ?? 0),
 		extras,
 		sounds,
+		soundSets,
 		cursorCentred: ini.general.get('CursorCentre') !== '0'
 	};
+}
+
+async function addSound(sounds: Sounds, folder: Folder, sound: Sound, set: SoundSet) {
+	for (const extension of ['wav', 'mp3', 'ogg']) {
+		const file = await folder.file(`${soundName(sound, set)}.${extension}`);
+		if (!file) continue;
+		sounds.set(sound, { file, extension });
+		return;
+	}
+}
+
+/** One of each hit sound: from this set if it has it, or else from the first that does. */
+export function soundsOf(sets: Map<SoundSet, Sounds>, first?: SoundSet): Sounds {
+	const order = [first && sets.get(first), ...sets.values()].filter((set) => set !== undefined);
+	return new Map(order.reverse().flatMap((sounds) => [...sounds]));
 }
 
 /** Height on the screen of a picture osu! draws at its own size. */
