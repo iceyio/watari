@@ -55,7 +55,8 @@ jobs:
           mkdir -p checkers
           tools/etterna-check/build.sh checkers/etterna-check
           tools/quaver-check/build.sh checkers/quaver-check
-      - run: cargo test --locked -p watari-maps --test second_parser -- --include-ignored
+      # Those of Malody need real maps, which may not be in the repository.
+      - run: cargo test --locked -p watari-maps --test second_parser -- --include-ignored --skip malody
         env:
           ETTERNA_CHECK: ${{ github.workspace }}/checkers/etterna-check
           QUAVER_CHECK: ${{ github.workspace }}/checkers/quaver-check/quaver-check
