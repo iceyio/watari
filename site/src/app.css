@@ -135,9 +135,10 @@
 		@apply min-w-0;
 	}
 
-	/* A floating legend is laid out like any other child, so the padding of a panel holds it. */
+	/* A floating legend is laid out like any other child, so the padding of a panel holds it. With a width of
+	   100% WebKit would keep the old one when the window gets narrower. */
 	legend {
-		@apply float-left mb-3 w-full text-xl leading-[1.2] font-extrabold;
+		@apply float-left mb-3 text-xl leading-[1.2] font-extrabold;
 	}
 
 	legend + * {

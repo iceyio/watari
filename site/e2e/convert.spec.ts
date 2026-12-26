@@ -301,6 +301,19 @@ test('nothing is wider than the screen', async ({ page }) => {
 	}
 });
 
+test('a map still fits when the window gets narrower', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/');
+	await choose(page, 'set.osz', await osz());
+	await expect(page.getByRole('group', { name: 'Details' })).toBeVisible();
+	for (const width of [820, 390, 320]) {
+		await page.setViewportSize({ width, height: 800 });
+		await expect
+			.poll(() => page.evaluate(() => document.documentElement.scrollWidth), `at ${width}`)
+			.toBeLessThanOrEqual(width);
+	}
+});
+
 test('a converter that does not load is explained', async ({ page }) => {
 	await page.route('**/*.wasm', (route) => route.abort());
 	await page.goto('/');

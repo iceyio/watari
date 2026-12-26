@@ -354,6 +354,18 @@ test('a skin without a key count for the chosen version cannot be chosen', async
 	await expect(two).toBeDisabled();
 });
 
+test('a skin still fits when the window gets narrower', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/');
+	await choose(page, 'sample.osk', osuSkin);
+	for (const width of [820, 390, 320]) {
+		await page.setViewportSize({ width, height: 800 });
+		await expect
+			.poll(() => page.evaluate(() => document.documentElement.scrollWidth), `at ${width}`)
+			.toBeLessThanOrEqual(width);
+	}
+});
+
 test('the sliders change the picture and the result, and go back', async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.goto('/');
