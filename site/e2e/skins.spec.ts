@@ -21,6 +21,11 @@ async function choose(page: Page, name: string, files: Files | Blob) {
 	await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 });
 }
 
+async function pick(page: Page, name: string, option: string) {
+	await page.getByRole('combobox', { name }).click();
+	await page.getByRole('option', { name: option, exact: true }).click();
+}
+
 async function download(page: Page): Promise<{ name: string; files: Map<string, Blob> }> {
 	const waiting = page.waitForEvent('download');
 	await page.getByRole('link', { name: /^Download/ }).click();
@@ -94,7 +99,7 @@ test('a skin goes from Quaver to osu!mania, in the chosen note colour', async ({
 	await page.goto('/');
 	await choose(page, 'sample.qs', quaverSkin);
 	await page.getByRole('radio', { name: /osu!mania/ }).check();
-	await page.getByRole('combobox', { name: 'Note colour' }).selectOption('16th notes');
+	await pick(page, 'Note colour', '16th notes');
 	await page.getByRole('checkbox', { name: '7K' }).uncheck();
 	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
 	const { name, files } = await download(page);
@@ -152,7 +157,7 @@ test('a skin goes from Quaver to Malody, with its colours painted', async ({ pag
 	await page.goto('/quaver-to-malody-skin-converter/');
 	await choose(page, 'sample.qs', quaverSkin);
 	await expect(page.getByRole('radio', { name: /Malody/ })).toBeChecked();
-	await page.getByRole('combobox', { name: 'Note colour' }).selectOption('16th notes');
+	await pick(page, 'Note colour', '16th notes');
 	await page.getByRole('button', { name: 'Convert to Malody' }).click();
 	await expect(page.getByRole('heading', { name: 'Your Malody skin is ready' })).toBeVisible();
 	const { name, files } = await download(page);
@@ -416,7 +421,7 @@ test('direction, keys, sizes, stage and sounds change the result', async ({ page
 		await expect.poll(picture).not.toBe(drawn);
 		drawn = await picture();
 	};
-	await changes(page.getByRole('combobox', { name: 'Scroll direction' }).selectOption('Up'));
+	await changes(pick(page, 'Scroll direction', 'Up'));
 	await changes(page.getByRole('slider', { name: 'Combo size' }).fill('150'));
 	await changes(page.getByRole('slider', { name: 'Column spacing' }).fill('16'));
 	await malodyV();
@@ -425,7 +430,7 @@ test('direction, keys, sizes, stage and sounds change the result', async ({ page
 	await page.getByRole('radio', { name: /osu!mania/ }).check();
 	await expect.poll(picture).toBe(drawn);
 	await changes(page.getByRole('slider', { name: 'Stage position' }).fill('-200'));
-	await page.getByRole('combobox', { name: 'Hit sounds' }).selectOption('None');
+	await pick(page, 'Hit sounds', 'None');
 	for (const name of [/^5K/, /^7K/]) await page.getByRole('checkbox', { name }).uncheck();
 	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
 	const { files } = await download(page);
@@ -483,7 +488,7 @@ test('for Etterna only 4K and 7K can be chosen, and there are no sliders', async
 	await page.getByRole('radio', { name: /osu!mania/ }).check();
 	const slider = page.getByRole('slider', { name: 'Hit position' });
 	await slider.fill('500');
-	await page.getByRole('combobox', { name: 'Note colour' }).selectOption('16th notes');
+	await pick(page, 'Note colour', '16th notes');
 	await expect.poll(picture).not.toBe(drawn);
 
 	await page.getByRole('radio', { name: /Etterna/ }).check();
@@ -547,6 +552,56 @@ test('a skin with key counts that are not supported is explained', async ({ page
 		.setInputFiles({ name: 'coop.osk', mimeType: '', buffer });
 	await expect(page.getByRole('alert')).toContainText('Nothing in these files can be converted.');
 	await expect(page.getByText('Watari converts 1K to 10K.')).toBeVisible();
+});
+
+test('dropdowns are styled, work from the keyboard and fit at 320 wide', async ({ page }) => {
+	await page.goto('/');
+	await choose(page, 'sample.qs', quaverSkin);
+	await page.getByRole('radio', { name: /osu!mania/ }).check();
+
+	const scroll = page.getByRole('combobox', { name: 'Scroll direction' });
+	await scroll.click();
+	await expect(scroll).toHaveAttribute('aria-expanded', 'true');
+	const scrollList = page.getByRole('listbox', { name: 'Scroll direction' });
+	await expect(scrollList).toBeVisible();
+	await expect(scrollList).toHaveCSS('background-color', 'rgb(56, 46, 50)');
+	await expect(scrollList.getByRole('option', { name: 'Down' })).toHaveAttribute(
+		'aria-selected',
+		'true'
+	);
+
+	await page.getByText('Layout in 4K').click();
+	await expect(scroll).toHaveAttribute('aria-expanded', 'false');
+	await expect(scrollList).toHaveCount(0);
+
+	const colour = page.getByRole('combobox', { name: 'Note colour' });
+	await colour.focus();
+	await page.keyboard.press('ArrowDown');
+	const colourList = page.getByRole('listbox', { name: 'Note colour' });
+	await expect(colourList).toBeVisible();
+	await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Enter');
+	await expect(colour).toHaveText('8th notes');
+	await expect(colourList).toHaveCount(0);
+
+	await page.keyboard.press('Space');
+	await expect(colourList).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(colourList).toHaveCount(0);
+	await expect(colour).toHaveText('8th notes');
+
+	await page.setViewportSize({ width: 320, height: 800 });
+	await colour.scrollIntoViewIfNeeded();
+	await colour.click();
+	await expect(colourList).toBeVisible();
+	const overflow = await page.evaluate(
+		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+	);
+	expect(overflow).toBeLessThanOrEqual(0);
+	const box = await colourList.boundingBox();
+	expect(box).not.toBeNull();
+	expect(box!.x).toBeGreaterThanOrEqual(0);
+	expect(box!.x + box!.width).toBeLessThanOrEqual(320);
 });
 
 for (const width of [320, 390, 1280])

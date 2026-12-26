@@ -16,6 +16,7 @@
 	} from '@watari/convert';
 	import { onDestroy } from 'svelte';
 	import MalodyOption from './MalodyOption.svelte';
+	import Select from './Select.svelte';
 	import SkinPreview from './SkinPreview.svelte';
 	import { sameTuning, type SkinEdit } from './edits.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
@@ -101,6 +102,20 @@
 	});
 
 	const SETS = { normal: 'Normal', soft: 'Soft', drum: 'Drum' };
+	const SCROLLS = [
+		{ value: 'down', label: 'Down' },
+		{ value: 'up', label: 'Up' }
+	] as const;
+	const COLOURS = RHYTHMS.map((rhythm, value) => ({ value, label: `${rhythm} notes` }));
+	const soundOptions = $derived<readonly { value: SkinEdit['hitSounds']; label: string }[]>([
+		...(skin.soundSets.length > 1
+			? skin.soundSets.map((set, index) => ({
+					value: (index === 0 ? '' : set) as SkinEdit['hitSounds'],
+					label: SETS[set]
+				}))
+			: [{ value: '' as SkinEdit['hitSounds'], label: 'From the skin' }]),
+		{ value: 'none' as SkinEdit['hitSounds'], label: 'None' }
+	]);
 	const all = [
 		{ key: 'hitY', label: 'Hit position' },
 		{ key: 'columnWidth', label: 'Column width' },
@@ -253,13 +268,13 @@
 							Reset
 						</button>
 						{#if directed}
-							<label class="field col-span-full">
-								Scroll direction
-								<select bind:value={shown.tuning.scroll}>
-									<option value="down">Down</option>
-									<option value="up">Up</option>
-								</select>
-							</label>
+							<Select
+								class="col-span-full"
+								label="Scroll direction"
+								options={SCROLLS}
+								bind:value={shown.tuning.scroll}
+								{onchange}
+							/>
 						{/if}
 						<div class="col-span-full grid cols-fit-48 gap-x-4 gap-y-3">
 							{#each sliders as { key, label } (key)}
@@ -295,29 +310,15 @@
 					<label class="field">Name<input type="text" bind:value={edit.name} required /></label>
 					<label class="field">Author<input type="text" bind:value={edit.author} /></label>
 					{#if skin.byRhythm && oneColour}
-						<label class="field">
-							Note colour
-							<select bind:value={edit.rhythm}>
-								{#each RHYTHMS as rhythm, index (rhythm)}
-									<option value={index}>{rhythm} notes</option>
-								{/each}
-							</select>
-						</label>
+						<Select label="Note colour" options={COLOURS} bind:value={edit.rhythm} {onchange} />
 					{/if}
 					{#if skin.hitSounds && audible}
-						<label class="field">
-							Hit sounds
-							<select bind:value={edit.hitSounds}>
-								{#if skin.soundSets.length > 1}
-									{#each skin.soundSets as set, index (set)}
-										<option value={index === 0 ? '' : set}>{SETS[set]}</option>
-									{/each}
-								{:else}
-									<option value="">From the skin</option>
-								{/if}
-								<option value="none">None</option>
-							</select>
-						</label>
+						<Select
+							label="Hit sounds"
+							options={soundOptions}
+							bind:value={edit.hitSounds}
+							{onchange}
+						/>
 					{/if}
 				</fieldset>
 			</div>
