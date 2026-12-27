@@ -373,6 +373,81 @@ describe('osu! to Etterna', () => {
 	});
 });
 
+describe('the pictures beside the stage of osu!', () => {
+	it('hang on the outer columns and do not end up in receptors', async () => {
+		const { out, text, picture, result } = await convert(osuSkin, 'etterna');
+		const root = 'NoteSkins/dance/Sample_skin';
+		for (const [name, colour] of [
+			['Left', RED],
+			['Right', BLUE]
+		] as const) {
+			const path = [...out.keys()].find((path) => path.startsWith(`${root}/_Stage ${name}`)) ?? '';
+			const side = picture(path);
+			expect(pixel(side, side.width / 2, side.height / 2)).toEqual([...colour]);
+		}
+		// Half a column of 80 and half a picture of 12, in columns of 83.2 that are 64 in Etterna.
+		const x = ((46 * 64) / 83.2).toFixed(3);
+		const lines = text(`${root}/Left Receptor.lua`);
+		expect(lines).toContain(`Left = { "Left", -${x}, `);
+		expect(lines).toContain(`Right = { "Right", ${x}, `);
+
+		const without = { ...osuSkin };
+		delete without['mania-stage-left.png'];
+		delete without['mania-stage-right.png'];
+		const heights = async (file: Blob) => {
+			const again = new Session(new Converter(), new NodePainter());
+			const { skins } = await again.open([{ path: 'a.zip', file }]);
+			const { columns } = await again.look(skins[0]!.id, 4, 0);
+			return columns.map(({ receptor }) => receptor.height);
+		};
+		const plain = await convert(without, 'etterna');
+		expect(plain.text(`${root}/Left Receptor.lua`)).not.toContain('"Left", -');
+		expect(await heights(result.file)).toEqual(await heights(plain.result.file));
+	});
+});
+
+describe('a very long hold body of osu!', () => {
+	const metrics = 'NoteSkins/dance/Sample_skin/metrics.ini';
+	const offset = 'StopDrawingHoldBodyOffsetFromTail=-';
+	// The top 100 of 4000 rows are empty.
+	const long = png(16, 4000, (_, y) => (y < 100 ? [0, 0, 0, 0] : GREEN));
+
+	it('repeats without its empty rows and ends as early as they make it', async () => {
+		const { out, picture, text } = await convert(
+			{ ...osuSkin, 'mania-note2L.png': long },
+			'etterna'
+		);
+		const path = [...out.keys()].find((path) => path.includes('/Down Hold Body')) ?? '';
+		const body = picture(path);
+		for (const y of [0, body.height - 1])
+			expect(pixel(body, body.width / 2, y)).toEqual([...GREEN]);
+		const [, down = ''] = text(metrics).split('[Down]');
+		const shorter = Number(down.split(offset)[1]?.split('\r\n')[0]);
+		// osu! shows the picture 32,800 high, and a column of 83.2 with its gap is 64 in Etterna.
+		expect(shorter).toBe(Math.round((820 * 64) / 83.2));
+	});
+
+	it('puts the lower edge of an end on the beat, where Etterna has its middle', async () => {
+		// The note is 20 high and its end 60, in a column of 83.2 that is 64 in Etterna.
+		const { text } = await convert({ ...osuSkin, 'mania-note2T.png': png(80, 60, RED) }, 'etterna');
+		const early = (((20 - 60) / 2) * 64) / 83.2;
+		const [, down = ''] = text(metrics).split('[Down]');
+		expect(down).toContain(`StopDrawingHoldBodyOffsetFromTail=${Math.round(-early)}`);
+		expect(text('NoteSkins/dance/Sample_skin/NoteSkin.lua')).toContain(
+			`Down = ${early.toFixed(3)}`
+		);
+	});
+
+	it('ends at its place when the picture is full or short', async () => {
+		const full = png(16, 4000, GREEN);
+		const short = png(16, 64, (_, y) => (y < 10 ? [0, 0, 0, 0] : GREEN));
+		for (const picture of [full, short]) {
+			const { text } = await convert({ ...osuSkin, 'mania-note2L.png': picture }, 'etterna');
+			expect(text(metrics)).not.toContain(offset);
+		}
+	});
+});
+
 describe('Quaver to Etterna', () => {
 	const root = 'NoteSkins/dance/Sample';
 

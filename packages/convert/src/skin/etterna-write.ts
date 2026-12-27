@@ -2,8 +2,17 @@ import { safeName } from '../paths.ts';
 import { InputError } from '../types.ts';
 import { ETTERNA_COLUMN, ETTERNA_MODES, type Mode } from './etterna-read.ts';
 import type { Layer } from './image.ts';
-import { meanWidth, type Art, type Layout, type Placed, type Skin, type Strip } from './model.ts';
+import {
+	meanWidth,
+	type Art,
+	type Column,
+	type Layout,
+	type Placed,
+	type Skin,
+	type Strip
+} from './model.ts';
 import { centred, first, Output } from './output.ts';
+import { stretchedBody } from './quaver-write.ts';
 
 /** Etterna moves the texture by a fixed part of its height for each note value. */
 const COLOURS = 8;
@@ -127,6 +136,9 @@ class Writer {
 
 		const receptors: string[] = [];
 		const lights: string[] = [];
+		const sides: string[] = [];
+		const ends: string[] = [];
+		const places: string[] = [];
 		for (const [i, button] of this.#buttons.entries()) {
 			const column = columns[i];
 			if (!column) continue;
@@ -144,6 +156,11 @@ class Writer {
 				});
 			}
 			await this.#body(button, column.body, width);
+			// Etterna puts the middle of an end on the beat, the other games its lower edge.
+			const early = (tall(first(column.note[0])) - (column.tail ? tall(column.tail) : 0)) / 2;
+			const offset = Math.round(-early - (await this.#empty(column)));
+			if (offset !== 0) ends.push('', `[${button}]`, `StopDrawingHoldBodyOffsetFromTail=${offset}`);
+			if (column.tail) places.push(`${button} = ${lua(early)}`);
 			if (column.tail) {
 				// Without a border: Etterna would mix its black into the edge, as a line across the hold.
 				const box = Math.max(1, Math.round(tall(column.tail)));
@@ -175,6 +192,17 @@ class Writer {
 				const y = away({ art: light.art, height: light.height, bottom: light.bottom });
 				lights.push(`\t${button} = { y = ${y}, colour = { ${colour} } },`);
 			}
+			const { left, right, padding } = this.#layout;
+			for (const [name, side, outer, sign] of [
+				['Left', left, 0, -1],
+				['Right', right, columns.length - 1, 1]
+			] as const) {
+				if (!side || i !== outer) continue;
+				await this.#picture(`_Stage ${name}`, [side.art], side.width * unit, 768 * unit);
+				const x = lua(sign * (column.width / 2 + padding + side.width / 2) * unit);
+				const y = away({ art: side.art, height: 768, bottom: 768 });
+				sides.push(`\t${button} = { "${name}", ${x}, ${y} },`);
+			}
 		}
 
 		const tails = columns.some(({ tail }) => tail);
@@ -193,7 +221,8 @@ class Writer {
 			'StopDrawingHoldBodyOffsetFromTail=0',
 			'FlipHeadAndTailWhenReverse=1',
 			'FlipHoldBodyWhenReverse=1',
-			`UseStretchHolds=${bodyRepeats ? 0 : 1}`
+			`UseStretchHolds=${bodyRepeats ? 0 : 1}`,
+			...ends
 		]);
 		const flipped = [flipNotes && ['Tap Note', 'Hold Head'], flipTails && tails && ['Hold Tail']]
 			.flatMap((list) => list || [])
@@ -216,6 +245,8 @@ class Writer {
 			'-- The ends of holds are drawn as tails, over the body.',
 			`local tails = ${tails}`,
 			`local flipped = { ${flipped.join(', ')} }`,
+			'-- How far the middle of an end is from the beat.',
+			`local places = { ${places.join(', ')} }`,
 			'ret.Blank = {}',
 			'for _, kind in ipairs({ "Hold", "Roll" }) do',
 			'\tfor _, state in ipairs({ "Active", "Inactive" }) do',
@@ -230,8 +261,12 @@ class Writer {
 			'ret.Load = function()',
 			'\tlocal t = load()',
 			`\tlocal reverse = ${REVERSE}`,
-			'\tif flipped[plain(Var "Element")] and not reverse then t.BaseRotationX = 180 end',
-			'\treturn t',
+			'\tlocal element = plain(Var "Element")',
+			'\tif flipped[element] and not reverse then t.BaseRotationX = 180 end',
+			'\tlocal y = element == "Hold Tail" and places[Var "Button"] or 0',
+			'\tif y == 0 then return t end',
+			'\tt.InitCommand = function(self) self:y(reverse and y or -y) end',
+			'\treturn Def.ActorFrame { t }',
 			'end',
 			'return ret'
 		]);
@@ -247,12 +282,12 @@ class Writer {
 					'\tDelay0000 = 1',
 					'}'
 				]);
-		this.#receptor(receptors, lights);
+		this.#receptor(receptors, lights, sides);
 		await this.#explosion();
 	}
 
 	async #body(button: string, body: Strip, width: number): Promise<void> {
-		const art = first(body);
+		const art = first(stretchedBody(body, this.#layout));
 		const height = Math.max(1, (art.height / art.width) * width);
 		// The file is the way up it is when notes rise.
 		const { flip, ...rest } = art;
@@ -265,7 +300,18 @@ class Writer {
 		);
 	}
 
-	#receptor(receptors: string[], lights: string[]): void {
+	/** Rows without a picture at the top of a long body let holds look shorter than they are. */
+	async #empty({ body, bodyHeight }: Column): Promise<number> {
+		if (!bodyHeight) return 0;
+		const art = first(body);
+		const rows = await this.#out.painter.emptyTop(art).catch((error) => {
+			if (error instanceof InputError) return 0;
+			throw error;
+		});
+		return (rows / art.height) * bodyHeight * this.#unit;
+	}
+
+	#receptor(receptors: string[], lights: string[], sides: string[]): void {
 		const lines = [
 			`local reverse = ${REVERSE}`,
 			'local side = reverse and 1 or -1',
@@ -277,7 +323,24 @@ class Writer {
 			'local lights = {',
 			...lights,
 			'}',
+			'-- Pictures beside the stage hang on the outer columns. Menus show receptors too, without them.',
+			'local sides = {',
+			...sides,
+			'}',
 			'local t = Def.ActorFrame {}',
+			'local picture = sides[button]',
+			'if picture then',
+			'\tt[#t + 1] = Def.Sprite {',
+			'\t\tTexture = NOTESKIN:GetPath("_Stage", picture[1]),',
+			'\t\tInitCommand = function(self)',
+			'\t\t\tself:xy(picture[2], picture[3] * side):visible(false):queuecommand("Appear")',
+			'\t\tend,',
+			'\t\tAppearCommand = function(self)',
+			'\t\t\tlocal screen = SCREENMAN:GetTopScreen()',
+			'\t\t\tself:visible(screen ~= nil and screen:GetName():find("Gameplay") ~= nil)',
+			'\t\tend',
+			'\t}',
+			'end',
 			'local light = lights[button]',
 			'if light then',
 			'\tt[#t + 1] = Def.Sprite {',

@@ -52,6 +52,10 @@ export function drawn(
 	return { name, shape, colour, width, height, density: 1 };
 }
 
+/** Whether the picture of a body is far more than fits on a hold. */
+export const isLong = ({ width, height }: Art): boolean =>
+	height > 4 && width > 1 && height > width * 8;
+
 /** The same picture with another height for its width. */
 export function stretched(art: Art, ratio: number): Art {
 	const height = Math.max(1, Math.round(art.width * ratio));
@@ -96,6 +100,19 @@ export interface Painter {
 	bitmap(width: number, height: number, layers: Layer[]): Promise<ImageBitmap>;
 	/** The mean colour. */
 	average(art: Art): Promise<Colour>;
+	/** How many rows at the top are transparent, 0 if nothing is found in the first ones. */
+	emptyTop(art: Art): Promise<number>;
+}
+
+/** The part of a picture that `emptyTop` looks at. */
+export function topOf(art: Art): Art {
+	const { x = 0, y = 0 } = art.crop ?? {};
+	return { ...art, height: Math.min(TEXTURE, art.height), crop: { x, y } };
+}
+
+export function emptyRows(data: Uint8ClampedArray, width: number): number {
+	const seen = data.findIndex((value, i) => i % 4 === 3 && value > 0);
+	return Math.max(0, Math.floor(seen / 4 / width));
 }
 
 /** Corners in a box of 1 by 1. The arrow points down, as the default one of Quaver. */
@@ -174,6 +191,14 @@ export class CanvasPainter implements Painter {
 		const canvas = await this.#draw(width, height, [{ art, x: 0, y: 0, width, height }]);
 		const { data } = (canvas.getContext('2d') as Context).getImageData(0, 0, width, height);
 		return mean(data);
+	}
+
+	async emptyTop(whole: Art): Promise<number> {
+		const art = topOf(whole);
+		const { width, height } = art;
+		const canvas = await this.#draw(width, height, [{ art, x: 0, y: 0, width, height }]);
+		const { data } = (canvas.getContext('2d') as Context).getImageData(0, 0, width, height);
+		return emptyRows(data, width);
 	}
 
 	/** Browsers that hide the canvas from trackers give back noise, which would end up in the skin. */

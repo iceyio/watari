@@ -290,7 +290,8 @@ describe('osu!mania to Quaver', () => {
 		const painter = {
 			paint: async () => blank,
 			bitmap: async () => ({ close() {} }) as ImageBitmap,
-			average: async () => RED
+			average: async () => RED,
+			emptyTop: async () => 0
 		};
 		const session = new Session(new Converter(), painter);
 		const opened = await session.open([
@@ -1043,7 +1044,8 @@ describe('audit regressions', () => {
 			bitmap: async () => {
 				throw new Error('unused');
 			},
-			average: async () => [0, 0, 0, 0] as [number, number, number, number]
+			average: async () => [0, 0, 0, 0] as [number, number, number, number],
+			emptyTop: async () => 0
 		};
 		const output = new Output(painter);
 		const art = drawn('box', 'fill', [255, 0, 0, 255], 100, 100);

@@ -1,5 +1,5 @@
 import { playable } from '../silence.ts';
-import { drawn, shrink, type Layer } from './image.ts';
+import { drawn, isLong, shrink, type Layer } from './image.ts';
 import {
 	columnEdges,
 	mapSome,
@@ -380,13 +380,15 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 	return ini;
 }
 
-/** Quaver and Malody V stretch the body over the hold, while osu! may repeat it. */
+/**
+ * osu! shows only the top of a long body. Quaver and Malody V stretch the whole picture over the hold
+ * and Etterna repeats it, so they get a piece from the middle, which shows what it looks like.
+ */
 export function stretchedBody(strip: Strip, layout: Layout): Strip {
 	if (!layout.bodyRepeats) return strip;
-	const { width, height } = first(strip);
-	if (height <= 4 || width <= 1) return strip;
-	if (height <= width * 8) return strip;
-	// Far more than fits on a hold: a piece from the middle shows what it looks like.
+	const art = first(strip);
+	if (!isLong(art)) return strip;
+	const { width, height } = art;
 	const y = Math.round((height - width) / 2);
 	return {
 		...strip,

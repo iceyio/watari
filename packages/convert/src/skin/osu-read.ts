@@ -1,5 +1,5 @@
 import { Folder, MOST_FRAMES } from './folder.ts';
-import { drawn } from './image.ts';
+import { drawn, isLong } from './image.ts';
 import { colour, number, parseOsuIni, plain, Section, type OsuIni } from './ini.ts';
 import {
 	HIT_SOUNDS,
@@ -149,6 +149,9 @@ export function soundsOf(sets: Map<SoundSet, Sounds>, first?: SoundSet): Sounds 
 	return new Map(order.reverse().flatMap((sounds) => [...sounds]));
 }
 
+/** osu! shows a body that is not stretched over the hold this high, whatever the file has. */
+const LONG_BODY = 32_800;
+
 /** Height on the screen of a picture osu! draws at its own size. */
 const units = (art: Art): number => art.height / art.density;
 
@@ -231,6 +234,9 @@ class Reader {
 			return drawn(what, shape, [r, g, b, faint ? 70 : 255], 256, height);
 		};
 
+		const repeats = cfg.has('NoteBodyStyle')
+			? value('NoteBodyStyle', 0) !== 0
+			: this.#version >= 2.5;
 		const columns: Column[] = [];
 		for (const [i, width] of widths.entries()) {
 			const style = columnStyle(i, keys);
@@ -263,6 +269,7 @@ class Reader {
 				note: [note],
 				head: [head],
 				body,
+				bodyHeight: repeats && isLong(body.frames[0]) ? LONG_BODY : undefined,
 				// osu! turns the picture of the end over.
 				tail: { ...tail.frames[0], flip: true },
 				receptor,
@@ -310,9 +317,7 @@ class Reader {
 			receptorsOnTop: cfg.get('KeysUnderNotes') !== '1',
 			flipNotes: cfg.get('NoteFlipWhenUpsideDown') !== '0',
 			flipTails: (cfg.get('NoteFlipWhenUpsideDownT') ?? cfg.get('NoteFlipWhenUpsideDown')) !== '0',
-			bodyRepeats: cfg.has('NoteBodyStyle')
-				? value('NoteBodyStyle', 0) !== 0
-				: this.#version >= 2.5,
+			bodyRepeats: repeats,
 			comboY: value('ComboPosition', 111) * OSU_UNIT,
 			judgementY: value('ScorePosition', 300) * OSU_UNIT,
 			// Quaver has no height for these lines, only a colour.

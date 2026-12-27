@@ -720,7 +720,8 @@ test.skipIf(real.length === 0).each(real)('%s can be converted', async (path) =>
 	const painter = {
 		paint: async () => blank,
 		bitmap: async () => ({ close() {} }) as ImageBitmap,
-		average: async () => RED
+		average: async () => RED,
+		emptyTop: async () => 0
 	};
 	const session = new Session(new Converter(), painter);
 	const { skins } = await session.open([{ path, file }]);

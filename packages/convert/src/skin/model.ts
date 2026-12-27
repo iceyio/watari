@@ -85,6 +85,8 @@ export interface Column {
 	head: Some<Strip>;
 	/** Drawn from the middle of the head to the middle of the end. */
 	body: Strip;
+	/** Height of the whole picture of the body, if it is far longer than a hold. Its top is at the end. */
+	bodyHeight?: number | undefined;
 	/** The way up it is drawn when notes fall down. Null if holds have no end. */
 	tail: Art | null;
 	receptor: Placed;
