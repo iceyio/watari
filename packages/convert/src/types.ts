@@ -56,8 +56,6 @@ export interface Chart {
 	hp: number | null;
 	sounds: string[];
 	notes: number;
-	holds: number;
-	rolls: number;
 	mines: number;
 	lengthMs: number;
 	bpmMin: number;

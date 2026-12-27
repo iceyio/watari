@@ -609,3 +609,153 @@ fn metadata_lead_in_preview_and_per_chart_overrides_apply() {
     let es = read("x.ssc", ew[0].text.as_bytes()).maps[0].summary();
     assert_eq!((es.subtitle.as_str(), es.genre.as_str()), ("Remix", "DnB"));
 }
+
+#[test]
+fn extreme_simfile_preview_is_clamped() {
+    let make_sm = |sample: &str| {
+        format!(
+            "#TITLE:x;\n#SAMPLESTART:{sample};\n#BPMS:0=120;\n#NOTES:\n dance-single:\n :\n Challenge:\n 1:\n 0,0,0,0,0:\n1000\n0000\n0000\n0000\n;\n"
+        )
+    };
+    let make_ssc = |sample: &str| {
+        format!(
+            "#TITLE:x;\n#SAMPLESTART:{sample};\n#BPMS:0=120;\n#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Challenge;\n#METER:1;\n#NOTES:\n1000\n0000\n0000\n0000\n;\n"
+        )
+    };
+    let clamped = i64::from(i32::MAX);
+    for (name, ext, make) in [
+        ("x.sm", "sm", make_sm as fn(&str) -> String),
+        ("x.ssc", "ssc", make_ssc as fn(&str) -> String),
+    ] {
+        let map = one(name, &make("1e30"));
+        assert_eq!(map.preview_us, Some(clamped * 1000), "{ext}");
+        assert_eq!(map.summary().preview_ms, Some(clamped), "{ext}");
+        let (osu_out, osu_res) = convert(&map, Game::Osu);
+        assert_eq!(osu_out.summary().preview_ms, Some(clamped), "{ext} -> osu");
+        assert!(
+            osu_res.files[0]
+                .text
+                .contains(&format!("PreviewTime: {clamped}")),
+            "{ext} -> osu"
+        );
+        let (qua_out, qua_res) = convert(&map, Game::Quaver);
+        assert_eq!(qua_out.summary().preview_ms, Some(clamped), "{ext} -> qua");
+        assert!(
+            qua_res.files[0]
+                .text
+                .contains(&format!("SongPreviewTime: {clamped}")),
+            "{ext} -> qua"
+        );
+        for bad in ["inf", "NaN", "-5"] {
+            assert_eq!(one(name, &make(bad)).preview_us, None, "{ext} {bad}");
+        }
+    }
+}
+
+#[test]
+fn const_mode_compensates_before_first_bpm_and_early_notes() {
+    let text = "Mode: Keys4\nBPMDoesNotAffectScrollVelocity: true\nTimingPoints:\n- {StartTime: 1000, Bpm: 150}\n- {StartTime: 5000, Bpm: 200}\nHitObjects:\n- {StartTime: 200, Lane: 1}\n- {StartTime: 20000, Lane: 2}\n";
+    let map = one("early.qua", text);
+    let maps = [map];
+
+    let mut ereq = request(Game::Etterna, &maps);
+    ereq.sv_mode = SvMode::Const;
+    let etext = write(&maps, &ereq).unwrap().files[0].text.clone();
+    let scrolls_line = etext
+        .lines()
+        .find(|line| line.starts_with("#SCROLLS:"))
+        .expect("etterna const mode writes #SCROLLS:");
+    assert!(
+        scrolls_line.starts_with("#SCROLLS:0.000000=1.333"),
+        "{scrolls_line}"
+    );
+    let eout = one("x.ssc", &etext);
+    for ms in [-500.0, 0.0, 200.0, 2000.0, 8000.0] {
+        let now = speed(&eout, ms);
+        assert!((now - 200.0).abs() < 4.0, "etterna at {ms}: {now}");
+    }
+
+    let mut mreq = request(Game::Malody, &maps);
+    mreq.sv_mode = SvMode::Const;
+    let mtext = write(&maps, &mreq).unwrap().files[0].text.clone();
+    let mjson: serde_json::Value = serde_json::from_str(&mtext).unwrap();
+    let first_effect = mjson["effect"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["beat"] == serde_json::json!([0, 0, 1]) && entry.get("scroll").is_some())
+        .expect("malody const mode writes initial scroll at beat 0");
+    assert!(
+        (first_effect["scroll"].as_f64().unwrap() - 4.0 / 3.0).abs() < 1e-4,
+        "{first_effect}"
+    );
+    let mout = one("x.mc", &mtext);
+    for ms in [-500.0, 0.0, 200.0, 2000.0, 8000.0] {
+        let now = speed(&mout, ms);
+        assert!((now - 200.0).abs() < 4.0, "malody at {ms}: {now}");
+    }
+
+    let mut qreq = request(Game::Quaver, &maps);
+    // Quaver source cannot target Quaver, so convert from Etterna.
+    let emaps = [eout];
+    qreq.sv_mode = SvMode::Const;
+    qreq.charts = request(Game::Quaver, &emaps).charts;
+    let qtext = write(&emaps, &qreq).unwrap().files[0].text.clone();
+    assert!(qtext.contains("BPMDoesNotAffectScrollVelocity: true"));
+    assert!(qtext.contains("SliderVelocities: []"));
+
+    // osu! with earliest note at 200 ms -> compensating green line at 0 ms.
+    let mut oreq = request(Game::Osu, &maps);
+    oreq.sv_mode = SvMode::Const;
+    let otext = write(&maps, &oreq).unwrap().files[0].text.clone();
+    let first_green = otext
+        .split("[TimingPoints]")
+        .nth(1)
+        .unwrap()
+        .split("[HitObjects]")
+        .next()
+        .unwrap()
+        .lines()
+        .find(|line| line.split(',').nth(6) == Some("0"))
+        .expect("osu const mode writes green line before first BPM");
+    assert!(first_green.starts_with("0,"), "{first_green}");
+    let oout = one("x.osu", &otext);
+    for ms in [0.0, 200.0, 1000.0, 2000.0, 8000.0] {
+        let now = speed(&oout, ms);
+        assert!((now - 200.0).abs() < 4.0, "osu (200) at {ms}: {now}");
+    }
+
+    // osu! with earliest note at -400 ms -> compensating green line at -400 ms.
+    let neg_text = text.replace("StartTime: 200,", "StartTime: -400,");
+    let neg_maps = [one("neg.qua", &neg_text)];
+    let mut neg_req = request(Game::Osu, &neg_maps);
+    neg_req.sv_mode = SvMode::Const;
+    let neg_osu_text = write(&neg_maps, &neg_req).unwrap().files[0].text.clone();
+    let neg_green = neg_osu_text
+        .split("[TimingPoints]")
+        .nth(1)
+        .unwrap()
+        .split("[HitObjects]")
+        .next()
+        .unwrap()
+        .lines()
+        .find(|line| line.split(',').nth(6) == Some("0"))
+        .expect("osu const mode writes green line at earliest negative note");
+    assert!(neg_green.starts_with("-400,"), "{neg_green}");
+    let neg_out = one("x.osu", &neg_osu_text);
+    for ms in [-400.0, 0.0, 1000.0, 2000.0, 8000.0] {
+        let now = speed(&neg_out, ms);
+        assert!((now - 200.0).abs() < 4.0, "osu (-400) at {ms}: {now}");
+    }
+}
+
+#[test]
+fn summary_omits_removed_hold_and_roll_fields() {
+    let map = one("x.osu", &osu(4, &song(4, false)));
+    let value = serde_json::to_value(map.summary()).unwrap();
+    let object = value.as_object().unwrap();
+    assert!(!object.contains_key("holds"));
+    assert!(!object.contains_key("rolls"));
+    assert!(object.contains_key("notes"));
+    assert!(object.contains_key("mines"));
+}

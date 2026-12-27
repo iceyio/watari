@@ -245,8 +245,7 @@ fn sm_map(file: &SmFile, source: &SmChart) -> Map {
     };
     chart.metadata.title = subtitled(&latin(&meta.title_translit, &meta.title)).into();
     chart.metadata.artist = latin(&meta.artist_translit, &meta.artist).into();
-    #[allow(clippy::cast_possible_truncation)] // a float to int cast saturates
-    let preview = (meta.sample_start * 1_000_000.0) as i64;
+    let preview = chart.metadata.preview_time_us;
     Map {
         game: Game::Etterna,
         title_original: subtitled(&meta.title),

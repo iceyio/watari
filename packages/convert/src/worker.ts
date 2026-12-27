@@ -20,6 +20,7 @@ async function handle(request: Request, progress: Progress): Promise<unknown> {
 			);
 		}
 		void sweep();
+		await session?.close();
 		session = new Session(new Converter());
 		return session.open(request.inputs, progress);
 	}

@@ -499,6 +499,96 @@ describe('what stops a batch', () => {
 		expect(lockSettled).toBe(true);
 	});
 
+	test('discards the previous finished batch on startBatch(), open() and close()', async () => {
+		const created: string[] = [];
+		const removed: string[] = [];
+		const held = new Set<string>();
+		const files = new Map<string, Uint8Array<ArrayBuffer>>();
+		const root = {
+			getFileHandle: async (name: string) => {
+				created.push(name);
+				files.set(name, new Uint8Array());
+				return {
+					createSyncAccessHandle: async () => ({
+						write: (chunk: Uint8Array, opts?: { at?: number }) => {
+							const prev = files.get(name)!;
+							const at = opts?.at ?? prev.length;
+							const next = new Uint8Array(Math.max(prev.length, at + chunk.length));
+							next.set(prev);
+							next.set(chunk, at);
+							files.set(name, next);
+							return chunk.length;
+						},
+						close() {},
+						flush() {}
+					}),
+					getFile: async () => new Blob([files.get(name)!])
+				};
+			},
+			removeEntry: async (name: string) => {
+				removed.push(name);
+				files.delete(name);
+			}
+		};
+		vi.stubGlobal('navigator', {
+			storage: { getDirectory: async () => root },
+			locks: {
+				request: async (name: string, callback: () => Promise<void>) => {
+					held.add(name);
+					await callback();
+					held.delete(name);
+				}
+			}
+		});
+
+		const [from, opened] = await open(sets.osu);
+		const runBatch = async () => {
+			await from.startBatch('quaver', MAP_DEFAULTS);
+			await from.addToBatch({ song: opened.songs[0]!.id });
+			const finished = await from.finishBatch();
+			expect(finished.file).not.toBeNull();
+		};
+
+		// Batch 1 stays until batch 2 starts.
+		await runBatch();
+		expect(created).toHaveLength(1);
+		expect(removed).toEqual([]);
+		expect(held.has(created[0]!)).toBe(true);
+
+		// Starting batch 2 discards batch 1.
+		await from.startBatch('quaver', MAP_DEFAULTS);
+		expect(removed).toEqual([created[0]!]);
+		expect(held.has(created[0]!)).toBe(false);
+		await from.addToBatch({ song: opened.songs[0]!.id });
+		await from.finishBatch();
+		expect(created).toHaveLength(2);
+		expect(held.has(created[1]!)).toBe(true);
+
+		// open() discards batch 2.
+		await from.open([{ path: 'a.osz', file: await zip(sets.osu) }]);
+		expect(removed).toEqual([created[0]!, created[1]!]);
+		expect(held.has(created[1]!)).toBe(false);
+
+		// close() discards batch 3 and is idempotent.
+		await runBatch();
+		expect(created).toHaveLength(3);
+		expect(held.has(created[2]!)).toBe(true);
+		await from.close();
+		expect(removed).toEqual([created[0]!, created[1]!, created[2]!]);
+		expect(held.size).toBe(0);
+		await from.close();
+		expect(removed).toHaveLength(3);
+	});
+
+	test('opened charts omit removed holds and rolls fields', async () => {
+		const [, opened] = await open(sets.osu);
+		const chart = opened.songs[0]!.charts[0]!;
+		expect('holds' in chart).toBe(false);
+		expect('rolls' in chart).toBe(false);
+		expect(chart.notes).toBeGreaterThan(0);
+		expect(typeof chart.mines).toBe('number');
+	});
+
 	test('groups mixed-case song folders and skips .sm when .ssc exists', async () => {
 		const ssc =
 			'#TITLE:Test;\n#BPMS:0=120;\n#NOTEDATA:;\n#STEPSTYPE:dance-single;\n#DIFFICULTY:Challenge;\n#METER:1;\n#NOTES:\n1000\n0000\n0000\n0000\n;\n';

@@ -89,6 +89,7 @@ export class Session {
 				entries: BatchEntry[];
 		  }
 		| undefined;
+	#lastBatch: BatchFile | undefined;
 
 	constructor(converter: MapConverter, painter: Painter = new CanvasPainter()) {
 		this.#converter = converter;
@@ -97,6 +98,8 @@ export class Session {
 
 	/** Finds the songs in the files. Problems with single files do not stop the others. */
 	async open(inputs: InputFile[], progress: Progress = () => {}): Promise<Opened> {
+		await this.cancelBatch();
+		await this.#discardLastBatch();
 		const skipped: Skipped[] = [];
 		const listings: (Listing & { name: string })[] = [];
 		const skins: SkinInfo[] = [];
@@ -249,6 +252,7 @@ export class Session {
 
 	async startBatch(target: Game, settings: BatchSettings): Promise<void> {
 		await this.cancelBatch();
+		await this.#discardLastBatch();
 		this.#batch = {
 			target,
 			settings,
@@ -288,9 +292,16 @@ export class Session {
 			await this.cancelBatch();
 			return { fileName, file: null, entries };
 		}
-		const file = await batch.file.finish();
-		// The file stays, since it is downloaded from there.
+		let file: Blob;
+		try {
+			file = await batch.file.finish();
+		} catch (error) {
+			await this.cancelBatch();
+			throw error;
+		}
+		// The file stays until the next startBatch(), open() or close(), since it is downloaded from there.
 		this.#batch = undefined;
+		this.#lastBatch = batch.file;
 		return { fileName, file, entries };
 	}
 
@@ -298,6 +309,17 @@ export class Session {
 		const batch = this.#batch;
 		this.#batch = undefined;
 		await batch?.file.discard();
+	}
+
+	async #discardLastBatch(): Promise<void> {
+		const last = this.#lastBatch;
+		this.#lastBatch = undefined;
+		await last?.discard();
+	}
+
+	async close(): Promise<void> {
+		await this.cancelBatch();
+		await this.#discardLastBatch();
 	}
 
 	async #songOf(

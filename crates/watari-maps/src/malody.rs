@@ -436,6 +436,38 @@ fn place_timing(
     (time, effect, tempos)
 }
 
+/// Moves the first BPM point back by whole measures until it is at or before both 0:00 and the
+/// earliest non-mine note, matching where `write_mc` places beat 0.
+pub(crate) fn extend_first_bpm(chart: &mut RoxChart) {
+    let Some(index) = chart.timing_points.iter().position(TimingPoint::is_bpm) else {
+        return;
+    };
+    let TimingPoint::Bpm {
+        time_us,
+        bpm,
+        signature,
+    } = &mut chart.timing_points[index]
+    else {
+        return;
+    };
+    let earliest = chart
+        .notes
+        .iter()
+        .filter(|note| !note.is_mine())
+        .map(|note| note.time_us)
+        .fold(0, i64::min);
+    let measure = 60_000_000.0 / f64::from(*bpm) * f64::from((*signature).max(1));
+    if *time_us <= earliest || !measure.is_finite() || measure <= 0.0 {
+        return;
+    }
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    {
+        let measures = (time_us.saturating_sub(earliest) as f64 / measure).ceil();
+        *time_us = time_us.saturating_sub((measures * measure).ceil() as i64);
+    }
+    chart.timing_points.sort_by_key(TimingPoint::time_us);
+}
+
 pub(crate) fn write_mc(chart: &RoxChart, details: &Details) -> Result<String, String> {
     let ms = |us: i64| us as f64 / 1000.0;
     let bpms: Vec<(f64, f32, u8)> = chart

@@ -8,7 +8,7 @@ use rox::formats::sm::writer::{Song, Steps, write_ssc};
 use rox::model::{Hitsound, RoxChart, TimingPoint};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::malody::{Details, write_mc};
+use crate::malody::{Details, extend_first_bpm as extend_malody_bpm, write_mc};
 use crate::model::{Game, Map};
 use crate::read::some;
 
@@ -221,6 +221,11 @@ fn job<'a>(map: &'a Map, chart: &'a ChartRequest, name: String, request: &Reques
             seen.insert((ms, note.column, note.is_mine()))
         });
     }
+    if request.target == Game::Etterna {
+        rox.extend_first_bpm();
+    } else if request.target == Game::Malody && request.sv_mode == SvMode::Const {
+        extend_malody_bpm(&mut rox);
+    }
     if request.sv_mode == SvMode::Const {
         flatten_sv(&mut rox);
     }
@@ -268,6 +273,7 @@ fn job<'a>(map: &'a Map, chart: &'a ChartRequest, name: String, request: &Reques
 /// Replaces scroll velocity changes with ones that cancel BPM changes, so notes scroll at one speed.
 fn flatten_sv(chart: &mut RoxChart) {
     let base = common_bpm(chart);
+    let earliest_note = chart.notes.iter().map(|note| note.time_us).min().unwrap_or(0);
     let mut bpms: Vec<TimingPoint> = chart
         .timing_points
         .iter()
@@ -277,17 +283,28 @@ fn flatten_sv(chart: &mut RoxChart) {
     bpms.sort_by_key(TimingPoint::time_us);
     let mut flattened = Vec::with_capacity(bpms.len() * 2);
     let mut current_sv = 1.0_f32;
-    for tp in bpms {
+    for (index, tp) in bpms.into_iter().enumerate() {
         let Some(bpm) = tp.bpm_value() else {
             continue;
         };
         let time_us = tp.time_us();
-        flattened.push(tp);
         let sv = if (bpm - base).abs() < 1e-4 {
             1.0
         } else {
             base / bpm
         };
+        if index == 0 {
+            let sv_time = time_us.min(earliest_note).min(0);
+            if sv_time < time_us {
+                if (sv - current_sv).abs() > 1e-6 {
+                    flattened.push(TimingPoint::sv(sv_time, sv));
+                    current_sv = sv;
+                }
+                flattened.push(tp);
+                continue;
+            }
+        }
+        flattened.push(tp);
         if (sv - current_sv).abs() > 1e-6 {
             flattened.push(TimingPoint::sv(time_us, sv));
             current_sv = sv;
@@ -535,7 +552,6 @@ fn write_etterna(jobs: &mut [Job], request: &Request) -> Result<Written, String>
     let preview = jobs.iter().find_map(|job| job.preview_us(request));
     let mut steps = Vec::new();
     for (job, slot) in jobs.iter_mut().zip(&slots) {
-        job.chart.extend_first_bpm();
         let layout = Layout::new(&job.chart).map_err(|e| format!("{}: {e}", job.name))?;
         let audio = job.request.audio.clone().unwrap_or_default();
         steps.push(Steps {

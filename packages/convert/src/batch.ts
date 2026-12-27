@@ -89,10 +89,11 @@ async function storedFile() {
 	await new Promise<void>((resolve, reject) => {
 		navigator.locks
 			.request(name, () => {
-				resolve();
-				return new Promise<void>((done) => {
+				const held = new Promise<void>((done) => {
 					release = done;
 				});
+				resolve();
+				return held;
 			})
 			.catch(reject);
 	});
@@ -107,6 +108,7 @@ async function storedFile() {
 		throw error;
 	}
 	let open = true;
+	let removed = false;
 	let size = 0;
 	const close = () => {
 		if (open) access.close();
@@ -129,16 +131,22 @@ async function storedFile() {
 			}
 		}),
 		async file(): Promise<Blob> {
-			access.flush();
-			close();
+			try {
+				access.flush();
+			} finally {
+				close();
+			}
 			// The type decides what a phone does with the download.
 			const file = await handle.getFile();
 			return file.slice(0, file.size, 'application/zip');
 		},
 		async remove() {
+			if (removed) return;
+			removed = true;
 			close();
 			await root.removeEntry(name).catch(() => {});
 			release?.();
+			release = undefined;
 		}
 	};
 }

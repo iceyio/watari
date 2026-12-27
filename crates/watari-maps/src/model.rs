@@ -60,8 +60,6 @@ pub struct Summary {
     pub hp: Option<f32>,
     pub sounds: Vec<String>,
     pub notes: usize,
-    pub holds: usize,
-    pub rolls: usize,
     pub mines: usize,
     pub length_ms: i64,
     pub bpm_min: f32,
@@ -75,10 +73,6 @@ impl Map {
             .iter()
             .filter(|note| kind(&note.note_type))
             .count()
-    }
-
-    pub(crate) fn rolls(&self) -> usize {
-        self.notes_of(|kind| matches!(kind, NoteType::Burst { .. }))
     }
 
     pub(crate) fn mines(&self) -> usize {
@@ -149,8 +143,6 @@ impl Map {
             hp: self.hp,
             sounds,
             notes: self.chart.notes.len(),
-            holds: self.notes_of(|kind| matches!(kind, NoteType::Hold { .. })),
-            rolls: self.rolls(),
             mines: self.mines(),
             length_ms: end.saturating_sub(start) / 1000,
             bpm_min: bpms().fold(f32::MAX, f32::min),

@@ -230,7 +230,13 @@ pub fn assert_same(got: &[(f64, f64, u8, char)], want: &[(f64, f64, u8, char)], 
 
 /// The scroll velocity in force at a time, times the BPM there: what the player sees.
 pub fn speed(map: &Map, ms: f64) -> f64 {
-    let (mut bpm, mut sv) = (0.0, 1.0);
+    let mut bpm = map
+        .chart
+        .timing_points
+        .iter()
+        .find_map(rox::TimingPoint::bpm_value)
+        .map_or(0.0, f64::from);
+    let mut sv = 1.0;
     for tp in &map.chart.timing_points {
         if tp.time_us() as f64 / 1e3 <= ms {
             bpm = tp.bpm_value().map_or(bpm, f64::from);
