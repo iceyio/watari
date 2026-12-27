@@ -704,6 +704,31 @@ describe('from the other games', () => {
 	});
 });
 
+test('caps frame lookups, zero-padding length and stage decorations', async () => {
+	const zeros = '0'.repeat(16_000);
+	const manyMissing = Array.from(
+		{ length: 1_200 },
+		(_, i) => `_d${i}\nframe=x/${zeros}0-239\nsize=10,10\npos=683,384`
+	).join('\n');
+	const start = performance.now();
+	const missing = await changed(manyMissing);
+	expect(performance.now() - start).toBeLessThan(2000);
+	expect(missing.four.keys).toBe(4);
+
+	const manySolid = Array.from(
+		{ length: 1_200 },
+		(_, i) => `_s${i}\ntype=2\ncolor=#ff0000\nsize=100,100\npos=683,384\nzindex=0`
+	).join('\n');
+	const solid = await changed(manySolid);
+	const added = solid.four.backdrop?.art.parts?.layers.filter(({ art }) =>
+		art.name.startsWith('_s')
+	);
+	expect(added).toBeDefined();
+	expect(added!.length).toBeGreaterThan(900);
+	expect(added!.length).toBeLessThan(1_000);
+	expect(solid.four.backdrop?.art.parts?.layers.length).toBeLessThanOrEqual(1_000);
+});
+
 /** Real skins, which are not part of the repository. `MALODY_SKINS` is a folder with .msz files. */
 const samples = fileURLToPath(new URL('../../../reference/', import.meta.url));
 const folder = process.env.MALODY_SKINS ?? samples;

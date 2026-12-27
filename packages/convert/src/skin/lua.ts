@@ -756,7 +756,8 @@ export class Reader {
 					table.actor = String(of.key.value);
 					return table;
 				}
-				if (name === 'string.find' || name === 'string.match') return this.#find(a, b);
+				if (name === 'string.find') return this.#find(a, b);
+				if (name === 'string.match') return this.#match(a, b);
 				if (name === 'string.gsub') return replaced(a, b, values[2] ?? null, this.host);
 				if (name === 'string.lower') return typeof a === 'string' ? a.toLowerCase() : UNKNOWN;
 				if (name === 'Sprite.LinearFrames') return linear(a, b, this.host);
@@ -802,7 +803,8 @@ export class Reader {
 			if (method === 'GetMetricB') return Number(text) !== 0;
 			return Number(text) || 0;
 		}
-		if (method === 'find' || method === 'match') return this.#find(on, a);
+		if (method === 'find') return this.#find(on, a);
+		if (method === 'match') return this.#match(on, a);
 		if (method === 'gsub') return replaced(on, a, b, this.host);
 		// Notes fall down in the neutral skin, which Etterna calls reverse, and nothing is shrunk.
 		if (method === 'UsingReverse') return true;
@@ -823,6 +825,15 @@ export class Reader {
 		const at = text.search(pattern);
 		return at < 0 ? null : at + 1;
 	}
+
+	#match(text: Value, part: Value): Value {
+		if (typeof part !== 'string') return UNKNOWN;
+		if (text === UNKNOWN) return part.toLowerCase() === 'reverse' ? 'reverse' : UNKNOWN;
+		if (typeof text !== 'string') return UNKNOWN;
+		const pattern = patternOf(part, text, this.host);
+		if (!pattern) return UNKNOWN;
+		return pattern.exec(text)?.[0] ?? null;
+	}
 }
 
 /** `text:gsub(part, by)`, without the number of changes. */
@@ -831,9 +842,11 @@ function replaced(text: Value, part: Value, by: Value, host: Host): Value {
 		return UNKNOWN;
 	const pattern = patternOf(part, text, host);
 	if (!pattern || by.includes('%')) return UNKNOWN;
-	const result = text.replaceAll(pattern, () => by);
-	host.spend(result.length);
-	return result;
+	host.spend(text.length);
+	return text.replaceAll(pattern, () => {
+		host.spend(Math.max(1, by.length));
+		return by;
+	});
 }
 
 const CLASSES: Record<string, string> = {
@@ -911,10 +924,19 @@ function load(path: Value, argument: Value): Table {
 
 /** The frames of a sheet one after the other. */
 function linear(count: Value, seconds: Value, host: Host): Value {
-	if (typeof count !== 'number' || typeof seconds !== 'number') return UNKNOWN;
+	if (
+		typeof count !== 'number' ||
+		typeof seconds !== 'number' ||
+		!Number.isFinite(count) ||
+		!Number.isFinite(seconds) ||
+		count <= 0 ||
+		seconds < 0
+	)
+		return UNKNOWN;
+	const total = Math.min(Math.ceil(count), 256);
 	const list = new Table();
-	host.spend(Math.min(Math.max(count, 0), 256));
-	for (let i = 0; i < Math.min(count, 256); i++) {
+	host.spend(total);
+	for (let i = 0; i < total; i++) {
 		const frame = new Table();
 		frame.entries.set('Frame', i).set('Delay', seconds / count);
 		list.entries.set(i + 1, frame);

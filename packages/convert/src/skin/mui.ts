@@ -92,9 +92,11 @@ export interface Mui {
 
 /** Undefined if it would be outside of the skin. */
 function resolve(folder: string, path: string): string | undefined {
+	if (/^[/\\]/.test(path)) return undefined;
 	const parts = folder === '' ? [] : folder.split('/');
 	for (const part of path.replaceAll('\\', '/').split('/'))
-		if (part === '..') {
+		if (part === '' || part === '.') continue;
+		else if (part === '..') {
 			if (parts.pop() === undefined) return undefined;
 		} else parts.push(part);
 	return safePath(parts.join('/')) ?? undefined;

@@ -40,7 +40,8 @@ export class Message {
 		for (let at = 0; at < data.length;) {
 			if (++count.fields > MAX_FIELDS) throw new ProtoError('There are too many fields.');
 			const tag = varint(data, at);
-			const wire = tag.size % 8;
+			if (tag.size > 0xffff_ffff) throw new ProtoError('A field tag is too large.');
+			const wire = tag.int & 7;
 			at = tag.end;
 			let value: Value;
 			if (wire === 0) {
@@ -56,7 +57,7 @@ export class Message {
 			} else {
 				throw new ProtoError(`Wire type ${wire} is not supported.`);
 			}
-			const number = Math.floor(tag.size / 8);
+			const number = tag.int >>> 3;
 			const values = this.fields.get(number);
 			if (values) values.push(value);
 			else this.fields.set(number, [value]);

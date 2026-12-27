@@ -2,6 +2,7 @@ import * as fc from 'fast-check';
 import { describe, expect, test, vi } from 'vitest';
 import { Budget, LIMITS, listArchive } from '../src/archive.ts';
 import { Folder } from '../src/skin/folder.ts';
+import { number } from '../src/skin/ini.ts';
 import { Names, safeName, safePath } from '../src/paths.ts';
 import { InputError } from '../src/types.ts';
 import { Session } from '../src/session.ts';
@@ -156,6 +157,15 @@ describe('names', () => {
 			'a (3).mp3'
 		]);
 	});
+});
+
+test('skin.ini number parsing rejects long digit runs quickly', () => {
+	const start = performance.now();
+	expect(number(`${'1'.repeat(30_000)}x`)).toBeUndefined();
+	expect(performance.now() - start).toBeLessThan(500);
+	expect([number('42'), number('42.'), number('42.5'), number('.5'), number('-3.14')]).toEqual([
+		42, 42, 42.5, 0.5, -3.14
+	]);
 });
 
 test('hostile metadata stays inside the map', async () => {

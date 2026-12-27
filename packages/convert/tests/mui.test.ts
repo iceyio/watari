@@ -122,8 +122,14 @@ describe('directives', () => {
 			'a/b.mui': '@include main.mui'
 		});
 		expect([...loop.nodes.keys()]).toEqual(['a', 'c']);
-		const outside = await parse('@include ../../x.mui\na\n@include none.mui');
+		const outside = await parse('@include ../../x.mui\na\n@include /shared.mui\n@include none.mui');
 		expect(outside.nodes.has('a')).toBe(true);
+		const files: Record<string, string> = {
+			'a/sub/main.mui': '@include ./../shared.mui\nmain',
+			'a/shared.mui': 'shared'
+		};
+		const relative = await parseMui(async (path) => files[path], 'a/sub/main.mui', 4);
+		expect([...relative.nodes.keys()]).toEqual(['shared', 'main']);
 	});
 
 	test('atlases, sounds, tilt, author and version', async () => {
@@ -161,6 +167,24 @@ test('lines made to be slow are read at once', async () => {
 	parsePlist(`<${'a'.repeat(200_000)}`);
 	// It took minutes before.
 	expect(performance.now() - start).toBeLessThan(2000);
+});
+
+test('parsePlist handles empty dicts, invalid sizes and unknown entities', () => {
+	const parsed = parsePlist(
+		`<?xml version="1.0"?><plist><dict>
+			<key>frames</key><dict>
+				<key>empty.png</key><dict/>
+				<key>bad.png</key><dict><key>frame</key><string>{{50,50},{-10,-10}}</string></dict>
+				<key>badSource.png</key><dict><key>frame</key><string>{{0,0},{10,10}}</string><key>sourceSize</key><string>{-5,10}</string></dict>
+				<key>good.png</key><dict><key>frame</key><string>{{0,0},{10,10}}</string></dict>
+			</dict>
+			<key>metadata</key><dict>
+				<key>textureFileName</key><string>&toString;.png</string>
+			</dict>
+		</dict></plist>`
+	);
+	expect(parsed.image).toBe('&toString;.png');
+	expect([...parsed.frames.keys()]).toEqual(['good.png']);
 });
 
 test('the length of a script counts each time it is included', async () => {

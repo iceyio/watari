@@ -230,7 +230,15 @@ describe('ways of writing a noteskin', () => {
 			'plays itself',
 			`return Def.Sprite { Texture = "_note.png", InitCommand = function(self) ${'self:playcommand("Init") '.repeat(10)} end }`
 		],
-		['doubles a text', `local a = "aa" ${'a = a .. a '.repeat(40)} return ${note}`]
+		['doubles a text', `local a = "aa" ${'a = a .. a '.repeat(40)} return ${note}`],
+		[
+			'disables its limit with 0/0',
+			`Sprite.LinearFrames(0/0, 1) return Def.ActorFrame { ${'LoadActor("Down Tap Note.lua"), '.repeat(10)} }`
+		],
+		[
+			'expands a gsub replacement',
+			`local a = "aa" ${'a = a .. a '.repeat(13)} a = string.gsub(a, "a", a) return ${note}`
+		]
 	])('refuses a noteskin that %s without end', async (_, script) => {
 		const { skins, skipped } = await open({
 			'dance/Loop/metrics.ini': metrics,
@@ -239,6 +247,24 @@ describe('ways of writing a noteskin', () => {
 		});
 		expect(skins).toEqual([]);
 		expect(skipped[0]?.reason).toBe('The scripts of this noteskin take too much work to read.');
+	});
+
+	it('returns the matched text from string.match and :match', async () => {
+		const { picture } = await convert(
+			{
+				'Match/NoteSkin.lua': script,
+				'Match/Down Tap Note.lua': `
+local a = string.match("Down Tap Note", "Down")
+if a == "Down" then
+	return Def.Sprite { Texture = ("Down"):match("Down") .. ".png" }
+end
+return Def.Sprite { Texture = "wrong.png" }`,
+				'Match/Down.png': png(64, 64, GREEN),
+				'Match/wrong.png': png(64, 64, RED)
+			},
+			'quaver'
+		);
+		expect(middle(picture('4k/HitObjects/note-hitobject-1.png'))).toEqual(GREEN);
 	});
 
 	it('is not slowed down by a long name full of brackets', async () => {

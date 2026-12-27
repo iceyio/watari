@@ -282,8 +282,8 @@ export function readScript(source: string, skin: SkinFile, modules: Module[]): n
 		vars: {},
 		metric: () => undefined,
 		spend(more) {
-			work += more;
-			if (work > MOST_WORK) throw new LuaError('It takes too many steps.');
+			if (!(more >= 0) || !((work += more) <= MOST_WORK))
+				throw new LuaError('It takes too many steps.');
 		},
 		ask: answer
 	});

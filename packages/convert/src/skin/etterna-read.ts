@@ -348,8 +348,7 @@ class Noteskin {
 	}
 
 	#spend(work: number): void {
-		this.#work += work;
-		if (this.#work > MOST_WORK) throw new InputError(TOO_MUCH);
+		if (!(work >= 0) || !((this.#work += work) <= MOST_WORK)) throw new InputError(TOO_MUCH);
 	}
 
 	metric(group: string, key: string): string | undefined {

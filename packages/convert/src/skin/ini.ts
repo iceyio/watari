@@ -21,7 +21,7 @@ export class Section {
 const HUGE = 100_000;
 
 export function number(text: string | undefined): number | undefined {
-	if (text === undefined || !/^\s*[+-]?(\d+\.?\d*|\.\d+)\s*$/.test(text)) return undefined;
+	if (text === undefined || !/^\s*[+-]?(\d+(?:\.\d*)?|\.\d+)\s*$/.test(text)) return undefined;
 	const value = Number(text);
 	return Math.abs(value) <= HUGE ? value : undefined;
 }

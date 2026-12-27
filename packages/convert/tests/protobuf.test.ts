@@ -68,6 +68,7 @@ describe('protobuf', () => {
 		['a length past the end', '12 05 41'],
 		['a length above 32 bits', '12 81 80 80 80 10 41'],
 		['a varint of 11 bytes', '08 ffffffffffffffffffff 01'],
+		['a tag above 32 bits', '87 80 80 80 80 80 80 80 80 01 00'],
 		['wire type 3', '0b'],
 		['wire type 4', '0c']
 	])('refuses %s', (_, data) => {

@@ -42,6 +42,9 @@ import { parseMui, TO_UNITS, type Mui, type MuiNode, type Point } from './mui.ts
 const SCRIPT = /^script-key-(\d+)k\.mui$/;
 /** Notes are drawn at this level. */
 const NOTES = 10;
+const MOST_LOOKUPS = 20_000;
+const MOST_DECORATIONS = 1_000;
+const MOST_DIGITS = 16;
 /** The box of a node, and the point that it is placed by and turns around. */
 interface Pivoted extends Box {
 	pivot: Point;
@@ -71,9 +74,10 @@ export async function readMalody(
 		return known;
 	};
 	let skin: Skin | null = null;
+	const lookups = { count: 0 };
 	for (const keys of keyCounts) {
 		const mui = await parseMui(text, scripts.get(keys) ?? '', keys);
-		const pictures = new Pictures(folder);
+		const pictures = new Pictures(folder, lookups);
 		for (const path of folder.paths())
 			if (/^[^/]+\.plist$/.test(path)) await pictures.addAtlas(path);
 		for (const path of mui.atlases) await pictures.addAtlas(path);
@@ -138,9 +142,13 @@ class Pictures {
 	#folder: Folder;
 	#frames = new Map<string, Art>();
 	#atlases = new Set<string>();
+	#budget: { count: number };
+	#framesCache = new Map<string, (Art | null)[]>();
+	#firstCache = new Map<string, Art | null>();
 
-	constructor(folder: Folder) {
+	constructor(folder: Folder, budget: { count: number }) {
 		this.#folder = folder;
+		this.#budget = budget;
 	}
 
 	async addAtlas(path: string): Promise<void> {
@@ -154,9 +162,17 @@ class Pictures {
 			(await this.#folder.art(path.replace(/plist$/i, 'png'))) ??
 			(beside ? await this.#folder.art(beside) : null);
 		if (!sheet) return;
+		let loaded = false;
 		for (const [name, frame] of frames) {
 			const art = cut(sheet, name, frame);
-			if (art) this.#frames.set(name.toLowerCase(), art);
+			if (art) {
+				this.#frames.set(name.toLowerCase(), art);
+				loaded = true;
+			}
+		}
+		if (loaded) {
+			this.#framesCache.clear();
+			this.#firstCache.clear();
 		}
 	}
 
@@ -173,33 +189,90 @@ class Pictures {
 		return text ? this.#find(node?.path(key), text) : null;
 	}
 
-	/** `name/0-9` stands for `name-0.png` to `name-9.png`. */
-	async frames(node: MuiNode | undefined, key: string): Promise<(Art | null)[]> {
+	#range(node: MuiNode | undefined, key: string) {
 		const text = node?.get(key) ?? '';
 		const [, name, from = '', to = from] = /^(.*)\/(\d+)(?:-(\d+))?$/.exec(text) ?? [];
-		const start = node?.path(key)?.replace(/\/[\d-]+$/, '');
-		if (name === undefined) return [];
-		const found: (Art | null)[] = [];
+		if (name === undefined || from.length > MOST_DIGITS || to.length > MOST_DIGITS) return null;
 		const first = Number(from);
 		const end = Number(to);
-		if (!Number.isSafeInteger(first) || !Number.isSafeInteger(end) || first > end) return [];
-		const count = Math.min(end - first + 1, MOST_FRAMES);
-		for (let i = 0; i < count; i++) {
-			const n = first + i;
-			let art: Art | null = null;
-			// The numbers of the files may be filled up with zeros or not.
-			for (const digits of new Set([String(n), String(n).padStart(from.length, '0')]))
-				art ??= await this.#find(start && `${start}-${digits}.png`, `${name}-${digits}.png`);
-			found.push(art);
+		if (!Number.isSafeInteger(first) || !Number.isSafeInteger(end) || first > end) return null;
+		const start = node?.path(key)?.replace(/\/[\d-]+$/, '');
+		return { name, start, from, first, end };
+	}
+
+	async #frameAt(
+		start: string | undefined,
+		name: string,
+		from: string,
+		n: number
+	): Promise<Art | null> {
+		let art: Art | null = null;
+		// The numbers of the files may be filled up with zeros or not.
+		for (const digits of new Set([String(n), String(n).padStart(from.length, '0')]))
+			art ??= await this.#find(start && `${start}-${digits}.png`, `${name}-${digits}.png`);
+		return art;
+	}
+
+	/** `name/0-9` stands for `name-0.png` to `name-9.png`. */
+	async frames(
+		node: MuiNode | undefined,
+		key: string,
+		limit = MOST_FRAMES
+	): Promise<(Art | null)[]> {
+		const range = this.#range(node, key);
+		if (!range) return [];
+		const { name, start, from, first, end } = range;
+		const count = Math.min(end - first + 1, limit);
+		const cacheKey = JSON.stringify([start ?? '', node?.get(key) ?? '', count]);
+		const cached = this.#framesCache.get(cacheKey);
+		if (cached) return cached;
+		if (this.#budget.count + count > MOST_LOOKUPS) {
+			this.#budget.count = MOST_LOOKUPS + 1;
+			return [];
 		}
+		this.#budget.count += count;
+		const found: (Art | null)[] = [];
+		for (let i = 0; i < count; i++) found.push(await this.#frameAt(start, name, from, first + i));
+		this.#framesCache.set(cacheKey, found);
 		return found;
 	}
 
 	/** The frames, or the single picture of a node. */
-	async strip(node: MuiNode | undefined, key: string, ms: number): Promise<Strip | null> {
-		const frames = (await this.frames(node, key)).filter((art) => art !== null);
-		const [first = key === 'frame' ? await this.art(node, 'tex') : null, ...rest] = frames;
-		return first && { frames: [first, ...rest], ms };
+	async strip(
+		node: MuiNode | undefined,
+		key: string,
+		ms: number,
+		firstOnly = false
+	): Promise<Strip | null> {
+		if (!firstOnly) {
+			const frames = (await this.frames(node, key)).filter((art) => art !== null);
+			const [first = key === 'frame' ? await this.art(node, 'tex') : null, ...rest] = frames;
+			return first && { frames: [first, ...rest], ms };
+		}
+		const range = this.#range(node, key);
+		let first: Art | null = null;
+		if (range) {
+			const { name, start, from, first: startIndex, end } = range;
+			const cacheKey = JSON.stringify([start ?? '', node?.get(key) ?? '']);
+			const cached = this.#firstCache.get(cacheKey);
+			if (cached !== undefined) {
+				first = cached;
+			} else {
+				const count = Math.min(end - startIndex + 1, MOST_FRAMES);
+				let exhausted = false;
+				for (let i = 0; i < count; i++) {
+					if (++this.#budget.count > MOST_LOOKUPS) {
+						exhausted = true;
+						break;
+					}
+					first = await this.#frameAt(start, name, from, startIndex + i);
+					if (first) break;
+				}
+				if (!exhausted) this.#firstCache.set(cacheKey, first);
+			}
+		}
+		if (!first && key === 'frame') first = await this.art(node, 'tex');
+		return first && { frames: [first], ms };
 	}
 }
 
@@ -208,7 +281,17 @@ function cut(sheet: Art, frame: string, place: Frame): Art | null {
 	const { x, y, rotated, offset, source } = place;
 	const [width, height] = rotated ? [place.height, place.width] : [place.width, place.height];
 	const name = `${sheet.name}: ${frame}`;
-	if (x < 0 || y < 0 || x + width > sheet.width || y + height > sheet.height) return null;
+	if (
+		x < 0 ||
+		y < 0 ||
+		width < 1 ||
+		height < 1 ||
+		source.width < 1 ||
+		source.height < 1 ||
+		x + width > sheet.width ||
+		y + height > sheet.height
+	)
+		return null;
 	try {
 		checkSize(name, Math.round(source.width), Math.round(source.height));
 	} catch (error) {
@@ -351,7 +434,7 @@ class Reader {
 				return `Its script has no place for the notes of column ${n}.`;
 			const tap =
 				(await this.#pictures.art(node, 'tex')) ??
-				(await this.#pictures.strip(node, 'frame', 0))?.frames[0] ??
+				(await this.#pictures.strip(node, 'frame', 0, true))?.frames[0] ??
 				null;
 			const near = this.#box(node, tap, 4, 'pos2', 'size2');
 			if (near.width < 1 || near.height < 1)
@@ -430,7 +513,7 @@ class Reader {
 		const judge = nodes.get('judge-1');
 		const burst =
 			judge &&
-			this.#box(judge, (await this.#pictures.strip(judge, 'frame', 0))?.frames[0] ?? null, 6);
+			this.#box(judge, (await this.#pictures.strip(judge, 'frame', 0, true))?.frames[0] ?? null, 6);
 		if (judge && burst) layout.judgementY = this.#middle(judge, burst).y;
 		const combo = nodes.get('score-combo');
 		if (combo) {
@@ -522,7 +605,7 @@ class Reader {
 				['tap', 'frame', 'tapScale'],
 				['hold', 'frame2', 'holdScale']
 			] as const) {
-				const strip = await this.#pictures.strip(node, key, ms);
+				const strip = await this.#pictures.strip(node, key, ms, Boolean(layout[kind]));
 				if (!strip) continue;
 				const [start] = strip.frames;
 				const plainBox = this.#box(node, start);
@@ -558,7 +641,7 @@ class Reader {
 			if (!colour) return null;
 			art = drawn(node.name, 'fill', colour, 1, 1);
 		} else {
-			const frames = (await this.#pictures.strip(node, 'frame', 0))?.frames;
+			const frames = (await this.#pictures.strip(node, 'frame', 0, true))?.frames;
 			art = frames?.[0] ?? null;
 		}
 		if (!art) return null;
@@ -581,7 +664,10 @@ class Reader {
 		const all: Decoration[] = [];
 		for (const node of this.#mui.nodes.values()) {
 			const found = node.name.startsWith('_') && (await this.#decoration(node));
-			if (found) all.push(found);
+			if (found) {
+				all.push(found);
+				if (all.length >= MOST_DECORATIONS) break;
+			}
 		}
 		decorate(layout, left, all);
 	}
@@ -594,7 +680,7 @@ class Reader {
 		if (judge) {
 			const moving = judge.number('type', judge.get('frame2') ? 3 : 1) === 3;
 			const ms = moving ? Math.max(1, judge.number('interval', 10)) : 50;
-			const single = moving ? [] : await this.#pictures.frames(judge, 'frame');
+			const single = moving ? [] : await this.#pictures.frames(judge, 'frame', 4);
 			const [scaler] = single;
 			for (const [rank, grade] of GRADES) {
 				const still = single[grade];
@@ -618,7 +704,7 @@ class Reader {
 	}
 
 	async #digits(node: MuiNode | undefined): Promise<Digits | null> {
-		const frames = await this.#pictures.frames(node, 'frame');
+		const frames = await this.#pictures.frames(node, 'frame', 12);
 		const [zero] = frames;
 		if (!node || !zero || frames.slice(0, 10).filter(Boolean).length < 10) return null;
 		const size = node.point('fsize')?.y || zero.height * TO_UNITS;
