@@ -25,6 +25,16 @@ https://github.com/user-attachments/assets/57334ffe-d9bd-49b8-afb7-4015b18abb5a
 
 **Keys:** 1K to 10K, in Etterna 4K to 8K for maps, and 4K and 7K for skins
 
+## More previews
+
+### SV
+
+https://github.com/user-attachments/assets/5b275166-d15b-4269-bb1a-903dac802d5d
+
+### 7K
+
+https://github.com/user-attachments/assets/999136aa-9564-4d96-b735-d715ac63b7e4
+
 ## Screenshots
 
 ### Map
