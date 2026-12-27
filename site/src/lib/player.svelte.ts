@@ -27,8 +27,10 @@ export class Player<Key> {
 		const run = this.#run;
 		const decoded = this.decode(file);
 		const context = this.#context;
-		// Safari only allows this during the click, so it does not wait for the file.
-		const [buffer] = await Promise.all([decoded, context?.resume()]);
+		// Safari only allows this during the click, so it does not wait for the file. The sound does not
+		// wait for this either: in Firefox it never ends without a sound device.
+		context?.resume().catch(() => {});
+		const buffer = await decoded;
 		if (run !== this.#run || !context) return;
 		const node = context.createBufferSource();
 		node.buffer = buffer;
