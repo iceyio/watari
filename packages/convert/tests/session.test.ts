@@ -223,6 +223,52 @@ test('only a PNG or JPEG of a sane size can be chosen', async () => {
 	).rejects.toThrow('bg.jpg is missing');
 });
 
+test('only MP3, OGG or WAV audio can be chosen, and .flac is ignored as fallback', async () => {
+	const mp3Sync = new Uint8Array([0xff, 0xfb, 0x90, 0x64]);
+	const ogg = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 2, 0, 0]);
+	const wav = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]);
+	const flac = new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0x22]);
+
+	const [from, { songs }] = await open(sets.osu);
+	const chart = songs[0]!.charts[0]!;
+	expect(await (await from.audio({ chart: chart.id }))?.arrayBuffer()).toEqual(audio.buffer);
+
+	for (const [name, data, expectedExt] of [
+		['track.wav', audio, 'mp3'],
+		['raw.bin', mp3Sync, 'mp3'],
+		['track.mp3', ogg, 'ogg'],
+		['track.ogg', wav, 'wav']
+	] as const) {
+		const choice = { path: name, file: new Blob([data]) };
+		expect(await from.audio(choice)).toBeInstanceOf(Blob);
+		const { file } = await from.convert(request(songs[0]!, 'quaver', { audio: choice }));
+		const expectedName = name.replace(/\.[^.]+$/, `.${expectedExt}`);
+		expect([...(await unzip(file)).keys()]).toContain(expectedName);
+	}
+
+	for (const [name, data] of [
+		['song.flac', flac],
+		['notes.txt', new TextEncoder().encode('hello')]
+	] as const) {
+		const choice = { path: name, file: new Blob([data]) };
+		await expect(from.audio(choice)).rejects.toThrow(
+			`${name} is not an MP3, OGG or WAV audio file.`
+		);
+		await expect(from.convert(request(songs[0]!, 'quaver', { audio: choice }))).rejects.toThrow(
+			`${name} is not an MP3, OGG or WAV audio file.`
+		);
+	}
+
+	// .flac is not picked up by AUDIO fallback when the referenced audio file is missing.
+	const [onlyFlac, opened] = await open({
+		'a.osu': sample('osu/mania_4k.osu'),
+		'other.flac': flac
+	});
+	expect(await onlyFlac.audio({ chart: opened.songs[0]!.charts[0]!.id })).toBeNull();
+	const converted = await onlyFlac.convert(request(opened.songs[0]!, 'quaver'));
+	expect([...(await unzip(converted.file)).keys()]).not.toContain('other.flac');
+});
+
 test('a song of the target game is refused', async () => {
 	const [from, { songs }] = await open(sets.osu);
 	await expect(from.convert(request(songs[0]!, 'osu'))).rejects.toThrow('already for this game');

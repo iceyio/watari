@@ -1,6 +1,7 @@
 import {
 	Cancelled,
 	InputError,
+	type AudioSource,
 	type Batch,
 	type BatchItem,
 	type BatchSettings,
@@ -19,6 +20,7 @@ export type Request =
 	| { method: 'open'; inputs: InputFile[] }
 	| { method: 'notes'; chart: number }
 	| { method: 'picture'; source: PictureSource; large: boolean }
+	| { method: 'audio'; source: AudioSource }
 	| { method: 'convert'; request: ConvertRequest }
 	| { method: 'look'; skin: number; keys: number; rhythm: number }
 	| { method: 'convertSkin'; request: SkinRequest }
@@ -55,6 +57,11 @@ export class Client {
 	/** A copy to show, small or as large as the page. Null if the file is there and only cannot be shown. */
 	picture(source: PictureSource, large = false): Promise<ImageBitmap | null> {
 		return this.#ask({ method: 'picture', source, large }) as Promise<ImageBitmap | null>;
+	}
+
+	/** An audio file to validate or preview. Null if missing. */
+	audio(source: AudioSource): Promise<Blob | null> {
+		return this.#ask({ method: 'audio', source }) as Promise<Blob | null>;
 	}
 
 	convert(request: ConvertRequest): Promise<Converted> {

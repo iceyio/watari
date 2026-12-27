@@ -9,6 +9,8 @@
 		type SoundMode,
 		type SvMode
 	} from '@watari/convert';
+	import AudioField from './AudioField.svelte';
+	import CompactDrop from './CompactDrop.svelte';
 	import MapOptions, { SOUND_OPTIONS, SV_OPTIONS, type Emptied } from './MapOptions.svelte';
 	import PictureField from './PictureField.svelte';
 	import Preview from './Preview.svelte';
@@ -92,6 +94,18 @@
 		return String(value ?? MAP_DEFAULTS.hp);
 	}
 
+	function songMediaName(kind: 'audio' | 'background' | 'banner'): string {
+		if (kind === 'audio') {
+			if (edit.audio === null) return 'None';
+			if (edit.audio === 'keep') return picked.find((chart) => chart.audio)?.audio || 'None';
+			return edit.audio.path;
+		}
+		const choice = edit.pictures[kind];
+		if (choice === null) return 'None';
+		if (choice === 'keep') return picked.find((chart) => chart[kind])?.[kind] || 'None';
+		return choice.path;
+	}
+
 	function metaText(row: RowEdit): string {
 		const parts = [
 			`${row.chart.keys}K`,
@@ -105,14 +119,19 @@
 		if (row.creator.trim()) parts.push(row.creator.trim());
 		if (row.offset !== null) parts.push(`${row.offset >= 0 ? '+' : ''}${row.offset} ms`);
 		if (target !== 'etterna' && row.preview.trim()) parts.push(`preview ${row.preview.trim()}`);
+		if (row.audio) parts.push('custom audio');
+		if (target !== 'etterna' && row.background) parts.push('custom bg');
+		if (target === 'quaver' && row.banner) parts.push('custom banner');
 		return parts.join(', ');
 	}
 
 	function hasOverride(row: RowEdit): boolean {
-		const base = row.creator.trim() !== '' || row.offset !== null;
+		const base = row.creator.trim() !== '' || row.offset !== null || row.audio !== null;
 		const osu = target === 'osu' && (row.od !== null || row.hp !== null);
-		const nonEtterna = target !== 'etterna' && row.preview.trim() !== '';
-		return base || osu || nonEtterna;
+		const nonEtterna =
+			target !== 'etterna' && (row.preview.trim() !== '' || row.background !== null);
+		const quaver = target === 'quaver' && row.banner !== null;
+		return base || osu || nonEtterna || quaver;
 	}
 
 	function resetRow(row: RowEdit) {
@@ -122,7 +141,12 @@
 		}
 		row.creator = '';
 		row.offset = null;
-		if (target !== 'etterna') row.preview = '';
+		row.audio = null;
+		if (target !== 'etterna') {
+			row.preview = '';
+			row.background = null;
+		}
+		if (target === 'quaver') row.banner = null;
 		onchange();
 	}
 </script>
@@ -278,6 +302,36 @@
 									</label>
 								{/if}
 							</div>
+							<div class="grid gap-2">
+								<CompactDrop
+									kind="audio"
+									label="Audio"
+									fallback={songMediaName('audio')}
+									bind:value={row.audio}
+									{client}
+									{onchange}
+								/>
+								{#if target !== 'etterna'}
+									<CompactDrop
+										kind="background"
+										label="Background"
+										fallback={songMediaName('background')}
+										bind:value={row.background}
+										{client}
+										{onchange}
+									/>
+								{/if}
+								{#if target === 'quaver'}
+									<CompactDrop
+										kind="banner"
+										label="Banner"
+										fallback={songMediaName('banner')}
+										bind:value={row.banner}
+										{client}
+										{onchange}
+									/>
+								{/if}
+							</div>
 						</div>
 					{/if}
 				</li>
@@ -412,6 +466,7 @@
 
 	<fieldset class="grid cols-fit-56 gap-4">
 		<legend class="col-span-full mb-0">Media</legend>
+		<AudioField charts={picked} {client} bind:choice={edit.audio} {onchange} />
 		{#each [{ kind: 'background', label: 'Background' }, { kind: 'banner', label: 'Banner' }] as const as { kind, label } (kind)}
 			{#if kind === 'background' || (target !== 'osu' && target !== 'malody')}
 				<PictureField

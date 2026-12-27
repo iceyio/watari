@@ -101,6 +101,62 @@ describe.each(directions(games))('a map from %s to %s', (from, to) => {
 		expect([...removed.files.keys()].some((path) => path.endsWith('bg.jpg'))).toBe(false);
 	});
 
+	test('song audio replacement and removal', async () => {
+		const mp3 = new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 9, 8, 7]);
+		const replaced = await convert({
+			audio: { path: 'new, track.wav', file: new Blob([mp3]) }
+		});
+		for (const chart of replaced.charts) expect(chart.audio).toBe('new_ track.mp3');
+		const names = [...replaced.files.keys()].map((path) => path.split('/').at(-1));
+		expect(names).toContain('new_ track.mp3');
+		expect(names).not.toContain('audio.mp3');
+
+		const removed = await convert({ audio: null });
+		for (const chart of removed.charts) expect(chart.audio).toBe('');
+		expect([...removed.files.keys()].some((path) => path.endsWith('audio.mp3'))).toBe(false);
+	});
+
+	test('per-difficulty media overrides', async () => {
+		const plain = await convert();
+		expect(plain.source.length).toBeGreaterThanOrEqual(2);
+		const [firstSrc, secondSrc] = [...plain.source].sort((a, b) => a.keys - b.keys);
+		const wav = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]);
+		const pic = new Blob([png(16, 16)]);
+		const edited = await convert({
+			charts: [
+				{ id: firstSrc!.id, name: 'First' },
+				{
+					id: secondSrc!.id,
+					name: 'Second',
+					audio: { path: 'alt.mp3', file: new Blob([wav]) },
+					background: { path: 'alt-bg.jpg', file: pic },
+					banner: { path: 'alt-bn.jpg', file: pic }
+				}
+			]
+		});
+		const [c0, c1] = edited.charts;
+		expect(c0!.audio).toBe('audio.mp3');
+		expect(c1!.audio).toBe('alt.wav');
+		const names = [...edited.files.keys()].map((path) => path.split('/').at(-1));
+		expect(names).toEqual(expect.arrayContaining(['audio.mp3', 'alt.wav']));
+		if (to === 'etterna') {
+			const ssc = [...edited.files.values()].find((text) => text.startsWith('#VERSION:'))!;
+			expect(ssc).toContain('#MUSIC:alt.wav;');
+			expect(names).not.toContain('alt-bg.png');
+			expect(names).not.toContain('alt-bn.png');
+		} else {
+			expect(c0!.background).toBe('bg.jpg');
+			expect(c1!.background).toBe('alt-bg.png');
+			expect(names).toContain('alt-bg.png');
+			if (to === 'quaver') {
+				expect(c1!.banner).toBe('alt-bn.png');
+				expect(names).toContain('alt-bn.png');
+			} else {
+				expect(names).not.toContain('alt-bn.png');
+			}
+		}
+	});
+
 	test('offset', async () => {
 		const { first } = await convert();
 		for (const offsetMs of [100, -100]) {

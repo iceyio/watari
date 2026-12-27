@@ -804,3 +804,129 @@ test('batch settings propagate and can be overridden per song', async ({ page })
 	expect(await readSong('Song 0')).not.toContain('BPMDoesNotAffectScrollVelocity: true');
 	expect(await readSong('Song 1')).toContain('BPMDoesNotAffectScrollVelocity: true');
 });
+
+test('audio replacement, flac rejection, direct drop zones and per-difficulty audio override', async ({
+	page
+}) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	const picture = Buffer.from(
+		'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+		'base64'
+	);
+	const mp3 = Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 1, 2, 3]);
+	const wav = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]);
+	const flac = Buffer.from([0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0x22]);
+
+	await choose(
+		page,
+		'set.osz',
+		await zip({
+			'4.osu': sample('osu/mania_4k.osu'),
+			'7.osu': sample('osu/mania_7k.osu'),
+			'audio.mp3': mp3,
+			'bg.jpg': picture
+		})
+	);
+
+	const audioGroup = page.getByRole('group', { name: 'Audio' });
+	const bgGroup = page.getByRole('group', { name: 'Background' });
+	await expect(audioGroup).toContainText('audio.mp3');
+
+	// Rejects .flac via file input.
+	await page.getByLabel('Audio file').setInputFiles({
+		name: 'song.flac',
+		mimeType: 'audio/flac',
+		buffer: flac
+	});
+	await expect(page.getByRole('alert')).toHaveText(
+		'song.flac is not an MP3, OGG or WAV audio file.'
+	);
+
+	// Direct drop onto Background media box replaces bg without opening a new map.
+	await bgGroup.locator('[data-dropzone]').evaluate(
+		(zone, bytes) => {
+			const dt = new DataTransfer();
+			dt.items.add(new File([new Uint8Array(bytes)], 'dropped-bg.png', { type: 'image/png' }));
+			zone.dispatchEvent(
+				new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt })
+			);
+			zone.dispatchEvent(
+				new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt })
+			);
+			zone.dispatchEvent(
+				new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })
+			);
+		},
+		[...picture]
+	);
+	await expect(bgGroup).toContainText('dropped-bg.png');
+	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeChecked();
+
+	// Direct drop onto Audio media box replaces song audio.
+	await audioGroup.locator('[data-dropzone]').evaluate(
+		(zone, bytes) => {
+			const dt = new DataTransfer();
+			dt.items.add(new File([new Uint8Array(bytes)], 'dropped.mp3', { type: 'audio/mpeg' }));
+			zone.dispatchEvent(
+				new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt })
+			);
+			zone.dispatchEvent(
+				new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt })
+			);
+			zone.dispatchEvent(
+				new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })
+			);
+		},
+		[...mp3]
+	);
+	await expect(audioGroup).toContainText('dropped.mp3');
+
+	// Remove and undo song audio.
+	await audioGroup.getByRole('button', { name: 'Remove audio' }).click();
+	await expect(audioGroup).toContainText('None');
+	await expect(audioGroup.getByRole('button', { name: 'Choose audio' })).toBeFocused();
+	await audioGroup.getByRole('button', { name: 'Undo audio' }).click();
+	await expect(audioGroup).toContainText('audio.mp3');
+
+	// Replace song audio via file input, then set a per-difficulty override in the drawer.
+	await page.getByLabel('Audio file').setInputFiles({
+		name: 'song-new.mp3',
+		mimeType: 'audio/mpeg',
+		buffer: mp3
+	});
+	await expect(audioGroup).toContainText('song-new.mp3');
+
+	await page
+		.getByRole('button', { name: /^Options for / })
+		.nth(1)
+		.click();
+	const drawer = page.locator('.diff-drawer');
+	await drawer.getByLabel('Audio override file').setInputFiles({
+		name: 'diff-alt.wav',
+		mimeType: 'audio/wav',
+		buffer: wav
+	});
+	await expect(drawer).toContainText('diff-alt.wav');
+	await expect(page.getByText(/custom audio/)).toBeVisible();
+
+	// Fits at 320 px wide with media boxes and open override drawer.
+	await page.setViewportSize({ width: 320, height: 800 });
+	await expect
+		.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+		.toBeLessThanOrEqual(320);
+
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	const outputNames = await names(await download);
+	expect(outputNames).toEqual(
+		expect.arrayContaining(['song-new.mp3', 'diff-alt.wav', 'dropped-bg.png'])
+	);
+	expect(outputNames).not.toContain('audio.mp3');
+	expect(outputNames).not.toContain('bg.jpg');
+
+	// Reset clears the per-difficulty audio override.
+	await drawer.getByRole('button', { name: 'Reset to song defaults' }).click();
+	await expect(page.getByText(/custom audio/)).toHaveCount(0);
+});

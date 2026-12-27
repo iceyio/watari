@@ -20,6 +20,7 @@ import {
 	MAP_KEYS,
 	OWN_PICTURES,
 	GONE,
+	type AudioSource,
 	type Batch,
 	type BatchEntry,
 	type BatchItem,
@@ -31,6 +32,7 @@ import {
 	type InputFile,
 	type Look,
 	type MapSettings,
+	type MediaChoice,
 	type Opened,
 	type PictureChoice,
 	type PictureSource,
@@ -69,7 +71,7 @@ const NAMES: Record<Game, string> = {
 };
 /** The games whose maps can have a banner. */
 const BANNERS: readonly Game[] = ['quaver', 'etterna'];
-const AUDIO = ['mp3', 'ogg', 'oga', 'wav', 'flac'];
+const AUDIO = ['mp3', 'ogg', 'oga', 'wav'];
 
 /** An opened input: what is in it, and the conversion of its songs and skins. */
 export class Session {
@@ -157,6 +159,17 @@ export class Session {
 		for (const { song, group } of this.#songs) {
 			const chart = song.charts.find(({ id }) => id === source.chart);
 			if (chart) return new Media(song, group).picture(chart[source.kind] ?? '');
+		}
+		throw new InputError(GONE);
+	}
+
+	/** The file of an audio track to validate or preview. Null if missing. */
+	async audio(source: AudioSource): Promise<Blob | null> {
+		if ('file' in source) return (await readAudio(source)).data;
+		this.#budget.refill();
+		for (const { song, group } of this.#songs) {
+			const chart = song.charts.find(({ id }) => id === source.chart);
+			if (chart) return new Media(song, group).audioBlob(chart);
 		}
 		throw new InputError(GONE);
 	}
@@ -366,9 +379,12 @@ export class Session {
 		this.#budget.refill();
 		const media = new Media(song, group);
 		const { target } = request;
-		// The same for every difficulty. Undefined if each keeps its own.
-		const background = await media.chosen(request.background);
-		const banner = !BANNERS.includes(target) ? null : await media.chosen(request.banner);
+		// The same for every difficulty unless overridden. Validated now and written only if used.
+		const songAudio = await media.prepareAudio(request.audio);
+		const songBg = await media.preparePicture(request.background);
+		const songBanner = !BANNERS.includes(target)
+			? null
+			: await media.preparePicture(request.banner);
 		// The difficulties of Etterna share one picture of each kind, so the first is enough.
 		const shared = target === 'etterna';
 		let firstBg: string | null = null;
@@ -391,21 +407,37 @@ export class Session {
 					const file = await media.sound(sound);
 					if (file) sounds[sound] = file;
 				}
+			const chartAudio: string | null = chartReq.audio
+				? await media.chosenAudio(chartReq.audio)
+				: typeof songAudio === 'function'
+					? songAudio()
+					: songAudio === null
+						? null
+						: await media.audio(chart);
 			const chartBg: string | null =
-				background === undefined
-					? (shared && firstBg) || (await media.image(chart.background))
-					: background;
+				!shared && chartReq.background
+					? await media.chosenPicture(chartReq.background)
+					: typeof songBg === 'function'
+						? songBg()
+						: songBg === null
+							? null
+							: (shared && firstBg) || (await media.image(chart.background));
 			firstBg ??= chartBg;
-			const chartBanner: string | null =
-				banner === undefined
-					? (shared && firstBanner) || (await media.image(chart.banner))
-					: banner;
+			const chartBanner: string | null = !BANNERS.includes(target)
+				? null
+				: !shared && chartReq.banner
+					? await media.chosenPicture(chartReq.banner)
+					: typeof songBanner === 'function'
+						? songBanner()
+						: songBanner === null
+							? null
+							: (shared && firstBanner) || (await media.image(chart.banner));
 			firstBanner ??= chartBanner;
 			charts.push({
 				id,
 				name,
 				creator: chartReq.creator?.trim() || request.creator || chart.creator,
-				audio: await media.audio(chart),
+				audio: chartAudio,
 				background: chartBg,
 				banner: chartBanner,
 				sounds,
@@ -521,6 +553,52 @@ async function readPicture(input: InputFile) {
 	return { data, name: `${mediaName(stem, 'picture')}.${size.png ? 'png' : 'jpg'}` };
 }
 
+/** Detects an MP3, OGG or WAV file from its header bytes. */
+function audioExtension(bytes: Uint8Array): 'mp3' | 'ogg' | 'wav' | null {
+	if (
+		bytes.length >= 12 &&
+		bytes[0] === 0x52 &&
+		bytes[1] === 0x49 &&
+		bytes[2] === 0x46 &&
+		bytes[3] === 0x46 &&
+		bytes[8] === 0x57 &&
+		bytes[9] === 0x41 &&
+		bytes[10] === 0x56 &&
+		bytes[11] === 0x45
+	)
+		return 'wav';
+	if (
+		bytes.length >= 4 &&
+		bytes[0] === 0x4f &&
+		bytes[1] === 0x67 &&
+		bytes[2] === 0x67 &&
+		bytes[3] === 0x53
+	)
+		return 'ogg';
+	if (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
+		return 'mp3';
+	if (
+		bytes.length >= 2 &&
+		bytes[0] === 0xff &&
+		((bytes[1] ?? 0) & 0xe0) === 0xe0 &&
+		((bytes[1] ?? 0) & 0x18) !== 0x08 &&
+		((bytes[1] ?? 0) & 0x06) !== 0x00
+	)
+		return 'mp3';
+	return null;
+}
+
+/** An audio file of a kind that all games play. */
+async function readAudio(input: InputFile) {
+	const name = nameOf(input.path);
+	const data = await looseFile(input).read();
+	const head = new Uint8Array(await data.slice(0, 12).arrayBuffer());
+	const extension = audioExtension(head);
+	if (!extension) throw new InputError(`${name} is not an MP3, OGG or WAV audio file.`);
+	const stem = name.replace(/\.[^.]*$/, '');
+	return { data, name: `${mediaName(stem, 'audio')}.${extension}` };
+}
+
 /** The media files that go with the chosen charts, each unpacked once. */
 class Media {
 	readonly files = new Map<string, Blob>();
@@ -530,6 +608,7 @@ class Media {
 	#group: Group;
 	#game: Game;
 	#taken = new Map<Source, string | null>();
+	#added = new Map<InputFile, string>();
 
 	constructor(song: Song, group: Group) {
 		this.#song = song;
@@ -579,15 +658,24 @@ class Media {
 		return name;
 	}
 
-	async audio(chart: Chart): Promise<string | null> {
+	#findAudio(chart: Chart): Source | undefined {
 		let source = this.#find(chart.audio);
 		if (!source) {
 			const files = this.#audioFiles();
 			// Etterna plays the first audio file of the folder. Elsewhere only a single one is sure.
 			if (this.#game === 'etterna' || files.length === 1) source = files[0];
 		}
-		if (!source) return null;
-		return this.#take(source);
+		return source;
+	}
+
+	async audio(chart: Chart): Promise<string | null> {
+		const source = this.#findAudio(chart);
+		return source ? this.#take(source) : null;
+	}
+
+	async audioBlob(chart: Chart): Promise<Blob | null> {
+		const source = this.#findAudio(chart);
+		return source ? source.read() : null;
 	}
 
 	async image(reference: string | null): Promise<string | null> {
@@ -596,14 +684,43 @@ class Media {
 		return source ? this.#take(source) : null;
 	}
 
-	/** What is chosen for all difficulties, undefined if each keeps its own. */
-	async chosen(choice: PictureChoice): Promise<string | null | undefined> {
-		if (choice === 'keep') return undefined;
-		if (choice === null) return null;
-		const { data, name } = await readPicture(choice);
+	#storeAdded(input: InputFile, name: string, data: Blob): string {
+		const known = this.#added.get(input);
+		if (known !== undefined) return known;
 		const free = this.names.take(name);
 		this.files.set(free, data);
+		this.#added.set(input, free);
 		return free;
+	}
+
+	async chosenAudio(input: InputFile): Promise<string> {
+		const known = this.#added.get(input);
+		if (known !== undefined) return known;
+		const { data, name } = await readAudio(input);
+		return this.#storeAdded(input, name, data);
+	}
+
+	async chosenPicture(input: InputFile): Promise<string> {
+		const known = this.#added.get(input);
+		if (known !== undefined) return known;
+		const { data, name } = await readPicture(input);
+		return this.#storeAdded(input, name, data);
+	}
+
+	/** Validates a song-level audio choice now and stores it only if at least one chart uses it. */
+	async prepareAudio(choice: MediaChoice | undefined): Promise<'keep' | null | (() => string)> {
+		if (choice === undefined || choice === 'keep') return 'keep';
+		if (choice === null) return null;
+		const { data, name } = await readAudio(choice);
+		return () => this.#storeAdded(choice, name, data);
+	}
+
+	/** Validates a song-level picture choice now and stores it only if at least one chart uses it. */
+	async preparePicture(choice: PictureChoice): Promise<'keep' | null | (() => string)> {
+		if (choice === 'keep') return 'keep';
+		if (choice === null) return null;
+		const { data, name } = await readPicture(choice);
+		return () => this.#storeAdded(choice, name, data);
 	}
 
 	/** A picture to show, null if it is of another kind or too large for that. */

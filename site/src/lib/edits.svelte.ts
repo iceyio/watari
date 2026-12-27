@@ -3,6 +3,8 @@ import {
 	OWN_SIZES,
 	type Chart,
 	type ChartChange,
+	type InputFile,
+	type MediaChoice,
 	type PictureChoices,
 	type SkinChanges,
 	type SkinInfo,
@@ -71,6 +73,9 @@ export interface RowEdit {
 	creator: string;
 	offset: number | null;
 	preview: string;
+	audio: InputFile | null;
+	background: InputFile | null;
+	banner: InputFile | null;
 }
 
 /** What is chosen for a song. */
@@ -98,6 +103,7 @@ export class SongEdit {
 	audioLeadIn = $state<number | null>(null);
 	svMode = $state<SvMode | ''>('');
 	soundMode = $state<SoundMode | ''>('');
+	audio = $state.raw<MediaChoice>('keep');
 	pictures = $state.raw<PictureChoices>(OWN_PICTURES);
 
 	constructor(song: Song) {
@@ -110,7 +116,10 @@ export class SongEdit {
 			hp: null,
 			creator: '',
 			offset: null,
-			preview: ''
+			preview: '',
+			audio: null,
+			background: null,
+			banner: null
 		}));
 		this.details = detailsOf(song);
 		const [first] = song.charts;
@@ -136,14 +145,17 @@ export class SongEdit {
 		const own = detailsOf(this.#song);
 		return (
 			this.rows.some(
-				({ chart, picked, name, od, hp, creator, offset, preview }) =>
+				({ chart, picked, name, od, hp, creator, offset, preview, audio, background, banner }) =>
 					!picked ||
 					name !== chart.name ||
 					od !== null ||
 					hp !== null ||
 					creator.trim() !== '' ||
 					offset !== null ||
-					preview.trim() !== ''
+					preview.trim() !== '' ||
+					audio !== null ||
+					background !== null ||
+					banner !== null
 			) ||
 			Object.entries(own).some(([key, value]) => this.details[key as keyof typeof own] !== value) ||
 			!!this.offset ||
@@ -153,6 +165,7 @@ export class SongEdit {
 			this.audioLeadIn !== null ||
 			this.svMode !== '' ||
 			this.soundMode !== '' ||
+			this.audio !== 'keep' ||
 			Object.values(this.pictures).some((choice) => choice !== 'keep')
 		);
 	}
@@ -163,6 +176,9 @@ export class SongEdit {
 		const both = twoScripts(this.#song)
 			? {}
 			: { titleOriginal: details.title, artistOriginal: details.artist };
+		const plainFile = ({ path, file }: InputFile): InputFile => ({ path, file });
+		const plainMedia = (choice: MediaChoice): MediaChoice =>
+			choice && typeof choice === 'object' ? plainFile(choice) : choice;
 		const charts: ChartChange[] = this.picked.map((row) => {
 			const parsedPreview = row.preview.trim() ? parsePreviewTime(row.preview) : null;
 			return {
@@ -172,7 +188,10 @@ export class SongEdit {
 				...(row.od !== null && { od: row.od }),
 				...(row.hp !== null && { hp: row.hp }),
 				...(row.offset !== null && { offsetMs: Math.round(row.offset) }),
-				...(parsedPreview !== null && { previewMs: parsedPreview })
+				...(parsedPreview !== null && { previewMs: parsedPreview }),
+				...(row.audio && { audio: plainFile(row.audio) }),
+				...(row.background && { background: plainFile(row.background) }),
+				...(row.banner && { banner: plainFile(row.banner) })
 			};
 		});
 		const previewMs = this.previewEdited
@@ -192,7 +211,9 @@ export class SongEdit {
 			...(this.audioLeadIn !== null && { audioLeadInMs: Math.round(this.audioLeadIn) }),
 			...(this.svMode !== '' && { svMode: this.svMode }),
 			...(this.soundMode !== '' && { soundMode: this.soundMode }),
-			...this.pictures
+			audio: plainMedia(this.audio),
+			background: plainMedia(this.pictures.background),
+			banner: plainMedia(this.pictures.banner)
 		};
 	}
 }

@@ -392,10 +392,13 @@
 <svelte:window
 	ondragover={(event) => {
 		event.preventDefault();
-		over = true;
+		over = !(event.target instanceof Element && event.target.closest('[data-dropzone]'));
 	}}
 	ondragleave={(event) => {
 		if (!event.relatedTarget) over = false;
+	}}
+	ondropcapture={() => {
+		over = false;
 	}}
 	ondrop={drop}
 />

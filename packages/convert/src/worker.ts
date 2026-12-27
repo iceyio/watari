@@ -35,6 +35,8 @@ async function handle(request: Request, progress: Progress): Promise<unknown> {
 				throw new InputError(`${request.source.path} is damaged.`);
 			return image;
 		}
+		case 'audio':
+			return session.audio(request.source);
 		case 'convert':
 			return session.convert(request.request);
 		case 'look':

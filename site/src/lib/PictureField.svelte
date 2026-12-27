@@ -29,6 +29,8 @@
 	let image = $state.raw<ImageBitmap | null>(null);
 	let shownImage: ImageBitmap | null = null;
 	let missing = $state('');
+	let dragDepth = 0;
+	let dragging = $state(false);
 	/** Takes away what was wrong with the last file. */
 	let dismiss = () => {};
 	let gone = false;
@@ -98,14 +100,46 @@
 		// The button that was pressed can be gone.
 		chooser?.focus();
 	}
+
+	function dragEnter(event: DragEvent) {
+		event.preventDefault();
+		dragDepth++;
+		dragging = true;
+	}
+
+	function dragLeave() {
+		if (--dragDepth <= 0) {
+			dragDepth = 0;
+			dragging = false;
+		}
+	}
+
+	function handleDrop(event: DragEvent) {
+		event.preventDefault();
+		event.stopPropagation();
+		dragDepth = 0;
+		dragging = false;
+		const [file] = event.dataTransfer?.files ?? [];
+		void pick(file);
+	}
 </script>
 
 <div class="field" role="group" aria-label={label}>
-	{label}
-	<div class="grid h-32 place-items-center overflow-hidden rounded-control bg-page">
+	<span>{label}</span>
+	<button
+		type="button"
+		class={['media-box', !image && 'is-empty', dragging && 'is-over']}
+		data-dropzone
+		aria-label="Choose or drop {label.toLowerCase()}"
+		onclick={() => picker?.click()}
+		ondragenter={dragEnter}
+		ondragover={(event) => event.preventDefault()}
+		ondragleave={dragLeave}
+		ondrop={handleDrop}
+	>
 		{#if image}
 			<canvas
-				class="max-h-32 max-w-full"
+				class="pointer-events-none max-h-full max-w-full rounded-[calc(var(--radius-control)-2px)]"
 				aria-hidden="true"
 				width={image.width}
 				height={image.height}
@@ -114,24 +148,86 @@
 				}}
 			></canvas>
 		{:else}
-			<p class="px-3 text-center font-medium text-soft">{text}</p>
+			<span class="pointer-events-none px-3 text-center font-semibold text-soft">{text}</span>
 		{/if}
-	</div>
-	{#if image}<p class="truncate font-medium text-soft">{text}</p>{/if}
-	<div class="flex flex-wrap gap-2">
-		<button bind:this={chooser} type="button" class="btn" onclick={() => picker?.click()}>
-			{name ? 'Replace' : 'Choose'}<span class="sr-only"> {label.toLowerCase()}</span>
-		</button>
-		{#if name}
-			<button type="button" class="btn" onclick={() => set(null)}>
-				Remove<span class="sr-only"> {label.toLowerCase()}</span>
+		<div class="media-box-overlay" aria-hidden={!dragging}>Drop PNG or JPEG</div>
+	</button>
+	<div class="media-footer">
+		<span class="media-caption">{image ? text : ''}</span>
+		<div class="media-icon-actions">
+			<button
+				bind:this={chooser}
+				type="button"
+				class="btn-icon-subtle"
+				aria-label="Choose {label.toLowerCase()}"
+				title="Choose file"
+				onclick={() => picker?.click()}
+			>
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2.1"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+					<path d="M14 2v6h6" />
+				</svg>
 			</button>
-		{/if}
-		{#if choice !== 'keep' && own}
-			<button type="button" class="btn" onclick={() => set('keep')}>
-				Undo<span class="sr-only"> {label.toLowerCase()}</span>
-			</button>
-		{/if}
+			{#if choice !== 'keep' && own}
+				<button
+					type="button"
+					class="btn-icon-subtle"
+					aria-label="Undo {label.toLowerCase()}"
+					title="Undo"
+					onclick={() => set('keep')}
+				>
+					<svg
+						width="16"
+						height="16"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2.2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M3 7v6h6" />
+						<path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
+					</svg>
+				</button>
+			{/if}
+			{#if name}
+				<button
+					type="button"
+					class="btn-icon-subtle"
+					aria-label="Remove {label.toLowerCase()}"
+					title="Remove"
+					onclick={() => set(null)}
+				>
+					<svg
+						width="16"
+						height="16"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2.1"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+						aria-hidden="true"
+					>
+						<path d="M3 6h18" />
+						<path d="M8 6V4h8v2" />
+						<path d="M19 6l-1 14H6L5 6" />
+					</svg>
+				</button>
+			{/if}
+		</div>
 	</div>
 	<input
 		bind:this={picker}
@@ -144,7 +240,7 @@
 		onchange={(event) => {
 			const [file] = event.currentTarget.files ?? [];
 			event.currentTarget.value = '';
-			pick(file);
+			void pick(file);
 		}}
 	/>
 </div>

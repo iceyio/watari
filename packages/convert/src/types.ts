@@ -195,8 +195,10 @@ export const MAP_DEFAULTS: MapSettings = {
 	soundMode: 'both'
 };
 
+/** A media file for all difficulties, null for none, `keep` for what each has. */
+export type MediaChoice = InputFile | 'keep' | null;
 /** A picture for all difficulties, null for none, `keep` for what each has. */
-export type PictureChoice = InputFile | 'keep' | null;
+export type PictureChoice = MediaChoice;
 export interface PictureChoices {
 	background: PictureChoice;
 	/** osu! has none. */
@@ -206,6 +208,8 @@ export const OWN_PICTURES: PictureChoices = { background: 'keep', banner: 'keep'
 
 /** A picture to show: a new one, or what a difficulty has. */
 export type PictureSource = InputFile | { chart: number; kind: keyof PictureChoices };
+/** An audio file to decode or preview: a new one, or what a difficulty has. */
+export type AudioSource = InputFile | { chart: number };
 
 /** One difficulty in a conversion request, with optional per-difficulty overrides. */
 export interface ChartChange {
@@ -216,6 +220,9 @@ export interface ChartChange {
 	hp?: number | null | undefined;
 	offsetMs?: number | null | undefined;
 	previewMs?: number | null | undefined;
+	audio?: InputFile | null | undefined;
+	background?: InputFile | null | undefined;
+	banner?: InputFile | null | undefined;
 }
 
 export interface ConvertRequest extends MapSettings, PictureChoices {
@@ -233,6 +240,8 @@ export interface ConvertRequest extends MapSettings, PictureChoices {
 	subtitle?: string | undefined;
 	/** Replaces every difficulty's own preview point when set; `null` clears it. */
 	previewMs?: number | null | undefined;
+	/** Audio for all difficulties, null for none, `keep` (or omitted) for what each has. */
+	audio?: MediaChoice | undefined;
 	/** Replaces every difficulty's own creator when it is set. */
 	creator: string | null;
 	/** Positive makes the notes later. */
