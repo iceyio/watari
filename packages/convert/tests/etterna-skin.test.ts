@@ -840,16 +840,21 @@ return Def.ActorFrame {
 		expect(made.file.size).toBeGreaterThan(0);
 	});
 
-	it('clamps negative ColumnSpacing when writing Etterna noteskins', async () => {
-		const { text } = await convert(
+	it.each([
+		[0, 64],
+		[-10, 80],
+		// No more than two columns wide.
+		[-45, 128],
+		[-100, 128]
+	])('keeps the overlap of columns with a spacing of %i', async (spacing, width) => {
+		const { out } = await convert(
 			{
 				...osuSkin,
-				'skin.ini':
-					'[General]\nName: NegGap\nAuthor: Test\n[Mania]\nKeys: 4\nColumnWidth: 50,50,50,50\nColumnSpacing: -100,-100,-100\n'
+				'skin.ini': `[General]\nName: Gap\nAuthor: Test\n[Mania]\nKeys: 4\nColumnWidth: 50,50,50,50\nColumnSpacing: ${[spacing, spacing, spacing].join()}\n`
 			},
 			'etterna'
 		);
-		const receptor = text('NoteSkins/dance/NegGap/Left Receptor.lua');
-		expect(receptor).not.toMatch(/NaN|Infinity/);
+		const note = [...out.keys()].find((path) => path.includes('dance/Gap/_Left Note'));
+		expect(note).toContain(`(res ${width}x`);
 	});
 });
