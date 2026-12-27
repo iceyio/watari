@@ -34,6 +34,17 @@
 	/** Takes away what was wrong with the last file. */
 	let dismiss = () => {};
 	let gone = false;
+	let ready: { file: Blob; image: ImageBitmap | null } | null = null;
+
+	function clearReady() {
+		ready?.image?.close();
+		ready = null;
+	}
+
+	function warn(text: string) {
+		dismiss();
+		if (!gone) dismiss = toast(text);
+	}
 
 	function setImage(next: ImageBitmap | null) {
 		if (shownImage !== next) shownImage?.close();
@@ -43,6 +54,8 @@
 
 	onDestroy(() => {
 		gone = true;
+		dismiss();
+		clearReady();
 		shownImage?.close();
 		shownImage = null;
 	});
@@ -60,8 +73,15 @@
 
 	$effect(() => {
 		const source = typeof shown === 'number' ? { chart: shown, kind } : shown;
-		setImage(null);
 		missing = '';
+		if (ready && source && 'file' in source && source.file === ready.file) {
+			const found = ready.image;
+			ready = null;
+			setImage(found);
+			return;
+		}
+		clearReady();
+		setImage(null);
 		if (!source) return;
 		let current = true;
 		client.picture(source).then(
@@ -70,7 +90,8 @@
 				else found?.close();
 			},
 			(error: unknown) => {
-				if (current && error instanceof InputError) missing = error.message;
+				if (current && error instanceof InputError && !(error instanceof Cancelled))
+					missing = error.message;
 			}
 		);
 		return () => {
@@ -84,12 +105,18 @@
 		const chosen = { path: file.name, file };
 		dismiss();
 		try {
-			(await client.picture(chosen))?.close();
+			const found = await client.picture(chosen);
 			// Something else can have been chosen or opened since.
-			if (!gone && choice === before) set(chosen);
+			if (!gone && choice === before) {
+				clearReady();
+				ready = { file, image: found };
+				set(chosen);
+			} else {
+				found?.close();
+			}
 		} catch (error) {
 			if (error instanceof Cancelled) return;
-			dismiss = toast(error instanceof InputError ? error.message : `${file.name} cannot be read.`);
+			warn(error instanceof InputError ? error.message : `${file.name} cannot be read.`);
 		}
 	}
 
@@ -121,7 +148,11 @@
 				width={image.width}
 				height={image.height}
 				{@attach (canvas) => {
-					if (image) canvas.getContext('2d')?.drawImage(image, 0, 0);
+					const context = canvas.getContext('2d');
+					if (context && image) {
+						context.clearRect(0, 0, canvas.width, canvas.height);
+						context.drawImage(image, 0, 0);
+					}
 				}}
 			></canvas>
 		{:else}

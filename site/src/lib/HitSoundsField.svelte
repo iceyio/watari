@@ -41,6 +41,11 @@
 	let rowButtons = $state<Partial<Record<HitSound, HTMLButtonElement>>>({});
 	let dismiss = () => {};
 	let gone = false;
+
+	function warn(text: string) {
+		dismiss();
+		if (!gone) dismiss = toast(text);
+	}
 	const player = new Player<HitSound>();
 	const rows = SLOTS.map(({ key, label }) => ({
 		key,
@@ -54,6 +59,7 @@
 
 	onDestroy(() => {
 		gone = true;
+		dismiss();
 		player.close();
 	});
 
@@ -62,7 +68,7 @@
 		if (player.playing === slot || !file) player.stop();
 		else
 			await player.play(slot, file).catch(() => {
-				if (!gone) dismiss = toast(`This browser cannot play ${sounds[slot]?.path ?? 'it'}.`);
+				warn(`This browser cannot play ${sounds[slot]?.path ?? 'it'}.`);
 			});
 	}
 
@@ -87,7 +93,7 @@
 			onchange();
 		} catch (error) {
 			if (error instanceof Cancelled) return;
-			dismiss = toast(error instanceof InputError ? error.message : `${file.name} cannot be read.`);
+			warn(error instanceof InputError ? error.message : `${file.name} cannot be read.`);
 		}
 	}
 
@@ -99,7 +105,7 @@
 			return slot ? [{ slot, file }] : [];
 		});
 		if (matched.length === 0) {
-			dismiss = toast('No file name matched Normal, Whistle, Finish or Clap.');
+			warn('No file name matched Normal, Whistle, Finish or Clap.');
 			return;
 		}
 		const errors: string[] = [];
@@ -121,7 +127,7 @@
 			}
 		}
 		if (filled.length > 0) onchange();
-		if (errors.length > 0 && !gone) dismiss = toast(errors.join(' '));
+		if (errors.length > 0) warn(errors.join(' '));
 	}
 
 	function clearSlot(slot: HitSound) {

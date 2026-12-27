@@ -1131,3 +1131,234 @@ test('audio is only decoded in full to be played, and a large file not at all be
 	await expect(pause).toBeVisible();
 	expect(await rates()).toMatch(/^8000 (44100|48000) $/);
 });
+
+test('leaving mid-load does not show a cancelled toast', async ({ page }) => {
+	await page.addInitScript(() => {
+		const win = window as Window & { __openHeld?: boolean };
+		const { postMessage } = Worker.prototype;
+		Worker.prototype.postMessage = function (
+			data: unknown,
+			options?: StructuredSerializeOptions | Transferable[]
+		) {
+			if (data && typeof data === 'object' && 'method' in data && data.method === 'open') {
+				win.__openHeld = true;
+				return;
+			}
+			Reflect.apply(postMessage, this, options === undefined ? [data] : [data, options]);
+		};
+	});
+	await page.goto('/');
+	await choose(page, 'set.osz', await osz());
+	await expect
+		.poll(() => page.evaluate(() => (window as Window & { __openHeld?: boolean }).__openHeld))
+		.toBe(true);
+	await page.getByRole('link', { name: 'Help', exact: true }).click();
+	await expect(page.getByRole('heading', { level: 1, name: 'Help' })).toBeVisible();
+	await expect(page.getByRole('alert')).toBeEmpty();
+});
+
+test('media error toasts dismiss on unmount and audio cancel clears busy state', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		const win = window as Window & { __releaseDecode?: () => void };
+		const gate = new Promise<void>((resolve) => {
+			win.__releaseDecode = resolve;
+		});
+		const decode = BaseAudioContext.prototype.decodeAudioData;
+		BaseAudioContext.prototype.decodeAudioData = function (data, success, error) {
+			if (this instanceof AudioContext) {
+				return gate.then(() => decode.call(this, data, success, error));
+			}
+			return decode.call(this, data, success, error);
+		};
+	});
+	const rate = 8000;
+	const samples = Math.floor(rate * 0.4);
+	const dataBytes = samples * 2;
+	const wav = Buffer.alloc(44 + dataBytes);
+	wav.write('RIFF', 0);
+	wav.writeUInt32LE(36 + dataBytes, 4);
+	wav.write('WAVEfmt ', 8);
+	wav.writeUInt32LE(16, 16);
+	wav.writeUInt16LE(1, 20);
+	wav.writeUInt16LE(1, 22);
+	wav.writeUInt32LE(rate, 24);
+	wav.writeUInt32LE(rate * 2, 28);
+	wav.writeUInt16LE(2, 32);
+	wav.writeUInt16LE(16, 34);
+	wav.write('data', 36);
+	wav.writeUInt32LE(dataBytes, 40);
+	const flac = Buffer.from([0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0x22]);
+
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(
+		page,
+		'set.osz',
+		await zip({ '4.osu': sample('osu/mania_4k.osu'), 'audio.wav': wav })
+	);
+
+	const alert = page.getByRole('alert');
+	const options = page.getByRole('button', { name: /^Options for / }).first();
+	await options.click();
+	await page
+		.locator('.diff-drawer')
+		.getByLabel('Audio override file')
+		.setInputFiles({ name: 'bad.flac', mimeType: 'audio/flac', buffer: flac });
+	await expect(alert).toContainText('is not an MP3, OGG or WAV audio file.');
+	await options.click();
+	await expect(alert).toBeEmpty();
+
+	await page
+		.getByLabel('Banner file')
+		.setInputFiles({ name: 'bad.png', mimeType: 'image/png', buffer: Buffer.from('text') });
+	await expect(alert).toContainText('is not a PNG or JPEG picture.');
+	await page.getByRole('radio', { name: /Malody/ }).check();
+	await expect(alert).toBeEmpty();
+
+	const audio = page.getByRole('group', { name: 'Audio' });
+	const play = audio.getByRole('button', { name: 'Play audio preview' });
+	const pause = audio.getByRole('button', { name: 'Pause audio preview' });
+	await play.click();
+	await expect(play).toHaveAttribute('aria-busy', 'true');
+	await play.click();
+	await expect(play).toHaveAttribute('aria-busy', 'false');
+	await play.click();
+	await expect(play).toHaveAttribute('aria-busy', 'true');
+	await page.evaluate(() =>
+		(window as Window & { __releaseDecode?: () => void }).__releaseDecode?.()
+	);
+	await expect(pause).toBeVisible();
+	await expect(pause).toHaveAttribute('aria-busy', 'false');
+});
+
+test('drawers show each difficulty default media and Back validates the form', async ({ page }) => {
+	const first = sample('osu/mania_4k.osu')
+		.replace('AudioFilename: audio.mp3', 'AudioFilename: a.mp3')
+		.replace('"bg.jpg"', '"bg1.jpg"');
+	const second = sample('osu/mania_7k.osu')
+		.replace('AudioFilename: audio.mp3', 'AudioFilename: b.mp3')
+		.replace('"bg.jpg"', '"bg2.jpg"');
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(page, 'distinct.osz', await zip({ 'a.osu': first, 'b.osu': second }));
+
+	const toggles = page.getByRole('button', { name: /^Options for / });
+	await toggles.nth(0).click();
+	await toggles.nth(1).click();
+	const drawers = page.locator('.diff-drawer');
+	await expect(drawers.nth(0)).toContainText('Song default (a.mp3)');
+	await expect(drawers.nth(0)).toContainText('Song default (bg1.jpg)');
+	await expect(drawers.nth(1)).toContainText('Song default (b.mp3)');
+	await expect(drawers.nth(1)).toContainText('Song default (bg2.jpg)');
+
+	await page.goto('/');
+	await choose(page, 'pack.zip', await pack(2));
+	await page.getByRole('button', { name: /^Edit Watari - Song 0/ }).click();
+	const title = page.getByRole('textbox', { name: 'Title', exact: true });
+	await title.fill('');
+	await page.getByRole('button', { name: 'Back to all 2' }).click();
+	await expect(page.getByRole('button', { name: 'Back to all 2' })).toBeVisible();
+	await expect(title).toBeFocused();
+	await expect(page.getByRole('heading', { name: '2 of 2 chosen' })).toHaveCount(0);
+
+	await title.fill('Fixed');
+	await page.getByRole('button', { name: 'Back to all 2' }).click();
+	await expect(page.getByRole('heading', { name: '2 of 2 chosen' })).toBeVisible();
+	await expect(page.getByRole('button', { name: /^Edit Watari - Fixed/ })).toBeFocused();
+});
+
+test('choosing a picture decodes it only once', async ({ page }) => {
+	await page.addInitScript(() => {
+		const win = window as Window & { __pictureFileCalls?: number };
+		win.__pictureFileCalls = 0;
+		const { postMessage } = Worker.prototype;
+		Worker.prototype.postMessage = function (
+			data: unknown,
+			options?: StructuredSerializeOptions | Transferable[]
+		) {
+			if (
+				data &&
+				typeof data === 'object' &&
+				'method' in data &&
+				data.method === 'picture' &&
+				'large' in data &&
+				!data.large &&
+				'source' in data &&
+				data.source &&
+				typeof data.source === 'object' &&
+				'file' in data.source
+			) {
+				win.__pictureFileCalls = (win.__pictureFileCalls ?? 0) + 1;
+			}
+			Reflect.apply(postMessage, this, options === undefined ? [data] : [data, options]);
+		};
+	});
+	const picture = Buffer.from(
+		'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+		'base64'
+	);
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(page, 'set.osz', await osz());
+	await page
+		.getByLabel('Banner file')
+		.setInputFiles({ name: 'mine.png', mimeType: 'image/png', buffer: picture });
+	await expect(page.getByRole('group', { name: 'Banner' }).locator('canvas')).toBeVisible();
+	expect(
+		await page.evaluate(
+			() => (window as Window & { __pictureFileCalls?: number }).__pictureFileCalls
+		)
+	).toBe(1);
+});
+
+test('target is re-picked when it refuses every newly opened entry', async ({ page }) => {
+	await page.goto('/');
+	await choose(page, 'set.osz', await osz());
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await expect(page.getByRole('radio', { name: /Etterna/ })).toBeChecked();
+
+	const nine = sample('osu/mania_4k.osu').replace('CircleSize:4', 'CircleSize:9');
+	await choose(page, 'nine.osz', await zip({ '9.osu': nine }));
+	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeChecked();
+	await expect(page.getByRole('button', { name: 'Convert to Quaver' })).toBeEnabled();
+
+	await page.getByRole('radio', { name: /Malody/ }).check();
+	await choose(page, 'set.osz', await osz());
+	await expect(page.getByRole('radio', { name: /Malody/ })).toBeChecked();
+});
+
+test('map preview clamps frame delta and pauses while dragging the slider', async ({ page }) => {
+	await page.addInitScript(() => {
+		const win = window as Window & { __rafJump?: (ms: number) => void };
+		let offset = 0;
+		win.__rafJump = (ms: number) => {
+			offset += ms;
+		};
+		const raf = window.requestAnimationFrame.bind(window);
+		window.requestAnimationFrame = (callback) => raf((now) => callback(now + offset));
+	});
+	const long = `${sample('osu/mania_4k.osu')}\n64,192,60000,1,0,0:0:0:0:\n`;
+	await page.goto('/');
+	await choose(page, 'long.osz', await zip({ '4.osu': long }));
+	const pause = page.getByRole('button', { name: 'Pause' });
+	await expect(pause).toBeVisible();
+	const position = page.getByRole('slider', { name: 'Position in the map' });
+	const start = Number(await position.inputValue());
+	await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(start);
+
+	const beforeJump = Number(await position.inputValue());
+	await page.evaluate(() =>
+		(window as Window & { __rafJump?: (ms: number) => void }).__rafJump?.(20_000)
+	);
+	await page.waitForTimeout(100);
+	const afterJump = Number(await position.inputValue());
+	expect(afterJump - beforeJump).toBeLessThan(2000);
+	await expect(pause).toBeVisible();
+
+	await position.dispatchEvent('pointerdown', { button: 0 });
+	const held = await position.inputValue();
+	await page.waitForTimeout(250);
+	expect(await position.inputValue()).toBe(held);
+
+	await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointerup')));
+	await expect.poll(async () => Number(await position.inputValue())).toBeGreaterThan(Number(held));
+});

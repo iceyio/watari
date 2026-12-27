@@ -1,5 +1,6 @@
 <script lang="ts">
 	import {
+		Cancelled,
 		Client,
 		InputError,
 		MAP_DEFAULTS,
@@ -43,6 +44,7 @@
 	const all: Game[] = ['osu', 'quaver', 'etterna', 'malody'];
 	const client = new Client();
 	onDestroy(() => {
+		run++;
 		client.close();
 		dismissAll();
 		view.open = false;
@@ -72,7 +74,7 @@
 	let url = $state('');
 	let picker = $state<HTMLInputElement>();
 	let chooser = $state<HTMLButtonElement>();
-	let options = $state<HTMLElement>();
+	let options = $state<HTMLFormElement>();
 	let outcome = $state<HTMLElement>();
 	let cover = $state.raw<ImageBitmap | null>(null);
 	let shownCover: ImageBitmap | null = null;
@@ -220,16 +222,20 @@
 			editing = undefined;
 			// The page of a conversion has its target. Elsewhere it is the first game that takes everything.
 			if (to && targets.includes(to)) chosen = to;
-			else if (!target)
+			else if (!target || entries.every((entry) => refuses(entry, target, malody)))
 				chosen =
-					targets.find((to) => entries.every((entry) => !refuses(entry, to, malody))) ?? targets[0];
+					targets.find((game) => entries.every((entry) => !refuses(entry, game, malody))) ??
+					targets.find((game) => entries.some((entry) => !refuses(entry, game, malody))) ??
+					targets[0];
 			client.room().then(
-				(bytes) => (space = bytes),
+				(bytes) => {
+					if (mine === run) space = bytes;
+				},
 				() => {}
 			);
 			await showTop();
 		} catch (error) {
-			if (mine !== run) return;
+			if (mine !== run || error instanceof Cancelled) return;
 			clear();
 			say(explain(error));
 			status = 'idle';
@@ -266,6 +272,7 @@
 	}
 
 	async function leave() {
+		if (options && !options.reportValidity()) return;
 		const index = editing;
 		editing = undefined;
 		await tick();
@@ -320,7 +327,7 @@
 			await tick();
 			outcome?.focus();
 		} catch (error) {
-			if (mine !== run) return;
+			if (mine !== run || error instanceof Cancelled) return;
 			say(explain(error));
 			status = 'open';
 		}
@@ -358,7 +365,7 @@
 			await tick();
 			(made ? outcome : options)?.focus();
 		} catch (error) {
-			if (mine !== run) return;
+			if (mine !== run || error instanceof Cancelled) return;
 			progress = undefined;
 			say(explain(error));
 			status = 'open';

@@ -431,11 +431,6 @@
 			background: var(--color-raised);
 			color: var(--color-ink);
 		}
-
-		&[aria-pressed='true'] {
-			background: color-mix(in oklab, var(--color-accent) 16%, var(--color-raised));
-			color: var(--color-accent-light);
-		}
 	}
 
 	/* Direct drag-and-drop media boxes (Audio, Background, Banner). */

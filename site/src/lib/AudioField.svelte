@@ -38,6 +38,12 @@
 	let dismiss = () => {};
 	let gone = false;
 	let pausedAt = 0;
+	let playRun = 0;
+
+	function warn(text: string) {
+		dismiss();
+		if (!gone) dismiss = toast(text);
+	}
 	const player = new Player<'audio'>();
 	const playing = $derived(player.playing !== null);
 	const zone = new DropZone(([file]) => void pick(file));
@@ -84,12 +90,16 @@
 	}
 
 	function stop() {
+		playRun++;
+		reading = false;
 		player.stop();
 		pausedAt = 0;
 	}
 
 	onDestroy(() => {
 		gone = true;
+		playRun++;
+		dismiss();
 		player.close();
 	});
 
@@ -122,6 +132,8 @@
 
 	async function togglePlay() {
 		if (playing || reading) {
+			playRun++;
+			reading = false;
 			pausedAt = player.stop();
 			return;
 		}
@@ -129,17 +141,21 @@
 		if (!blob) return;
 		const from = pausedAt;
 		pausedAt = 0;
+		const mine = ++playRun;
 		reading = true;
 		try {
 			await player.play('audio', blob, from);
-			if (file === blob && duration === null) show(await player.decode(blob));
+			if (mine === playRun && file === blob && duration === null) {
+				const decoded = await player.decode(blob);
+				if (mine === playRun && file === blob && duration === null) show(decoded);
+			}
 		} catch {
-			if (gone || file !== blob) return;
+			if (gone || mine !== playRun || file !== blob) return;
 			file = null;
-			dismiss = toast(`This browser cannot play ${name}.`);
+			warn(`This browser cannot play ${name}.`);
 			chooser?.focus();
 		} finally {
-			reading = false;
+			if (mine === playRun) reading = false;
 		}
 	}
 
@@ -153,7 +169,7 @@
 			if (!gone && choice === before) set(chosen);
 		} catch (error) {
 			if (error instanceof Cancelled) return;
-			dismiss = toast(error instanceof InputError ? error.message : `${file.name} cannot be read.`);
+			warn(error instanceof InputError ? error.message : `${file.name} cannot be read.`);
 		}
 	}
 

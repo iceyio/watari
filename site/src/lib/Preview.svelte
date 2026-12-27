@@ -18,6 +18,7 @@
 	let start = $derived(notes[0] ?? 0);
 	let position = $derived(start);
 	let playing = $state(false);
+	let scrubbing = $state(false);
 	let width = $state(0);
 
 	const end = $derived(start + chart.lengthMs);
@@ -103,10 +104,10 @@
 	});
 
 	$effect(() => {
-		if (!playing) return;
+		if (!playing || scrubbing) return;
 		let last = performance.now();
 		let frame = requestAnimationFrame(function step(now) {
-			position = Math.min(end, position + now - last);
+			position = Math.min(end, position + Math.max(0, Math.min(100, now - last)));
 			last = now;
 			if (position >= end) playing = false;
 			else frame = requestAnimationFrame(step);
@@ -123,6 +124,12 @@
 		playing = !playing;
 	}
 </script>
+
+<svelte:window
+	onpointerup={() => (scrubbing = false)}
+	onpointercancel={() => (scrubbing = false)}
+	onblur={() => (scrubbing = false)}
+/>
 
 <div class="group/player relative">
 	<div class="relative" bind:clientWidth={width}>
@@ -144,6 +151,10 @@
 			style:--fill={(position - start) / (end - start || 1)}
 			aria-label="Position in the map"
 			aria-valuetext={clock(position - start)}
+			onpointerdown={(event) => {
+				if (event.button === 0) scrubbing = true;
+			}}
+			onchange={() => (scrubbing = false)}
 		/>
 		<span class="font-bold whitespace-nowrap tabular-nums">
 			{clock(position - start)} / {clock(chart.lengthMs)}

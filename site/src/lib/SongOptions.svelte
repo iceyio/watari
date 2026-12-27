@@ -99,15 +99,15 @@
 		return String(value ?? MAP_DEFAULTS.hp);
 	}
 
-	function songMediaName(kind: 'audio' | 'background' | 'banner'): string {
+	function songMediaName(chart: Chart, kind: 'audio' | 'background' | 'banner'): string {
 		if (kind === 'audio') {
 			if (edit.audio === null) return 'None';
-			if (edit.audio === 'keep') return picked.find((chart) => chart.audio)?.audio || 'None';
+			if (edit.audio === 'keep') return chart.audio || 'None';
 			return edit.audio.path;
 		}
 		const choice = edit.pictures[kind];
 		if (choice === null) return 'None';
-		if (choice === 'keep') return picked.find((chart) => chart[kind])?.[kind] || 'None';
+		if (choice === 'keep') return chart[kind] || 'None';
 		return choice.path;
 	}
 
@@ -306,7 +306,7 @@
 								<CompactDrop
 									kind="audio"
 									label="Audio"
-									fallback={songMediaName('audio')}
+									fallback={songMediaName(row.chart, 'audio')}
 									bind:value={row.audio}
 									{client}
 									{onchange}
@@ -315,7 +315,7 @@
 									<CompactDrop
 										kind="background"
 										label="Background"
-										fallback={songMediaName('background')}
+										fallback={songMediaName(row.chart, 'background')}
 										bind:value={row.background}
 										{client}
 										{onchange}
@@ -325,7 +325,7 @@
 									<CompactDrop
 										kind="banner"
 										label="Banner"
-										fallback={songMediaName('banner')}
+										fallback={songMediaName(row.chart, 'banner')}
 										bind:value={row.banner}
 										{client}
 										{onchange}

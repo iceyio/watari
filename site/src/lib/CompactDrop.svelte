@@ -21,6 +21,11 @@
 	let dismiss = () => {};
 	let gone = false;
 
+	function warn(text: string) {
+		dismiss();
+		if (!gone) dismiss = toast(text);
+	}
+
 	const isAudio = $derived(kind === 'audio');
 	const accept = $derived(
 		isAudio ? '.mp3,.ogg,.wav,audio/mpeg,audio/ogg,audio/wav' : 'image/png,image/jpeg'
@@ -29,6 +34,7 @@
 
 	onDestroy(() => {
 		gone = true;
+		dismiss();
 	});
 
 	async function pick(file: File | undefined) {
@@ -46,7 +52,7 @@
 			}
 		} catch (error) {
 			if (error instanceof Cancelled) return;
-			dismiss = toast(error instanceof InputError ? error.message : `${file.name} cannot be read.`);
+			warn(error instanceof InputError ? error.message : `${file.name} cannot be read.`);
 		}
 	}
 
