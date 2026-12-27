@@ -648,16 +648,21 @@ test('reloading while scrolled down restores scroll before hydration', async ({ 
 	await expect.poll(() => page.evaluate(() => history.scrollRestoration)).toBe('manual');
 	await page.evaluate(() => window.scrollTo(0, 600));
 	expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(400);
-	// Block JS so only the browser can restore scroll, and use location.reload() because
+	// Without its scripts only the browser can restore scroll. They are taken out of the page, since
+	// WebKit has the files in memory and would not ask for them. location.reload() because
 	// Playwright's page.reload() sends WebKit's ReloadExpiredOnly which does not save scroll.
-	await page.route('**/*.js', (route) => route.abort());
+	await page.route('/', async (route) => {
+		const response = await route.fetch();
+		const body = (await response.text()).replace(/<script[^]*?<\/script>/g, '');
+		await route.fulfill({ response, body });
+	});
 	await Promise.all([
 		page.waitForEvent('load'),
 		page.evaluate(() => {
 			setTimeout(() => location.reload(), 0);
 		})
 	]);
-	await page.unroute('**/*.js');
+	expect(await page.locator('script').count()).toBe(0);
 	expect(await page.evaluate(() => history.scrollRestoration)).toBe('auto');
 	await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(400);
 });
