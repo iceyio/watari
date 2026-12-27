@@ -273,7 +273,12 @@ fn job<'a>(map: &'a Map, chart: &'a ChartRequest, name: String, request: &Reques
 /// Replaces scroll velocity changes with ones that cancel BPM changes, so notes scroll at one speed.
 fn flatten_sv(chart: &mut RoxChart) {
     let base = common_bpm(chart);
-    let earliest_note = chart.notes.iter().map(|note| note.time_us).min().unwrap_or(0);
+    let earliest_note = chart
+        .notes
+        .iter()
+        .map(|note| note.time_us)
+        .min()
+        .unwrap_or(0);
     let mut bpms: Vec<TimingPoint> = chart
         .timing_points
         .iter()

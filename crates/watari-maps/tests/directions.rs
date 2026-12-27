@@ -683,7 +683,9 @@ fn const_mode_compensates_before_first_bpm_and_early_notes() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|entry| entry["beat"] == serde_json::json!([0, 0, 1]) && entry.get("scroll").is_some())
+        .find(|entry| {
+            entry["beat"] == serde_json::json!([0, 0, 1]) && entry.get("scroll").is_some()
+        })
         .expect("malody const mode writes initial scroll at beat 0");
     assert!(
         (first_effect["scroll"].as_f64().unwrap() - 4.0 / 3.0).abs() < 1e-4,
