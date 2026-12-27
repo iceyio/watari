@@ -43,6 +43,7 @@ impl SoundMode {
 }
 
 /// Deserialises a tri-state field: omitted is `None`, explicit `null` is `Some(None)`, value is `Some(Some(v))`.
+#[allow(clippy::option_option)]
 fn some_option<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Option<T>>, D::Error> {
@@ -69,6 +70,7 @@ pub struct Request {
     #[serde(default)]
     pub subtitle: Option<String>,
     /// Song-level preview point in ms. `None` keeps each map's own, `Some(None)` clears it.
+    #[allow(clippy::option_option)]
     #[serde(default, deserialize_with = "some_option")]
     pub preview_ms: Option<Option<i32>>,
     /// Audio lead-in for osu! in ms.
@@ -112,6 +114,7 @@ pub struct ChartRequest {
     pub hp: Option<f32>,
     #[serde(default)]
     pub offset_ms: Option<i32>,
+    #[allow(clippy::option_option)]
     #[serde(default, deserialize_with = "some_option")]
     pub preview_ms: Option<Option<i32>>,
 }
@@ -295,7 +298,12 @@ fn flatten_sv(chart: &mut RoxChart) {
 
 /// The BPM that lasts longest up to the last note; the first seen breaks ties.
 fn common_bpm(chart: &RoxChart) -> f32 {
-    let end = chart.notes.iter().map(rox::Note::end_time_us).max().unwrap_or(0);
+    let end = chart
+        .notes
+        .iter()
+        .map(rox::Note::end_time_us)
+        .max()
+        .unwrap_or(0);
     let mut points: Vec<(i64, f32)> = chart
         .timing_points
         .iter()

@@ -446,7 +446,7 @@ export class Session {
 				...(chartReq.hp !== undefined && chartReq.hp !== null && { hp: chartReq.hp }),
 				...(chartReq.offsetMs !== undefined &&
 					chartReq.offsetMs !== null && { offsetMs: chartReq.offsetMs }),
-				...(chartReq.previewMs !== undefined && { previewMs: chartReq.previewMs })
+				...(!shared && chartReq.previewMs !== undefined && { previewMs: chartReq.previewMs })
 			});
 		}
 		if (charts.length === 0 && request.charts.length > 0)
@@ -562,6 +562,12 @@ async function readAudio(input: InputFile) {
 	return { data, name: `${mediaName(stem, 'audio')}.${extension}` };
 }
 
+/** The same for a file that was chosen more than once, which gives a new object each time. */
+const sameFile = (input: InputFile): unknown =>
+	input.file instanceof File
+		? `${input.path}\0${input.file.size}\0${input.file.lastModified}`
+		: input;
+
 /** The media files that go with the chosen charts, each unpacked once. */
 class Media {
 	readonly files = new Map<string, Blob>();
@@ -571,7 +577,7 @@ class Media {
 	#group: Group;
 	#game: Game;
 	#taken = new Map<Source, string | null>();
-	#added = new Map<InputFile, string>();
+	#added = new Map<unknown, string>();
 
 	constructor(song: Song, group: Group) {
 		this.#song = song;
@@ -648,23 +654,23 @@ class Media {
 	}
 
 	#storeAdded(input: InputFile, name: string, data: Blob): string {
-		const known = this.#added.get(input);
+		const known = this.#added.get(sameFile(input));
 		if (known !== undefined) return known;
 		const free = this.names.take(name);
 		this.files.set(free, data);
-		this.#added.set(input, free);
+		this.#added.set(sameFile(input), free);
 		return free;
 	}
 
 	async chosenAudio(input: InputFile): Promise<string> {
-		const known = this.#added.get(input);
+		const known = this.#added.get(sameFile(input));
 		if (known !== undefined) return known;
 		const { data, name } = await readAudio(input);
 		return this.#storeAdded(input, name, data);
 	}
 
 	async chosenPicture(input: InputFile): Promise<string> {
-		const known = this.#added.get(input);
+		const known = this.#added.get(sameFile(input));
 		if (known !== undefined) return known;
 		const { data, name } = await readPicture(input);
 		return this.#storeAdded(input, name, data);

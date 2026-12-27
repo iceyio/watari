@@ -134,7 +134,7 @@ impl Map {
             tags: meta
                 .tags
                 .iter()
-                .map(|tag| tag.as_str())
+                .map(AsRef::<str>::as_ref)
                 .collect::<Vec<_>>()
                 .join(" "),
             genre: meta.genre.as_deref().unwrap_or("").to_string(),

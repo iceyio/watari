@@ -369,6 +369,15 @@ describe.each(directions(games))('a map from %s to %s', (from, to) => {
 			expect(c0!.previewMs).toBe(4000);
 			expect(c1!.previewMs).toBe(9000);
 		}
+		// Etterna has one for the song, also if the first difficulty has its own from another game.
+		const leading = await convert({
+			previewMs: 4000,
+			charts: [
+				{ id: firstSrc!.id, name: 'First', previewMs: 9000 },
+				{ id: secondSrc!.id, name: 'Second' }
+			]
+		});
+		expect(leading.charts[0]!.previewMs).toBe(to === 'etterna' ? 4000 : 9000);
 	});
 
 	test('batch defaults and per-song overrides', async () => {

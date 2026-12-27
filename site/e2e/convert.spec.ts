@@ -995,3 +995,134 @@ test('audio box click plays preview with icon replace button, and convert button
 		.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
 		.toBeLessThanOrEqual(320);
 });
+
+test('audio or a picture that misses its box leaves the map and its edits open', async ({
+	page
+}) => {
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(page, 'set.osz', await osz());
+	const title = page.getByRole('textbox', { name: 'Title', exact: true });
+	await title.fill('Edited');
+	const files = await page.evaluateHandle(() => {
+		const data = new DataTransfer();
+		data.items.add(new File(['ID3'], 'new.mp3'));
+		data.items.add(new File(['x'], 'new.png'));
+		return data;
+	});
+	await page.dispatchEvent('legend:text("Media")', 'drop', { dataTransfer: files });
+	await expect(page.getByRole('alert')).toHaveText('Drop audio and pictures on their box.');
+	await expect(title).toHaveValue('Edited');
+});
+
+test('details that were not touched stay as each difficulty has them', async ({ page }) => {
+	const tagged = (path: string, tags: string) => sample(path).replace(/^Tags:.*$/m, `Tags:${tags}`);
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(
+		page,
+		'set.osz',
+		await zip({
+			'4.osu': tagged('osu/mania_4k.osu', 'alpha one'),
+			'7.osu': tagged('osu/mania_7k.osu', 'beta two')
+		})
+	);
+	const tags = page.getByRole('textbox', { name: 'Tags' });
+	await expect(tags).toHaveAttribute('placeholder', 'Each keeps its own');
+	await page.getByRole('textbox', { name: 'Source' }).fill('Album');
+	const convert = async () => {
+		const download = page.waitForEvent('download');
+		await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+		const file = new Blob([readFileSync(await (await download).path())]);
+		const texts: string[] = [];
+		for (const entry of await new ZipReader(new BlobReader(file)).getEntries())
+			if (!entry.directory && entry.filename.endsWith('.qua'))
+				texts.push(await entry.getData(new TextWriter()));
+		return texts;
+	};
+	const own = await convert();
+	expect(own.map((text) => /^Tags: (.*)$/m.exec(text)?.[1])).toEqual(['alpha one', 'beta two']);
+	for (const text of own) expect(text).toMatch(/^Source: Album$/m);
+	await tags.fill('same');
+	for (const text of await convert()) expect(text).toMatch(/^Tags: same$/m);
+});
+
+test('times that cannot be used are refused or kept in range', async ({ page }) => {
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(page, 'set.osz', await osz());
+	const preview = page.getByRole('textbox', { name: 'Preview time' });
+	const valid = () => preview.evaluate((input: HTMLInputElement) => input.validity.valid);
+	for (const text of ['1:75', '1:02:03', 'soon', '99999999']) {
+		await preview.fill(text);
+		expect(await valid(), text).toBe(false);
+	}
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	await expect(preview).toBeFocused();
+	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
+	for (const text of ['', '83', '1:05']) {
+		await preview.fill(text);
+		expect(await valid(), text).toBe(true);
+	}
+	await preview.fill('0:10.5');
+
+	// The browser checks no field of a drawer that is closed.
+	const options = page.getByRole('button', { name: /^Options for / }).first();
+	await options.click();
+	await page.locator('.diff-drawer').getByLabel('Offset in ms').fill('99999999999');
+	await page.locator('.diff-drawer').getByLabel('Preview time').fill('1:75');
+	await options.click();
+	await expect(page.getByText(/preview 1:75/)).toHaveCount(0);
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	const file = new Blob([readFileSync(await (await download).path())]);
+	const [map] = await new ZipReader(new BlobReader(file)).getEntries();
+	const text = map && !map.directory ? await map.getData(new TextWriter()) : '';
+	expect(text).toMatch(/^SongPreviewTime: 10500$/m);
+});
+
+test('audio is only decoded in full to be played, and a large file not at all before', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		const decode = BaseAudioContext.prototype.decodeAudioData;
+		BaseAudioContext.prototype.decodeAudioData = function (...args) {
+			document.body.dataset['rates'] = `${document.body.dataset['rates'] ?? ''}${this.sampleRate} `;
+			return decode.apply(this, args);
+		};
+	});
+	const wav = (bytes: number) => {
+		const data = Buffer.alloc(44 + bytes);
+		data.write('RIFF', 0);
+		data.writeUInt32LE(36 + bytes, 4);
+		data.write('WAVEfmt ', 8);
+		data.writeUInt32LE(16, 16);
+		data.writeUInt16LE(1, 20);
+		data.writeUInt16LE(2, 22);
+		data.writeUInt32LE(48_000, 24);
+		data.writeUInt32LE(192_000, 28);
+		data.writeUInt16LE(4, 32);
+		data.writeUInt16LE(16, 34);
+		data.write('data', 36);
+		data.writeUInt32LE(bytes, 40);
+		return data;
+	};
+	const rates = () => page.evaluate(() => document.body.dataset['rates']);
+	const audio = page.getByRole('group', { name: 'Audio' });
+	const play = audio.getByRole('button', { name: 'Play audio preview' });
+	const pause = audio.getByRole('button', { name: 'Pause audio preview' });
+	const map = sample('osu/mania_4k.osu');
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(page, 'large.osz', await zip({ '4.osu': map, 'audio.mp3': wav(10_600_000) }));
+	await expect(play).toBeVisible();
+	expect(await rates()).toBeUndefined();
+	await play.click();
+	await expect(pause).toBeVisible();
+	await expect(audio).toContainText('audio.mp3 · 0:55');
+
+	await page.reload();
+	await choose(page, 'small.osz', await zip({ '4.osu': map, 'audio.mp3': wav(960_000) }));
+	await expect(audio).toContainText('audio.mp3 · 0:05');
+	await expect(audio.locator('.waveform')).toBeVisible();
+	expect(await rates()).toBe('8000 ');
+	await play.click();
+	await expect(pause).toBeVisible();
+	expect(await rates()).toMatch(/^8000 (44100|48000) $/);
+});

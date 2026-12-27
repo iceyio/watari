@@ -15,7 +15,7 @@
 	import PictureField from './PictureField.svelte';
 	import Preview from './Preview.svelte';
 	import Select from './Select.svelte';
-	import { twoScripts, type RowEdit, type SongEdit } from './edits.svelte.ts';
+	import { previewProblem, twoScripts, type RowEdit, type SongEdit } from './edits.svelte.ts';
 
 	interface Props {
 		song: Song;
@@ -47,6 +47,11 @@
 
 	const has = (keys: number) => !target || MAP_KEYS[target].includes(keys);
 	const picked = $derived(edit.picked.filter((row) => has(row.chart.keys)).map((row) => row.chart));
+	/** What an empty field stands for. */
+	const none = (key: 'source' | 'tags' | 'genre') =>
+		song.charts.some((chart) => chart[key] !== song.charts[0]?.[key])
+			? 'Each keeps its own'
+			: 'None';
 	const creators = $derived(new Set(song.charts.map((chart) => chart.creator)));
 	const titles = $derived(new Set(song.charts.map((chart) => chart.title)));
 	const previews = $derived(new Set(song.charts.map((chart) => chart.previewMs)));
@@ -118,7 +123,8 @@
 		}
 		if (row.creator.trim()) parts.push(row.creator.trim());
 		if (row.offset !== null) parts.push(`${row.offset >= 0 ? '+' : ''}${row.offset} ms`);
-		if (target !== 'etterna' && row.preview.trim()) parts.push(`preview ${row.preview.trim()}`);
+		if (target !== 'etterna' && row.preview.trim() && !previewProblem(row.preview))
+			parts.push(`preview ${row.preview.trim()}`);
 		if (row.audio) parts.push('custom audio');
 		if (target !== 'etterna' && row.background) parts.push('custom bg');
 		if (target === 'quaver' && row.banner) parts.push('custom banner');
@@ -291,6 +297,7 @@
 											class="tabular-nums"
 											placeholder={edit.preview || 'None'}
 											bind:value={row.preview}
+											{@attach (input) => input.setCustomValidity(previewProblem(row.preview))}
 										/>
 									</label>
 								{/if}
@@ -369,19 +376,19 @@
 		{#if target === 'osu' || target === 'quaver'}
 			<label class="fl-field">
 				<span class="fl-label">Source</span>
-				<input type="text" placeholder="None" bind:value={edit.details.source} />
+				<input type="text" placeholder={none('source')} bind:value={edit.details.source} />
 			</label>
 		{/if}
 		{#if target === 'quaver' || target === 'etterna'}
 			<label class="fl-field">
 				<span class="fl-label">Genre</span>
-				<input type="text" placeholder="None" bind:value={edit.details.genre} />
+				<input type="text" placeholder={none('genre')} bind:value={edit.details.genre} />
 			</label>
 		{/if}
 		{#if target === 'osu' || target === 'quaver'}
 			<label class="fl-field col-span-full">
 				<span class="fl-label">Tags</span>
-				<input type="text" placeholder="None" bind:value={edit.details.tags} />
+				<input type="text" placeholder={none('tags')} bind:value={edit.details.tags} />
 			</label>
 		{/if}
 		{#if titles.size > 1}
@@ -405,6 +412,7 @@
 				class="tabular-nums"
 				placeholder={previews.size > 1 && !edit.previewEdited ? 'Each keeps its own' : 'None'}
 				bind:value={() => edit.preview, (value) => edit.setPreview(value)}
+				{@attach (input) => input.setCustomValidity(previewProblem(edit.preview))}
 			/>
 		</label>
 		{#if settings}

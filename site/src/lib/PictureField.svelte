@@ -8,6 +8,8 @@
 		type PictureChoices
 	} from '@watari/convert';
 	import { onDestroy } from 'svelte';
+	import MediaIcon from './MediaIcon.svelte';
+	import { DropZone } from './dropzone.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
@@ -29,8 +31,6 @@
 	let image = $state.raw<ImageBitmap | null>(null);
 	let shownImage: ImageBitmap | null = null;
 	let missing = $state('');
-	let dragDepth = 0;
-	let dragging = $state(false);
 	/** Takes away what was wrong with the last file. */
 	let dismiss = () => {};
 	let gone = false;
@@ -101,41 +101,18 @@
 		chooser?.focus();
 	}
 
-	function dragEnter(event: DragEvent) {
-		event.preventDefault();
-		dragDepth++;
-		dragging = true;
-	}
-
-	function dragLeave() {
-		if (--dragDepth <= 0) {
-			dragDepth = 0;
-			dragging = false;
-		}
-	}
-
-	function handleDrop(event: DragEvent) {
-		event.preventDefault();
-		event.stopPropagation();
-		dragDepth = 0;
-		dragging = false;
-		const [file] = event.dataTransfer?.files ?? [];
-		void pick(file);
-	}
+	const zone = new DropZone(([file]) => void pick(file));
 </script>
 
 <div class="field" role="group" aria-label={label}>
 	<span>{label}</span>
 	<button
 		type="button"
-		class={['media-box', !image && 'is-empty', dragging && 'is-over']}
+		class={['media-box', !image && 'is-empty', zone.over && 'is-over']}
 		data-dropzone
 		aria-label="Choose or drop {label.toLowerCase()}"
 		onclick={() => picker?.click()}
-		ondragenter={dragEnter}
-		ondragover={(event) => event.preventDefault()}
-		ondragleave={dragLeave}
-		ondrop={handleDrop}
+		{...zone.handlers}
 	>
 		{#if image}
 			<canvas
@@ -150,7 +127,7 @@
 		{:else}
 			<span class="pointer-events-none px-3 text-center font-semibold text-soft">{text}</span>
 		{/if}
-		<div class="media-box-overlay" aria-hidden={!dragging}>Drop PNG or JPEG</div>
+		<div class="media-box-overlay" aria-hidden={!zone.over}>Drop PNG or JPEG</div>
 	</button>
 	<div class="media-footer">
 		<span class="media-caption">{image ? text : ''}</span>
@@ -163,21 +140,7 @@
 				title="Choose file"
 				onclick={() => picker?.click()}
 			>
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2.1"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<path
-						d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
-					/>
-				</svg>
+				<MediaIcon name="folder" />
 			</button>
 			{#if choice !== 'keep' && own}
 				<button
@@ -187,20 +150,7 @@
 					title="Undo"
 					onclick={() => set('keep')}
 				>
-					<svg
-						width="16"
-						height="16"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2.2"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<path d="M3 7v6h6" />
-						<path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
-					</svg>
+					<MediaIcon name="undo" />
 				</button>
 			{/if}
 			{#if name}
@@ -211,21 +161,7 @@
 					title="Remove"
 					onclick={() => set(null)}
 				>
-					<svg
-						width="16"
-						height="16"
-						viewBox="0 0 24 24"
-						fill="none"
-						stroke="currentColor"
-						stroke-width="2.1"
-						stroke-linecap="round"
-						stroke-linejoin="round"
-						aria-hidden="true"
-					>
-						<path d="M3 6h18" />
-						<path d="M8 6V4h8v2" />
-						<path d="M19 6l-1 14H6L5 6" />
-					</svg>
+					<MediaIcon name="remove" />
 				</button>
 			{/if}
 		</div>

@@ -751,10 +751,14 @@ test('custom skin hit sounds support drop auto-match, validation, Web Audio prev
 			);
 		},
 		[
+			// A whole skin has more than one for a slot, and sounds of sliders.
+			{ name: 'drum-hitclap.wav', bytes: [...whistleWav], type: 'audio/wav' },
+			{ name: 'normal-sliderslide.wav', bytes: [...whistleWav], type: 'audio/wav' },
 			{ name: 'normal-hitwhistle.wav', bytes: [...whistleWav], type: 'audio/wav' },
 			{ name: 'drum-hitfinish.ogg', bytes: [...finishOgg], type: 'audio/ogg' },
 			{ name: 'normal-hitclap.mp3', bytes: [...clapMp3], type: 'audio/mpeg' },
-			{ name: 'soft-hitnormal.wav', bytes: [...normalWav], type: 'audio/wav' }
+			{ name: 'soft-hitnormal.wav', bytes: [...normalWav], type: 'audio/wav' },
+			{ name: 'soft-hitclap.wav', bytes: [...whistleWav], type: 'audio/wav' }
 		]
 	);
 
@@ -847,6 +851,9 @@ test('custom skin hit sounds support drop auto-match, validation, Web Audio prev
 		mimeType: 'audio/mpeg',
 		buffer: clapMp3
 	});
+	// A file that is still being checked changes the options after the click, which stops the conversion.
+	await expect(osuGroup).toContainText('hit.ogg');
+	await expect(osuGroup).toContainText('clap.mp3');
 	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
 	const osuOut = await download(page);
 	for (const set of ['normal', 'soft', 'drum']) {
@@ -876,6 +883,8 @@ test('batch skin conversion unwraps custom hit sound files safely over postMessa
 	]);
 	await page.getByRole('radio', { name: /Quaver/ }).check();
 	await page.getByRole('button', { name: 'Edit Skin: Sample skin' }).click();
+	// This box comes with the preview and moves the ones below it.
+	await expect(page.getByRole('group', { name: 'All key counts' })).toBeVisible();
 	await pick(page, 'Hit sounds', 'Custom files');
 	const group = page.getByRole('group', { name: 'Custom hit sounds' });
 	await group.getByLabel('Normal hit sound file').setInputFiles({

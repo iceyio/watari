@@ -223,6 +223,36 @@ test('only a PNG or JPEG of a sane size can be chosen', async () => {
 	).rejects.toThrow('bg.jpg is missing');
 });
 
+test('Opus audio is refused, which has the header of OGG', async () => {
+	const ogg = (codec: string) => {
+		const data = new Uint8Array(64);
+		data.set(new TextEncoder().encode('OggS'));
+		data.set(new TextEncoder().encode(codec), 28);
+		return { path: 'song.ogg', file: new Blob([data]) };
+	};
+	const [from] = await open(sets.osu);
+	await expect(from.audio(ogg('OpusHead'))).rejects.toThrow('song.ogg is Opus audio');
+	expect(await from.audio(ogg('\x01vorbis'))).toBeInstanceOf(Blob);
+});
+
+test('a file chosen for several difficulties is stored once', async () => {
+	const [from, { songs }] = await open(sets.osu);
+	const chosen = (lastModified: number) => ({
+		path: 'new.mp3',
+		file: new File([audio], 'new.mp3', { lastModified })
+	});
+	const audioOf = async (times: number[]) => {
+		const charts = songs[0]!.charts.map(({ id, name }, i) => ({
+			...{ id, name },
+			audio: chosen(times[i]!)
+		}));
+		const { file } = await from.convert(request(songs[0]!, 'quaver', { charts }));
+		return [...(await unzip(file)).keys()].filter((path) => path.endsWith('.mp3'));
+	};
+	expect(await audioOf([1, 1])).toEqual(['new.mp3']);
+	expect(await audioOf([1, 2])).toEqual(['new.mp3', 'new (2).mp3']);
+});
+
 test('only MP3, OGG or WAV audio can be chosen, and .flac is ignored as fallback', async () => {
 	const mp3Sync = new Uint8Array([0xff, 0xfb, 0x90, 0x64]);
 	const ogg = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 2, 0, 0]);

@@ -494,7 +494,10 @@ fn const_mode_keeps_scroll_speed_constant_in_every_target() {
     let base = speed(&out, 2000.0);
     for ms in [2000.0, 8000.0, 9500.0, 13000.0] {
         let now = speed(&out, ms);
-        assert!((now - base).abs() < 0.02 * base, "osu at {ms}: {now} vs {base}");
+        assert!(
+            (now - base).abs() < 0.02 * base,
+            "osu at {ms}: {now} vs {base}"
+        );
     }
 }
 
@@ -512,15 +515,15 @@ fn sound_modes_filter_hitsounds_and_keysounds() {
         req.charts[0].sounds = [("own.ogg".to_string(), "own.ogg".to_string())].into();
         let text = write(&maps, &req).unwrap().files[0].text.clone();
         let qua = rox::formats::qua::parser::parse(text.as_bytes()).unwrap();
-        let has_hs = qua.hit_objects.iter().any(|ho| ho.hit_sound.0 != 0);
-        let has_ks = !qua.custom_audio_samples.is_empty();
+        let plays_flags = qua.hit_objects.iter().any(|ho| ho.hit_sound.0 != 0);
+        let brings_files = !qua.custom_audio_samples.is_empty();
         assert_eq!(
-            has_hs,
+            plays_flags,
             matches!(mode, SoundMode::Both | SoundMode::Hitsounds),
             "{mode:?}"
         );
         assert_eq!(
-            has_ks,
+            brings_files,
             matches!(mode, SoundMode::Both | SoundMode::Keysounds),
             "{mode:?}"
         );
@@ -564,7 +567,10 @@ fn metadata_lead_in_preview_and_per_chart_overrides_apply() {
     let written = write(&maps, &req).unwrap().files;
     let qa = one("a.qua", &written[0].text).summary();
     let qb = one("b.qua", &written[1].text).summary();
-    assert_eq!((qa.source.as_str(), qa.tags.as_str(), qa.genre.as_str()), ("My Source", "alpha beta", "Electronic"));
+    assert_eq!(
+        (qa.source.as_str(), qa.tags.as_str(), qa.genre.as_str()),
+        ("My Source", "alpha beta", "Electronic")
+    );
     assert_eq!((qa.preview_ms, qb.preview_ms), (None, Some(9876)));
     let a_first = notes(&one("a.qua", &written[0].text))[0].0;
     let b_first = notes(&one("b.qua", &written[1].text))[0].0;
@@ -574,7 +580,10 @@ fn metadata_lead_in_preview_and_per_chart_overrides_apply() {
     assert!((b_first - orig_b + 100.0).abs() < 1e-6);
 
     // osu!: audioLeadInMs, per-diff OD/HP, previewMs.
-    let qa_src = [one("a.qua", &written[0].text), one("b.qua", &written[1].text)];
+    let qa_src = [
+        one("a.qua", &written[0].text),
+        one("b.qua", &written[1].text),
+    ];
     let mut oreq = request(Game::Osu, &qa_src);
     oreq.audio_lead_in_ms = 1200;
     oreq.od = 8.0;
@@ -586,7 +595,10 @@ fn metadata_lead_in_preview_and_per_chart_overrides_apply() {
     let oa = one("a.osu", &ow[0].text).summary();
     let ob = one("b.osu", &ow[1].text).summary();
     assert_eq!((oa.audio_lead_in_ms, ob.audio_lead_in_ms), (1200, 1200));
-    assert_eq!((oa.od, oa.hp, ob.od, ob.hp), (Some(8.0), Some(7.0), Some(6.0), Some(5.5)));
+    assert_eq!(
+        (oa.od, oa.hp, ob.od, ob.hp),
+        (Some(8.0), Some(7.0), Some(6.0), Some(5.5))
+    );
     assert_eq!((oa.preview_ms, ob.preview_ms), (Some(5000), Some(5000)));
 
     // Etterna: subtitle, genre.

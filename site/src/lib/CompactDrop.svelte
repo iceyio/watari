@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { Cancelled, InputError, type Client, type InputFile } from '@watari/convert';
 	import { onDestroy } from 'svelte';
+	import MediaIcon from './MediaIcon.svelte';
+	import { DropZone } from './dropzone.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
@@ -16,8 +18,6 @@
 
 	let picker = $state<HTMLInputElement>();
 	let chooser = $state<HTMLButtonElement>();
-	let dragDepth = 0;
-	let dragging = $state(false);
 	let dismiss = () => {};
 	let gone = false;
 
@@ -57,38 +57,15 @@
 		chooser?.focus();
 	}
 
-	function dragEnter(event: DragEvent) {
-		event.preventDefault();
-		dragDepth++;
-		dragging = true;
-	}
-
-	function dragLeave() {
-		if (--dragDepth <= 0) {
-			dragDepth = 0;
-			dragging = false;
-		}
-	}
-
-	function handleDrop(event: DragEvent) {
-		event.preventDefault();
-		event.stopPropagation();
-		dragDepth = 0;
-		dragging = false;
-		const [file] = event.dataTransfer?.files ?? [];
-		void pick(file);
-	}
+	const zone = new DropZone(([file]) => void pick(file));
 </script>
 
 <div
-	class={['compact-drop', dragging && 'is-over']}
+	class={['compact-drop', zone.over && 'is-over']}
 	data-dropzone
 	role="group"
 	aria-label="{label} override"
-	ondragenter={dragEnter}
-	ondragover={(event) => event.preventDefault()}
-	ondragleave={dragLeave}
-	ondrop={handleDrop}
+	{...zone.handlers}
 >
 	<button
 		bind:this={chooser}
@@ -99,24 +76,11 @@
 	></button>
 	<span class="compact-drop-label pointer-events-none">{label}</span>
 	<span class="compact-drop-name pointer-events-none">
-		{dragging ? dropHint : value ? value.path : `Song default (${fallback})`}
+		{zone.over ? dropHint : value ? value.path : `Song default (${fallback})`}
 	</span>
 	<div class="compact-drop-actions">
 		<span class="compact-drop-icon pointer-events-none" aria-hidden="true">
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2.1"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-			>
-				<path
-					d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
-				/>
-			</svg>
+			<MediaIcon name="folder" />
 		</span>
 		{#if value}
 			<button
@@ -126,20 +90,7 @@
 				title="Use song default"
 				onclick={clear}
 			>
-				<svg
-					width="16"
-					height="16"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2.2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M3 7v6h6" />
-					<path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
-				</svg>
+				<MediaIcon name="undo" />
 			</button>
 		{/if}
 	</div>

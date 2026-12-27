@@ -25,7 +25,7 @@
 	import Start from './Start.svelte';
 	import Working from './Working.svelte';
 	import { filesOf } from './drop.ts';
-	import { SkinEdit, SongEdit } from './edits.svelte.ts';
+	import { SkinEdit, SongEdit, wholeMs } from './edits.svelte.ts';
 	import { games, malodySkins } from './games.ts';
 	import { about, bytes, nameOf, problemOf, refuses, skinKeysOf, type Entry } from './text.ts';
 	import { dismissAll, toast } from './toasts.svelte.ts';
@@ -370,7 +370,7 @@
 		return {
 			od: od ?? MAP_DEFAULTS.od,
 			hp: hp ?? MAP_DEFAULTS.hp,
-			audioLeadInMs: audioLeadInMs ?? MAP_DEFAULTS.audioLeadInMs,
+			audioLeadInMs: wholeMs(audioLeadInMs ?? MAP_DEFAULTS.audioLeadInMs, 0),
 			pack: pack?.trim() || MAP_DEFAULTS.pack,
 			svMode: svMode ?? MAP_DEFAULTS.svMode,
 			soundMode: soundMode ?? MAP_DEFAULTS.soundMode
@@ -382,6 +382,13 @@
 		over = false;
 		if (!event.dataTransfer) return;
 		const { files, lost } = await filesOf(event.dataTransfer);
+		// Most likely it was meant for a box and missed it. Opening it would close the map and lose the edits.
+		if (
+			entries.length > 0 &&
+			files.length > 0 &&
+			files.every(({ path }) => /^[^/]+\.(mp3|ogg|wav|flac|png|jpe?g)$/i.test(path))
+		)
+			return say('Drop audio and pictures on their box.', true);
 		await open(files, lost);
 	}
 

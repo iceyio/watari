@@ -30,20 +30,24 @@ export function formatPreviewTime(ms: number | null): string {
 	return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-/** Parses `m:ss` (or seconds as a number) into milliseconds, or null when empty/invalid. */
+/** Parses `m:ss` or seconds, with decimals if there are any, into milliseconds. Null if it is neither. */
 export function parsePreviewTime(text: string): number | null {
-	const trimmed = text.trim();
-	if (!trimmed) return null;
-	const match = /^(\d+):(\d{1,2})$/.exec(trimmed);
-	if (match) {
-		const mins = Number(match[1]);
-		const secs = Number(match[2]);
-		if (secs >= 60) return null;
-		return (mins * 60 + secs) * 1000;
-	}
-	const num = Number(trimmed);
-	return Number.isFinite(num) && num >= 0 ? Math.round(num * 1000) : null;
+	const match = /^(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(text.trim());
+	if (!match) return null;
+	const [minutes, seconds] = [match[1], Number(match[2])];
+	if (minutes !== undefined && seconds >= 60) return null;
+	const ms = Math.round((Number(minutes ?? 0) * 60 + seconds) * 1000);
+	// More does not fit into the files of the games.
+	return ms < 2 ** 31 ? ms : null;
 }
+
+/** What is wrong with the text of a preview time. Empty is fine. */
+export const previewProblem = (text: string): string =>
+	text.trim() && parsePreviewTime(text) === null ? 'Write the time as 1:05.' : '';
+
+/** Whole milliseconds within what the fields allow, which the browser only checks while they are shown. */
+export const wholeMs = (ms: number, least = -10_000): number =>
+	Math.min(10_000, Math.max(least, Math.round(ms)));
 
 /** Whether the title or the artist is there in Latin letters and in its original script. */
 export function twoScripts({ charts }: Song): boolean {
@@ -52,20 +56,21 @@ export function twoScripts({ charts }: Song): boolean {
 	);
 }
 
-/** What the song says about itself. The creator is empty if the difficulties have several. */
+/** What the song says about itself. Empty is what each difficulty can have its own of, if they differ. */
 function detailsOf({ charts }: Song) {
 	const [first] = charts;
-	const same = new Set(charts.map((chart) => chart.creator)).size === 1;
+	const same = (key: 'creator' | 'source' | 'tags' | 'genre') =>
+		charts.every((chart) => chart[key] === first?.[key]) ? (first?.[key] ?? '') : '';
 	return {
 		title: first?.title ?? '',
 		titleOriginal: first?.titleOriginal ?? '',
 		artist: first?.artist ?? '',
 		artistOriginal: first?.artistOriginal ?? '',
 		subtitle: first?.subtitle ?? '',
-		source: first?.source ?? '',
-		tags: first?.tags ?? '',
-		genre: first?.genre ?? '',
-		creator: (same && first?.creator) || ''
+		source: same('source'),
+		tags: same('tags'),
+		genre: same('genre'),
+		creator: same('creator')
 	};
 }
 
@@ -171,7 +176,8 @@ export class SongEdit {
 	}
 
 	changes(): SongChanges {
-		const details = $state.snapshot(this.details);
+		const { source, tags, genre, subtitle, ...details } = $state.snapshot(this.details);
+		const own = detailsOf(this.#song);
 		// One title in the form stands for both scripts.
 		const both = twoScripts(this.#song)
 			? {}
@@ -179,35 +185,40 @@ export class SongEdit {
 		const plainMedia = (choice: MediaChoice): MediaChoice =>
 			choice && typeof choice === 'object' ? plainFile(choice) : choice;
 		const charts: ChartChange[] = this.picked.map((row) => {
-			const parsedPreview = row.preview.trim() ? parsePreviewTime(row.preview) : null;
+			const parsedPreview = parsePreviewTime(row.preview);
 			return {
 				id: row.chart.id,
 				name: row.name,
 				...(row.creator.trim() && { creator: row.creator.trim() }),
 				...(row.od !== null && { od: row.od }),
 				...(row.hp !== null && { hp: row.hp }),
-				...(row.offset !== null && { offsetMs: Math.round(row.offset) }),
+				...(row.offset !== null && { offsetMs: wholeMs(row.offset) }),
 				...(parsedPreview !== null && { previewMs: parsedPreview }),
 				...(row.audio && { audio: plainFile(row.audio) }),
 				...(row.background && { background: plainFile(row.background) }),
 				...(row.banner && { banner: plainFile(row.banner) })
 			};
 		});
-		const previewMs = this.previewEdited
-			? this.preview.trim() === ''
-				? null
-				: parsePreviewTime(this.preview)
-			: undefined;
+		// One that cannot be read changes nothing, and only an empty one takes the preview away.
+		const previewMs =
+			this.previewEdited && !previewProblem(this.preview)
+				? parsePreviewTime(this.preview)
+				: undefined;
 		return {
 			charts,
 			...details,
 			...both,
+			// Those that were not touched stay as each difficulty has them.
+			...(source !== own.source && { source }),
+			...(tags !== own.tags && { tags }),
+			...(genre !== own.genre && { genre }),
+			...(subtitle !== own.subtitle && { subtitle }),
 			creator: details.creator.trim() || null,
-			offsetMs: Math.round(this.offset ?? 0),
+			offsetMs: wholeMs(this.offset ?? 0),
 			...(previewMs !== undefined && { previewMs }),
 			...(this.od !== null && { od: this.od }),
 			...(this.hp !== null && { hp: this.hp }),
-			...(this.audioLeadIn !== null && { audioLeadInMs: Math.round(this.audioLeadIn) }),
+			...(this.audioLeadIn !== null && { audioLeadInMs: wholeMs(this.audioLeadIn, 0) }),
 			...(this.svMode !== '' && { svMode: this.svMode }),
 			...(this.soundMode !== '' && { soundMode: this.soundMode }),
 			audio: plainMedia(this.audio),

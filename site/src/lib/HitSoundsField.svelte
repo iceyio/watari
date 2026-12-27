@@ -7,6 +7,8 @@
 		type InputFile
 	} from '@watari/convert';
 	import { onDestroy } from 'svelte';
+	import { DropZone } from './dropzone.svelte.ts';
+	import { Player } from './player.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
@@ -26,6 +28,8 @@
 
 	function matchSlot(fileName: string): HitSound | null {
 		const lower = fileName.toLowerCase();
+		// The sounds of sliders, which skins for osu! have next to the others.
+		if (lower.includes('slider')) return null;
 		if (lower.includes('whistle')) return 'whistle';
 		if (lower.includes('finish')) return 'finish';
 		if (lower.includes('clap')) return 'clap';
@@ -35,89 +39,42 @@
 
 	let pickers = $state<Partial<Record<HitSound, HTMLInputElement>>>({});
 	let rowButtons = $state<Partial<Record<HitSound, HTMLButtonElement>>>({});
-	let listDragDepth = 0;
-	let listDragging = $state(false);
-	let slotDragDepth: Record<HitSound, number> = { hit: 0, whistle: 0, finish: 0, clap: 0 };
-	let slotDragging = $state<Record<HitSound, boolean>>({
-		hit: false,
-		whistle: false,
-		finish: false,
-		clap: false
-	});
-	let playingSlot = $state<HitSound | null>(null);
 	let dismiss = () => {};
 	let gone = false;
-	let audioContext: AudioContext | undefined;
-	let activeSource: AudioBufferSourceNode | undefined;
-	let playRun = 0;
-	const decodedCache = new WeakMap<Blob, AudioBuffer>();
-
-	function context(): AudioContext | undefined {
-		if (typeof AudioContext === 'undefined') return undefined;
-		audioContext ??= new AudioContext();
-		return audioContext;
-	}
-
-	function stopPlayback() {
-		playRun++;
-		if (activeSource) {
-			const node = activeSource;
-			activeSource = undefined;
-			node.onended = null;
-			try {
-				node.stop();
-			} catch {
-				// Already stopped.
-			}
-			node.disconnect();
-		}
-		playingSlot = null;
-	}
+	const player = new Player<HitSound>();
+	const rows = SLOTS.map(({ key, label }) => ({
+		key,
+		label,
+		zone: new DropZone((files) => {
+			list.reset();
+			pick(key, files);
+		})
+	}));
+	const list = new DropZone((files) => void pickMultiple(files));
 
 	onDestroy(() => {
 		gone = true;
-		stopPlayback();
-		if (audioContext) {
-			void audioContext.close().catch(() => {});
-			audioContext = undefined;
-		}
+		player.close();
 	});
 
 	async function togglePlay(slot: HitSound) {
-		if (playingSlot === slot) {
-			stopPlayback();
-			return;
-		}
-		const entry = sounds[slot];
-		if (!entry) return;
-		stopPlayback();
-		const run = playRun;
-		const ctx = context();
-		if (!ctx) return;
-		try {
-			let decoded = decodedCache.get(entry.file);
-			if (!decoded) {
-				decoded = await ctx.decodeAudioData(await entry.file.arrayBuffer());
-				decodedCache.set(entry.file, decoded);
-			}
-			if (gone || run !== playRun || sounds[slot]?.file !== entry.file) return;
-			if (ctx.state === 'suspended') await ctx.resume();
-			if (gone || run !== playRun || sounds[slot]?.file !== entry.file) return;
-			const node = ctx.createBufferSource();
-			node.buffer = decoded;
-			node.connect(ctx.destination);
-			activeSource = node;
-			playingSlot = slot;
-			node.onended = () => {
-				if (activeSource === node) {
-					activeSource = undefined;
-					playingSlot = null;
-				}
-			};
-			node.start(0);
-		} catch {
-			if (run === playRun) playingSlot = null;
-		}
+		const file = sounds[slot]?.file;
+		if (player.playing === slot || !file) player.stop();
+		else
+			await player.play(slot, file).catch(() => {
+				if (!gone) dismiss = toast(`This browser cannot play ${sounds[slot]?.path ?? 'it'}.`);
+			});
+	}
+
+	function set(slot: HitSound, file: InputFile | null) {
+		// Without one that plays, it can be this one that is still being read.
+		if (player.playing === null || player.playing === slot) player.stop();
+		sounds[slot] = file;
+	}
+
+	function pick(slot: HitSound, files: File[]) {
+		if (files.length > 1) void pickMultiple(files);
+		else if (files[0]) void pickSlot(slot, files[0]);
 	}
 
 	async function pickSlot(slot: HitSound, file: File) {
@@ -126,10 +83,7 @@
 		try {
 			await client.audio(chosen);
 			if (gone) return;
-			const prev = sounds[slot];
-			if (prev) decodedCache.delete(prev.file);
-			if (playingSlot === slot) stopPlayback();
-			sounds[slot] = chosen;
+			set(slot, chosen);
 			onchange();
 		} catch (error) {
 			if (error instanceof Cancelled) return;
@@ -149,112 +103,47 @@
 			return;
 		}
 		const errors: string[] = [];
-		let changed = false;
+		// A skin for osu! has three of each. The first one counts, and `normal` comes before `soft` and `drum`.
+		const normal = ({ file }: { file: File }) => Number(/^normal-/i.test(file.name));
+		matched.sort((a, b) => normal(b) - normal(a));
+		const filled: HitSound[] = [];
 		for (const { slot, file } of matched) {
+			if (filled.includes(slot)) continue;
 			const chosen: InputFile = { path: file.name, file };
 			try {
 				await client.audio(chosen);
 				if (gone) return;
-				const prev = sounds[slot];
-				if (prev) decodedCache.delete(prev.file);
-				if (playingSlot === slot) stopPlayback();
-				sounds[slot] = chosen;
-				changed = true;
+				set(slot, chosen);
+				filled.push(slot);
 			} catch (error) {
 				if (error instanceof Cancelled) return;
 				errors.push(error instanceof InputError ? error.message : `${file.name} cannot be read.`);
 			}
 		}
-		if (changed) onchange();
+		if (filled.length > 0) onchange();
 		if (errors.length > 0 && !gone) dismiss = toast(errors.join(' '));
 	}
 
 	function clearSlot(slot: HitSound) {
 		dismiss();
-		const prev = sounds[slot];
-		if (prev) decodedCache.delete(prev.file);
-		if (playingSlot === slot) stopPlayback();
-		sounds[slot] = null;
+		set(slot, null);
 		onchange();
 		rowButtons[slot]?.focus();
-	}
-
-	function resetDrags() {
-		listDragDepth = 0;
-		listDragging = false;
-		for (const { key } of SLOTS) {
-			slotDragDepth[key] = 0;
-			slotDragging[key] = false;
-		}
-	}
-
-	function listDragEnter(event: DragEvent) {
-		event.preventDefault();
-		listDragDepth++;
-		listDragging = true;
-	}
-
-	function listDragLeave() {
-		if (--listDragDepth <= 0) {
-			listDragDepth = 0;
-			listDragging = false;
-		}
-	}
-
-	function handleListDrop(event: DragEvent) {
-		event.preventDefault();
-		event.stopPropagation();
-		resetDrags();
-		const files = [...(event.dataTransfer?.files ?? [])];
-		void pickMultiple(files);
-	}
-
-	function rowDragEnter(slot: HitSound, event: DragEvent) {
-		event.preventDefault();
-		slotDragDepth[slot]++;
-		slotDragging[slot] = true;
-	}
-
-	function rowDragLeave(slot: HitSound) {
-		if (--slotDragDepth[slot] <= 0) {
-			slotDragDepth[slot] = 0;
-			slotDragging[slot] = false;
-		}
-	}
-
-	function handleRowDrop(slot: HitSound, event: DragEvent) {
-		event.preventDefault();
-		event.stopPropagation();
-		resetDrags();
-		const files = [...(event.dataTransfer?.files ?? [])];
-		if (files.length > 1) void pickMultiple(files);
-		else if (files[0]) void pickSlot(slot, files[0]);
 	}
 </script>
 
 <div class="field col-span-full" role="group" aria-label="Custom hit sounds">
 	<span>Custom hit sounds</span>
 	<div
-		class={['hs-list', listDragging && 'is-over']}
+		class={['hs-list', list.over && 'is-over']}
 		data-dropzone
 		role="presentation"
-		ondragenter={listDragEnter}
-		ondragover={(event) => event.preventDefault()}
-		ondragleave={listDragLeave}
-		ondrop={handleListDrop}
+		{...list.handlers}
 	>
-		{#each SLOTS as { key, label } (key)}
+		{#each rows as { key, label, zone } (key)}
 			{const file = $derived(sounds[key])}
-			{const isPlaying = $derived(playingSlot === key)}
-			{const isOver = $derived(slotDragging[key])}
-			<div
-				class={['hs-row', isOver && 'is-over']}
-				role="presentation"
-				ondragenter={(event) => rowDragEnter(key, event)}
-				ondragover={(event) => event.preventDefault()}
-				ondragleave={() => rowDragLeave(key)}
-				ondrop={(event) => handleRowDrop(key, event)}
-			>
+			{const isPlaying = $derived(player.playing === key)}
+			<div class={['hs-row', zone.over && 'is-over']} role="presentation" {...zone.handlers}>
 				<button
 					bind:this={rowButtons[key]}
 					type="button"
@@ -318,7 +207,7 @@
 				<div class="hs-info pointer-events-none">
 					<span class="hs-slot-name">{label}</span>
 					<span class={['hs-slot-file', !file && 'is-empty']}>
-						{isOver ? `Drop to set ${label}` : (file?.path ?? 'Drop MP3, OGG or WAV')}
+						{zone.over ? `Drop to set ${label}` : (file?.path ?? 'Drop MP3, OGG or WAV')}
 					</span>
 				</div>
 
@@ -361,8 +250,7 @@
 					onchange={(event) => {
 						const files = [...(event.currentTarget.files ?? [])];
 						event.currentTarget.value = '';
-						if (files.length > 1) void pickMultiple(files);
-						else if (files[0]) void pickSlot(key, files[0]);
+						pick(key, files);
 					}}
 				/>
 			</div>
