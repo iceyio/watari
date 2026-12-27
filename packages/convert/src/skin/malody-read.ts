@@ -4,7 +4,7 @@ import { nameOf } from '../paths.ts';
 import { InputError } from '../types.ts';
 import { parsePlist, type Frame } from './atlas.ts';
 import { MOST_FRAMES, type Folder } from './folder.ts';
-import { checkSize, drawn, stretched, type Layer } from './image.ts';
+import { checkSize, drawn, shrink, stretched, type Layer } from './image.ts';
 import { plain } from './ini.ts';
 import {
 	COMBO,
@@ -300,14 +300,26 @@ function cut(sheet: Art, frame: string, place: Frame): Art | null {
 	}
 	const art: Art = { ...sheet, name, width, height, crop: { x, y } };
 	if (!rotated && source.width === width && source.height === height) return art;
+	const factor = shrink(source.width, source.height);
+	const [sw, sh] = [
+		Math.max(1, Math.round(source.width * factor)),
+		Math.max(1, Math.round(source.height * factor))
+	];
+	const [sx, sy] = [sw / source.width, sh / source.height];
 	const layer: Layer = {
 		art: rotated ? { ...art, turn: 270 } : art,
-		x: (source.width - width) / 2 + offset.x,
-		y: (source.height - height) / 2 - offset.y,
-		width,
-		height
+		x: ((source.width - width) / 2 + offset.x) * sx,
+		y: ((source.height - height) / 2 - offset.y) * sy,
+		width: width * sx,
+		height: height * sy
 	};
-	return { name, ...source, density: 1, parts: { ...source, layers: [layer] } };
+	return {
+		name,
+		width: sw,
+		height: sh,
+		density: 1,
+		parts: { width: sw, height: sh, layers: [layer] }
+	};
 }
 
 /** From 0 to 1. */
@@ -332,9 +344,15 @@ function middleOf(node: MuiNode, art: Art): Art {
 	else if (start === 0 && end === 0) [start, end] = [art.width / 3, (art.width * 2) / 3];
 	if (!(start >= 0 && start < end && end <= art.height)) [start, end] = [0, art.height];
 	const { name, width } = art;
-	const height = Math.max(1, Math.round(end - start));
-	const layers = [{ art, x: 0, y: -start, width, height: art.height }];
-	return { name, width, height, density: 1, parts: { width, height, layers } };
+	const rawHeight = Math.max(1, Math.round(end - start));
+	const factor = shrink(width, rawHeight);
+	const [w, h] = [
+		Math.max(1, Math.round(width * factor)),
+		Math.max(1, Math.round(rawHeight * factor))
+	];
+	const [sx, sy] = [w / width, h / rawHeight];
+	const layers = [{ art, x: 0, y: -start * sy, width: width * sx, height: art.height * sy }];
+	return { name, width: w, height: h, density: 1, parts: { width: w, height: h, layers } };
 }
 
 class Reader {
@@ -611,7 +629,7 @@ class Reader {
 				const plainBox = this.#box(node, start);
 				const { art, box: posed } = this.#posed(node, start, plainBox);
 				const box = this.#tilted(node) ? this.#straight(posed) : posed;
-				own[scale] = box.width / art.width;
+				own[scale] = box.width / (layout[kind]?.frames[0] ?? art).width;
 				if (layout[kind]) continue;
 				const frames = mapSome(strip.frames, (frame) => {
 					// All frames have the scale of the first.
@@ -693,8 +711,9 @@ class Reader {
 				// Single pictures all have the scale of the first.
 				const own = strip.frames[0];
 				const box = this.#box(judge, scaler ?? own, 6);
-				const height = (box.height * own.height) / (scaler ?? own).height;
-				judgements.set(rank, { strip, height: height * this.#middle(judge, box).scale });
+				const height =
+					((box.height * own.height) / (scaler ?? own).height) * this.#middle(judge, box).scale;
+				if (height > 0 && Number.isFinite(height)) judgements.set(rank, { strip, height });
 			}
 		}
 		const combo = await this.#digits(nodes.get('score-combo'));
@@ -707,10 +726,13 @@ class Reader {
 		const frames = await this.#pictures.frames(node, 'frame', 12);
 		const [zero] = frames;
 		if (!node || !zero || frames.slice(0, 10).filter(Boolean).length < 10) return null;
-		const size = node.point('fsize')?.y || zero.height * TO_UNITS;
+		const fsize = node.point('fsize')?.y;
+		const size = fsize === undefined || fsize === 0 ? zero.height * TO_UNITS : fsize;
+		if (!(size > 0 && Number.isFinite(size))) return null;
 		// All digits have the scale of the 0.
 		const scale =
 			(size * this.#middle(node, this.#box(node, zero, 0, 'pos', 'fsize')).scale) / zero.height;
+		if (!(scale > 0 && Number.isFinite(scale))) return null;
 		const names = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'percent', 'dot'];
 		const glyphs: Digits['glyphs'] = new Map();
 		for (const [i, name] of names.entries()) {

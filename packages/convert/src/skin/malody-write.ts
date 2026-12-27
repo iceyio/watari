@@ -539,7 +539,7 @@ export function gradesOf(
 ): { grades: Some<Art>[]; width: number; height: number; ms: number } | null {
 	const found = GRADES.map(([rank, instead]) => {
 		const judgement = skin.judgements.get(rank) ?? skin.judgements.get(instead);
-		if (!judgement || judgement.height < 0.5) return null;
+		if (!judgement || !(judgement.height >= 0.5 && Number.isFinite(judgement.height))) return null;
 		const { strip } = judgement;
 		const scale = judgement.height / first(strip).height;
 		return { strip, scale, box: centred(strip.frames) };
@@ -548,7 +548,8 @@ export function gradesOf(
 	const width = Math.max(...found.map((own) => (own ? own.box.width * own.scale : 0)));
 	const height = Math.max(...found.map((own) => (own ? own.box.height * own.scale : 0)));
 	const longest = Math.max(...found.map((own) => own?.strip.frames.length ?? 1));
-	const ms = found.find((own) => own && own.strip.frames.length > 1)?.strip.ms ?? 50;
+	const rawMs = found.find((own) => own && own.strip.frames.length > 1)?.strip.ms ?? 50;
+	const ms = Math.max(1, Number.isFinite(rawMs) ? rawMs : 50);
 	const blank = drawn('blank', 'fill', [0, 0, 0, 0], 8, Math.max(1, (8 * height) / width));
 	const grades = found.map((own) => {
 		const [start, ...rest] = own ? boxed(own.box, own.scale, width, height) : [blank];
@@ -587,11 +588,20 @@ const SIGNS = ['percent', 'dot'];
 
 /** Digits of one height, since a node has only one. `width` is that of the 0. */
 export async function digits(font: Digits, name: string, signs: string[], out: Output) {
-	const height = Math.max(...[...font.glyphs.values()].map((glyph) => glyph.height));
 	const names = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ...signs];
-	const has = names.map((glyph) => font.glyphs.has(glyph));
-	if (has.slice(0, 10).includes(false) || height < 0.5) return null;
+	const valid = names.map((glyph) => {
+		const entry = font.glyphs.get(glyph);
+		return entry !== undefined && entry.height > 0 && Number.isFinite(entry.height);
+	});
+	if (valid.slice(0, 10).includes(false)) return null;
+	const height = Math.max(
+		...[...font.glyphs.values()]
+			.map((glyph) => glyph.height)
+			.filter((value) => value > 0 && Number.isFinite(value))
+	);
+	if (!(height >= 0.5 && Number.isFinite(height))) return null;
 	for (const [i, key] of names.entries()) {
+		if (!valid[i]) continue;
 		const glyph = font.glyphs.get(key);
 		if (!glyph) continue;
 		const width = (glyph.art.width / glyph.art.height) * glyph.height;
@@ -603,7 +613,7 @@ export async function digits(font: Digits, name: string, signs: string[], out: O
 	}
 	const zero = font.glyphs.get('0') as { art: Art; height: number };
 	const width = (zero.art.width / zero.art.height) * zero.height;
-	return { height, width, overlap: font.overlap, signs: !has.includes(false) };
+	return { height, width, overlap: font.overlap, signs: !valid.includes(false) };
 }
 
 const digitValues = (

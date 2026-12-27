@@ -52,7 +52,7 @@ export function noteskinName(name: string): string {
 function scaleOf(layout: Layout): number {
 	const gaps = layout.columns.slice(0, -1).map(({ gap }) => gap);
 	const gap = gaps.reduce((a, b) => a + b, 0) / Math.max(1, gaps.length);
-	return ETTERNA_COLUMN / Math.max(1, meanWidth(layout) + gap);
+	return ETTERNA_COLUMN / Math.max(1, meanWidth(layout) + Math.max(0, gap));
 }
 
 /**

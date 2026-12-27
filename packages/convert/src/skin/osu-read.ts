@@ -78,7 +78,7 @@ function columnStyle(column: number, keys: number): Style {
 
 /** The skin.ini, empty if the skin has none. */
 export async function osuIni(folder: Folder): Promise<OsuIni> {
-	const text = await (await folder.file('skin.ini', 4 * 1024 * 1024))?.text();
+	const text = await folder.text('skin.ini', 4 * 1024 * 1024);
 	return parseOsuIni(text ?? '');
 }
 
@@ -95,7 +95,7 @@ export async function readOsu(folder: Folder, ini: OsuIni, keyCounts: Some<numbe
 	const judgements: Skin['judgements'] = new Map();
 	for (const rank of RANKS) {
 		const [key, image] = JUDGEMENT_NAMES[rank];
-		const strip = await reader.strip(first.get(key) ?? image, 50);
+		const strip = await reader.strip(first.get(key) || image, 50);
 		if (strip) judgements.set(rank, { strip, height: units(strip.frames[0]) * settled(rank) });
 	}
 
@@ -103,7 +103,7 @@ export async function readOsu(folder: Folder, ini: OsuIni, keyCounts: Some<numbe
 	const comboPrefix = ini.fonts.get('ComboPrefix') || 'score';
 	const extras: Skin['extras'] = new Map();
 	for (const [extra, image] of Object.entries(OSU_EXTRAS) as [Extra, string][]) {
-		const art = (await reader.strip(image, 0))?.frames[0];
+		const art = await reader.first(image);
 		if (art) extras.set(extra, art);
 	}
 	const soundSets = new Map<SoundSet, Sounds>();
@@ -177,6 +177,12 @@ class Reader {
 		return (await this.#folder.art(`${stem}.png`)) ?? this.#folder.art(`${stem}.jpg`);
 	}
 
+	/** The first frame `name-0`, or else the single picture. */
+	async first(name: string): Promise<Art | null> {
+		const stem = name.replace(/\.(png|jpe?g)$/i, '');
+		return (await this.image(`${stem}-0`)) ?? this.image(stem);
+	}
+
 	/** The frames `name-0`, `name-1` and so on, or else the single picture. */
 	async strip(name: string, ms: number): Promise<Strip | null> {
 		const stem = name.replace(/\.(png|jpe?g)$/i, '');
@@ -247,7 +253,8 @@ class Reader {
 			};
 			// Without a picture of their own, the head is a note and the end is a head.
 			const head = (await this.strip(name(`NoteImage${i}H`, `mania-note${style}H`), 60)) ?? note;
-			const tail = (await this.strip(name(`NoteImage${i}T`, `mania-note${style}T`), 60)) ?? head;
+			const tail =
+				(await this.first(name(`NoteImage${i}T`, `mania-note${style}T`))) ?? head.frames[0];
 			const body = (await this.strip(name(`NoteImage${i}L`, `mania-note${style}L`), 30)) ?? {
 				frames: [instead(`NoteImage${i}L`, 'Hold bodies', style, 64)],
 				ms: 30
@@ -262,7 +269,7 @@ class Reader {
 						bottom: hitY
 					};
 			const down = await this.image(name(`KeyImage${i}D`, `mania-key${style}D`));
-			const scale = (own = 0) => (oldLighting ? 1 : (own || width / OSU_UNIT) / 30);
+			const scale = (own = 0) => (oldLighting ? 1 : (own > 0 ? own : width / OSU_UNIT) / 30);
 			columns.push({
 				width,
 				gap: gaps[i] ?? 0,
@@ -271,7 +278,7 @@ class Reader {
 				body,
 				bodyHeight: repeats && isLong(body.frames[0]) ? LONG_BODY : undefined,
 				// osu! turns the picture of the end over.
-				tail: { ...tail.frames[0], flip: true },
+				tail: { ...tail, flip: true },
 				receptor,
 				pressed: down ? place(down) : receptor,
 				tapScale: scale(tapWidths[i]),
@@ -298,10 +305,7 @@ class Reader {
 			for (const column of columns) column[scale] /= density;
 		}
 
-		const stage = async (key: string, image: string) => {
-			const strip = await this.strip(cfg.get(key) || image, 0);
-			return strip?.frames[0] ?? null;
-		};
+		const stage = (key: string, image: string) => this.first(cfg.get(key) || image);
 		const left = await stage('StageLeft', 'mania-stage-left');
 		const right = await stage('StageRight', 'mania-stage-right');
 		const hint = await stage('StageHint', 'mania-stage-hint');

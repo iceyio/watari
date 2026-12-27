@@ -352,7 +352,7 @@ class Reader {
 		}
 		const combo = counterOf(this.#modules, '{combo}');
 		if (combo) {
-			const size = (combo.pictures[0]?.height ?? 0) * TO_UNITS;
+			const size = Math.max(0, combo.pictures[0]?.height ?? 0) * TO_UNITS;
 			const box = this.#box(combo, 1, 0, size);
 			layout.comboY = fromTop(box, false).middle;
 			if (burst) stack(layout, burst, box);
@@ -576,9 +576,16 @@ class Reader {
 		// What a judgement does not say is that of the first.
 		const sides = { width: picture.width ?? first.width, height: picture.height ?? first.height };
 		const box = this.#sized(judge, 1, sides, strip.frames[0]);
-		if (!(box.width > 0 && box.height > 0)) return null;
+		if (!(
+			box.width > 0 &&
+			box.height > 0 &&
+			Number.isFinite(box.width) &&
+			Number.isFinite(box.height)
+		))
+			return null;
 		const shown = mapSome(strip.frames, (art) => this.#posed(judge, 1, picture, art, box));
 		const [start] = shown;
+		if (!(start.box.height > 0 && Number.isFinite(start.box.height))) return null;
 		const frames = mapSome(shown, ({ art }) => fitted(art, start.art, start.box));
 		return { strip: { ...strip, frames }, box: start.box };
 	}
@@ -614,7 +621,10 @@ class Reader {
 		}
 		const [zero] = arts as [Art];
 		// All digits have the scale of the 0.
-		const scale = ((height ?? zero.height) * TO_UNITS) / zero.height;
+		const size = height ?? zero.height;
+		if (!(size > 0 && Number.isFinite(size))) return null;
+		const scale = (size * TO_UNITS) / zero.height;
+		if (!(scale > 0 && Number.isFinite(scale))) return null;
 		const glyphs: Digits['glyphs'] = new Map();
 		for (const [i, art] of arts.entries())
 			glyphs.set(names[i] as string, { art, height: art.height * scale });

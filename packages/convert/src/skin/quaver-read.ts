@@ -200,7 +200,7 @@ class Settings {
 }
 
 export async function quaverIni(folder: Folder): Promise<Map<string, Section>> {
-	const text = await (await folder.file('skin.ini', 4 * 1024 * 1024))?.text();
+	const text = await folder.text('skin.ini', 4 * 1024 * 1024);
 	return parseQuaverIni(text ?? '');
 }
 

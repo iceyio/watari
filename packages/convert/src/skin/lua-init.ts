@@ -54,6 +54,34 @@ const LOOKING = new Set(
 /** What tables, functions and the names of a block cost more than other values, for their room. */
 const ROOM = 10;
 const LIBRARIES = new Set(['math', 'string', 'table']);
+/** Read-only host calls of Malody V that never mutate tables or call skin functions. */
+const PURE_ASK = new Set([
+	'Game:AudioLength',
+	'Game:AudioTime',
+	'Game:BpmAt',
+	'Game:BpmCount',
+	'Game:ChartInfo',
+	'Game:FieldMeta',
+	'Game:FileHash',
+	'Game:Height',
+	'Game:HitEvent',
+	'Game:InputEvent',
+	'Game:IsVersionGE',
+	'Game:Language',
+	'Game:PlayMeta',
+	'Game:ReadBytes',
+	'Game:ReadFile',
+	'Game:SceneScale',
+	'Game:StartTime',
+	'Game:SystemTime',
+	'Game:Time',
+	'Game:TrackAngle',
+	'Game:Width',
+	'Module:Find',
+	'Module:GetBool',
+	'Module:GetNumber',
+	'Module:GetString'
+]);
 /** With these a script can run other code, or change what an assignment does. */
 const BEYOND = new Set(
 	'setmetatable getmetatable rawset load loadstring loadfile dofile require debug _G _ENV'.split(
@@ -476,10 +504,8 @@ class InitReader extends Reader {
 			if (method !== null) return this.#ask(of.name, method, values);
 			if (LOOKING.has(of.name)) this.#escape(values.filter((x) => x instanceof Script));
 			else if (of.name !== 'for') this.#unknownCall(values);
-			else {
-				if (values[0] === UNKNOWN && !this.#isPlain(args[0])) this.#anyFunction();
-				this.#escape(values);
-			}
+			else if (this.#isPlain(args)) this.#escape(values);
+			else this.#unknownCall(values);
 			return UNKNOWN;
 		}
 		if (method === null && of.k === 'index' && of.of.k === 'name' && !this.#own(of.of.name)) {
@@ -491,7 +517,8 @@ class InitReader extends Reader {
 			}
 			if (of.of.name === 'table') this.#list(name, values);
 			// All others of `string` neither call nor change anything.
-			else if (of.of.name === 'string' && name !== 'gsub') this.#escape(values);
+			else if (of.of.name === 'string' && typeof name === 'string' && name !== 'gsub')
+				this.#escape(values);
 			else this.#unknownCall(values);
 			return UNKNOWN;
 		}
@@ -520,10 +547,22 @@ class InitReader extends Reader {
 		return UNKNOWN;
 	}
 
-	/** Whether a `for` calls only what Lua itself has for going over a table. */
-	#isPlain(iterator: Expr | undefined): boolean {
+	/** Whether a `for` calls only what Lua itself has for going over a table or string. */
+	#isPlain(args: Expr[]): boolean {
+		const [iterator] = args;
 		const call = iterator?.k === 'call' && iterator.method === null;
 		const of = call ? iterator.of : iterator;
+		if (
+			args.length === 1 &&
+			call &&
+			of?.k === 'index' &&
+			of.of.k === 'name' &&
+			of.of.name === 'string' &&
+			!this.#own('string') &&
+			of.key.k === 'const' &&
+			of.key.value === 'gmatch'
+		)
+			return true;
 		const names = call ? ['pairs', 'ipairs'] : ['next'];
 		return of?.k === 'name' && names.includes(of.name) && !this.#own(of.name);
 	}
@@ -545,7 +584,10 @@ class InitReader extends Reader {
 	#ask(object: string, method: string, values: Value[]): Value {
 		for (const value of values) this.compare(value);
 		const answer = this.host.ask ? this.host.ask(object, method, values) : UNKNOWN;
-		if (answer === UNKNOWN) this.#escape(values);
+		if (answer === UNKNOWN) {
+			if (PURE_ASK.has(`${object}:${method}`)) this.#escape(values);
+			else this.#unknownCall(values);
+		}
 		if (answer instanceof Table && !this.#tables.has(answer.entries)) {
 			this.#tables.add(answer.entries);
 			// Written directly, since this holds in every branch and not only in the one at hand.
@@ -566,10 +608,10 @@ class InitReader extends Reader {
 		const length = this.#length(list);
 		if (name === 'insert' && values.length === 2 && value !== UNKNOWN && typeof length === 'number')
 			return this.#set(list, length + 1, value);
-		if (name === 'sort' && values[1] === UNKNOWN) this.#anyFunction();
+		if (name === 'sort' && values[1] === UNKNOWN) this.#unknownCall(values);
 		if (name === 'insert' || name === 'remove' || name === 'sort')
 			this.#set(list, UNKNOWN, (name === 'insert' && values.at(-1)) || UNKNOWN);
-		else if (name !== 'concat' && name !== 'unpack' && name !== 'pack') this.#escape(values);
+		else if (name !== 'concat' && name !== 'unpack' && name !== 'pack') this.#unknownCall(values);
 		this.#escape(values.filter((x) => x instanceof Script));
 	}
 }

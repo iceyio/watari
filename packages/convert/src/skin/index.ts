@@ -255,7 +255,10 @@ export class Skins {
 					const [least, most] = TUNING_LIMITS[key];
 					// A value of the skin itself may be outside of what the sliders offer.
 					const own = tuningOf(layout)[key];
-					if (!(tuning[key] >= Math.min(least, own) && tuning[key] <= Math.max(most, own)))
+					if (!(
+						tuning[key] >= Math.min(least, Math.floor(own)) &&
+						tuning[key] <= Math.max(most, Math.ceil(own))
+					))
 						throw new InputError('A slider has a value that is not possible.');
 				}
 				return tune(layout, tuning);
@@ -375,8 +378,8 @@ function roots(sources: Source[], input: Files): Map<string, Game> {
 		found.set(lower, { root, game });
 		for (let at = lower; at !== ''; at = folderOf(at)) hasChild.add(folderOf(at));
 	};
-	// Outer folders first. The names of pictures are a guess, this file is not.
-	const rank = (path: string) => path.split('/').length - (isInfo(path) ? 0.5 : 0);
+	// Outer folders first. The names of pictures are a guess, these files are not.
+	const rank = (path: string) => path.split('/').length - (isManifest(path) ? 0.5 : 0);
 	const sorted = sources.map(({ path }) => path).sort((a, b) => rank(a) - rank(b));
 	const scripts: string[] = [];
 	for (const path of sorted) {
@@ -395,7 +398,7 @@ function roots(sources: Source[], input: Files): Map<string, Game> {
 			add(root, 'etterna');
 		else if (/^mania-(note|key)[^/]*\.png$/.test(file)) add(root, 'osu');
 		else {
-			const keys = /^(.*?)\/?(\d+)k\/(hitobjects|receptors)\/[^/]+\.png$/i.exec(path);
+			const keys = /^(?:(.*)\/)?(\d+)k\/(hitobjects|receptors)\/[^/]+\.png$/i.exec(path);
 			if (keys) add(keys[1] ?? '', 'quaver');
 		}
 	}
@@ -406,6 +409,17 @@ function roots(sources: Source[], input: Files): Map<string, Game> {
 
 /** What a skin for Malody V is in. */
 const isInfo = (path: string): boolean => nameOf(path).toLowerCase() === 'info.asm';
+
+/** Files that identify the game of a skin folder without guessing from picture names. */
+const isManifest = (path: string): boolean => {
+	const file = nameOf(path).toLowerCase();
+	return (
+		file === 'info.asm' ||
+		file === 'skin.ini' ||
+		file === 'noteskin.lua' ||
+		/^script-key-\d+k\.mui$/.test(file)
+	);
+};
 
 /** Themes of Etterna have a metrics.ini too. */
 const THEME = /^(themeinfo\.ini$|(bganimations|graphics|languages)\/)/;

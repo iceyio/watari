@@ -729,6 +729,53 @@ test('caps frame lookups, zero-padding length and stage decorations', async () =
 	expect(solid.four.backdrop?.art.parts?.layers.length).toBeLessThanOrEqual(1_000);
 });
 
+test('drops digits with negative fsize without NaN', async () => {
+	const { skin } = await changed('score-combo\npos=500,300\nfsize=0,-20\nframe=num/0-9');
+	expect(skin.combo).toBeNull();
+});
+
+test('shrinks plist frame parts whose sourceSize exceeds 4096', async () => {
+	const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+	<key>frames</key><dict>
+		<key>atlas-note.png</key><dict>
+			<key>frame</key><string>{{0,0},{64,64}}</string>
+			<key>offset</key><string>{0,0}</string>
+			<key>rotated</key><false/>
+			<key>sourceSize</key><string>{8192,1024}</string>
+		</dict>
+	</dict>
+	<key>metadata</key><dict><key>textureFileName</key><string>sheet.png</string></dict>
+</dict></plist>`;
+	const { four } = await read({
+		...malodySkin,
+		'atlas.plist': plist,
+		'sheet.png': png(64, 64, RED),
+		'script-key-4K.mui': malodyScript('@texpack atlas.plist\nnote-[1-4]\n\ttex=atlas-note.png\n')
+	});
+	const art = four.columns[0]!.note[0].frames[0];
+	expect(art.width).toBeLessThanOrEqual(4096);
+	expect(art.parts).toBeDefined();
+	expect(art.parts!.width).toBeLessThanOrEqual(4096);
+	expect(art.parts!.height).toBeLessThanOrEqual(4096);
+	const cutArt = art.parts!.layers[0]!.art;
+	expect(cutArt.parts?.width).toBe(4096);
+	expect(cutArt.parts?.height).toBe(512);
+});
+
+test('hit-light scale divides by the shared first frame width', async () => {
+	const { four } = await read({
+		...malodySkin,
+		'flash-0.png': png(20, 20, RED),
+		'flash2-0.png': png(40, 20, GREEN),
+		'script-key-4K.mui': malodyScript(
+			'hit-1\nsize=100,100\nframe=flash/0-0\nhit-2\nsize=100,100\nframe=flash2/0-0'
+		)
+	});
+	expect(four.columns[0]!.tapScale).toBeCloseTo(four.columns[1]!.tapScale, 5);
+	expect(four.columns[0]!.tapScale).toBeCloseTo(5, 5);
+});
+
 /** Real skins, which are not part of the repository. `MALODY_SKINS` is a folder with .msz files. */
 const samples = fileURLToPath(new URL('../../../reference/', import.meta.url));
 const folder = process.env.MALODY_SKINS ?? samples;

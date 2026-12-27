@@ -1653,3 +1653,41 @@ test.skipIf(!existsSync(other))('a real skin of another mode is refused', async 
 		reason: 'It is for another mode of Malody. Watari converts those for Key.'
 	});
 });
+
+test('drops digits with negative height or zero height from Init', async () => {
+	const neg = await reading(
+		vModule({
+			type: 5003,
+			number: { file: 'num-0.png', filebase: 'num-', text: '{combo}', height: -5 }
+		})
+	);
+	expect(neg.skin.combo).toBeNull();
+
+	const zero = await scripted(
+		'Module:Find("c").Height = 0',
+		vModule({
+			name: 'c',
+			type: 5003,
+			number: { file: 'num-0.png', filebase: 'num-', text: '{combo}', height: 5 }
+		})
+	);
+	expect(zero.skin.combo).toBeNull();
+});
+
+test('writeMalodyV handles zero ms judgement and hit-light strips without throwing', async () => {
+	const { skin, layout } = await read();
+	const art = drawn('dot', 'fill', RED, 16, 16);
+	const zeroStrip = { frames: [art] as [Art], ms: 0 };
+	layout.tap = zeroStrip;
+	for (const column of layout.columns) column.tapScale = 1;
+	skin.judgements.clear();
+	skin.judgements.set('marvellous', { strip: { frames: [art, art], ms: 0 }, height: 32 });
+	const out = new Output(new NodePainter());
+	await expect(writeMalodyV(skin, layout, 'ZeroMs', 'Test', 0, out)).resolves.toBeUndefined();
+	const asm = new Uint8Array(await (out.files.get('info.asm') as Blob).arrayBuffer());
+	const modules = new Message(asm).messages(3);
+	const hit = modules.find((m) => m.message(3).text(3) === 'hit-1')!;
+	expect(hit.message(7).int(4)).toBe(1000);
+	const judge = modules.find((m) => m.message(3).text(3) === 'judge')!;
+	expect(judge.message(9).messages(1)[0]!.int(4)).toBe(1000);
+});

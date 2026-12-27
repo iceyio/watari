@@ -292,8 +292,11 @@ export class CanvasPainter implements Painter {
 				} catch (error) {
 					throw error instanceof InputError ? error : new InputError(`${art.name} is damaged.`);
 				}
-				context.drawImage(tint ? tinted(image, tint) : image, -w / 2, -h / 2, w, h);
-				image.close();
+				try {
+					context.drawImage(tint ? tinted(image, tint) : image, -w / 2, -h / 2, w, h);
+				} finally {
+					image.close();
+				}
 			}
 			context.restore();
 		}

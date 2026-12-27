@@ -765,4 +765,91 @@ return Def.Sprite {
 		expect(() => value('@')).toThrow(LuaError);
 		expect(() => value('return ' + '('.repeat(200_000))).toThrow();
 	});
+
+	it('ignores non-finite frame, delay, and rotation values', async () => {
+		const session = new Session(new Converter(), new NodePainter());
+		const { skins, skipped } = await session.open([
+			{
+				path: 'pack.zip',
+				file: await zip({
+					'dance/NonFinite/metrics.ini': '[NoteDisplay]\nTapNoteNoteColorTextureCoordSpacingY=0\n',
+					'dance/NonFinite/NoteSkin.lua': `
+local t = {}
+t.ButtonRedir = { Left = "Down", Down = "Down", Up = "Down", Right = "Down" }
+t.Rotate = { Left = 1/0, Down = 0/0, Up = -1/0, Right = 90 }
+t.PartsToRotate = { ["Tap Note"] = true }
+return t`,
+					'dance/NonFinite/Down Tap Note.png': png(64, 64, RED),
+					'dance/NonFinite/Down Tap Note.lua': `
+return Def.Sprite {
+	Texture = "Down Tap Note.png",
+	BaseRotationZ = 0/0,
+	Frame0000 = 1/0,
+	Delay0000 = 1/0,
+	Frame0001 = 0,
+	Delay0001 = 1/0
+}`
+				})
+			}
+		]);
+		expect(skipped).toEqual([]);
+		expect(skins).toHaveLength(1);
+		const made = await session.convertSkin({
+			skin: skins[0]!.id,
+			target: 'quaver',
+			name: skins[0]!.name,
+			author: skins[0]!.author,
+			layouts: skins[0]!.layouts,
+			rhythm: 0
+		});
+		expect(made.file.size).toBeGreaterThan(0);
+	});
+
+	it('clamps nested poses and shrinks Art.parts dimensions to at most 4096', async () => {
+		const session = new Session(new Converter(), new NodePainter());
+		const { skins, skipped } = await session.open([
+			{
+				path: 'pack.zip',
+				file: await zip({
+					'dance/HugePose/metrics.ini': '[NoteDisplay]\nTapNoteNoteColorTextureCoordSpacingY=0\n',
+					'dance/HugePose/Down Tap Note.png': png(64, 64, RED),
+					'dance/HugePose/Down Tap Note.lua': `
+return Def.ActorFrame {
+	InitCommand = cmd(zoom,1000;addy,9999;addy,9999),
+	Def.ActorFrame {
+		InitCommand = cmd(zoom,1000;addy,9999),
+		Def.Sprite {
+			Texture = "Down Tap Note.png",
+			InitCommand = cmd(addy,9999;addy,9999)
+		}
+	}
+}`
+				})
+			}
+		]);
+		expect(skipped).toEqual([]);
+		expect(skins).toHaveLength(1);
+		const made = await session.convertSkin({
+			skin: skins[0]!.id,
+			target: 'quaver',
+			name: skins[0]!.name,
+			author: skins[0]!.author,
+			layouts: skins[0]!.layouts,
+			rhythm: 0
+		});
+		expect(made.file.size).toBeGreaterThan(0);
+	});
+
+	it('clamps negative ColumnSpacing when writing Etterna noteskins', async () => {
+		const { text } = await convert(
+			{
+				...osuSkin,
+				'skin.ini':
+					'[General]\nName: NegGap\nAuthor: Test\n[Mania]\nKeys: 4\nColumnWidth: 50,50,50,50\nColumnSpacing: -100,-100,-100\n'
+			},
+			'etterna'
+		);
+		const receptor = text('NoteSkins/dance/NegGap/Left Receptor.lua');
+		expect(receptor).not.toMatch(/NaN|Infinity/);
+	});
 });

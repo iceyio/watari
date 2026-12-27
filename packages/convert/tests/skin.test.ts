@@ -7,9 +7,11 @@ import { Files as Input, Folder } from '../src/skin/folder.ts';
 import { CanvasPainter, drawn, imageSize } from '../src/skin/image.ts';
 import { parseOsuIni, parseQuaverIni } from '../src/skin/ini.ts';
 import { readMalody } from '../src/skin/malody-read.ts';
-import { TUNABLE } from '../src/skin/model.ts';
+import { TUNABLE, type Skin } from '../src/skin/model.ts';
+import { writeOsu } from '../src/skin/osu-write.ts';
 import { Output } from '../src/skin/output.ts';
 import { readQuaver } from '../src/skin/quaver-read.ts';
+import { writeQuaver } from '../src/skin/quaver-write.ts';
 import {
 	InputError,
 	MAP_DEFAULTS,
@@ -1104,5 +1106,287 @@ describe('audit regressions', () => {
 		];
 		const result = await readMalody(new Folder(new Input(sources), ''), [4]);
 		expect(result.refused).toHaveLength(1);
+	});
+
+	it('Output.paint sanitizes non-finite dimensions and writeQuaver skips non-positive heights', async () => {
+		const seen: [number, number][] = [];
+		const painter = {
+			paint: async (w: number, h: number) => {
+				seen.push([w, h]);
+				return new Blob(['png']);
+			},
+			bitmap: async () => {
+				throw new Error('unused');
+			},
+			average: async () => [0, 0, 0, 0] as [number, number, number, number],
+			emptyTop: async () => 0
+		};
+		const output = new Output(painter);
+		await output.paint('nan.png', NaN, Infinity, [
+			{ art: drawn('a', 'fill', RED, 4, 4), x: 0, y: 0, width: Infinity, height: 4 }
+		]);
+		expect(seen).toEqual([[1, 1]]);
+
+		const [, opened] = await open(osuSkin);
+		const quaverOut = new Output(new NodePainter());
+		const art = drawn('j', 'fill', RED, 16, 16);
+		const badSkin: Skin = {
+			game: 'osu',
+			name: 'Bad',
+			author: 'Test',
+			layouts: [],
+			judgements: new Map([
+				['marvellous', { strip: { frames: [art], ms: 0 }, height: 0 }],
+				['perfect', { strip: { frames: [art], ms: 50 }, height: -10 }]
+			]),
+			combo: { glyphs: new Map([['0', { art, height: 0 }]]), overlap: 0 },
+			score: { glyphs: new Map([['0', { art, height: -5 }]]), overlap: 0 },
+			extras: new Map(),
+			sounds: new Map(),
+			cursorCentred: true
+		};
+		expect(opened.skins).toHaveLength(1);
+		await writeQuaver(badSkin, 'Bad', 'Test', quaverOut);
+		const written = quaverOut.files.get('skin.ini') as string;
+		expect(written).not.toMatch(/JudgementHitBurstScale|ComboDisplayScale|ScoreDisplayScale/);
+		expect(written).not.toMatch(/NaN|Infinity/);
+	});
+
+	it('Skins.write accepts floor/ceil of fractional out-of-range tuning values', async () => {
+		const [session, opened] = await open({
+			...osuSkin,
+			'skin.ini': osuIni('[Mania]\nKeys: 4\nHitPosition: 240.3\nColumnStart: 1000.6\n')
+		});
+		const info = only(opened);
+		const own = info.layouts[0]!.tuning;
+		const hitFloor = Math.floor(own.hitY);
+		const centreCeil = Math.ceil(own.centre);
+		await expect(
+			session.convertSkin(
+				request(info, 'quaver', {
+					layouts: [{ keys: 4, tuning: { ...own, hitY: hitFloor, centre: centreCeil } }]
+				})
+			)
+		).resolves.toBeDefined();
+		await expect(
+			session.convertSkin(
+				request(info, 'quaver', {
+					layouts: [{ keys: 4, tuning: { ...own, hitY: hitFloor - 1 } }]
+				})
+			)
+		).rejects.toThrow('slider');
+	});
+
+	it('detects Quaver folders accurately and ranks manifests ahead of picture guesses', async () => {
+		const note = png(16, 16, RED);
+		const [, quaverRoot] = await open({
+			'my4k/HitObjects/note-hitobject-1.png': note,
+			'sub/4k/HitObjects/note-hitobject-1.png': note
+		});
+		expect(quaverRoot.skins.map((s) => s.folder)).toEqual(['sub']);
+
+		const [, manifestQuaver] = await open({
+			'mania-note1.png': note,
+			'skin.ini': '[4K]\nColumnSize = 80\n',
+			'4k/HitObjects/note-hitobject-1.png': note
+		});
+		expect(manifestQuaver.skins[0]?.game).toBe('quaver');
+
+		const [, manifestEtterna] = await open({
+			'mania-note1.png': note,
+			'NoteSkin.lua':
+				'local t = {}\nt.ButtonRedir = { Left = "Down", Down = "Down", Up = "Down", Right = "Down" }\nreturn t',
+			'Down Tap Note.png': note
+		});
+		expect(manifestEtterna.skins[0]?.game).toBe('etterna');
+
+		const [, manifestMalody] = await open({
+			'mania-note1.png': note,
+			'script-key-4K.mui':
+				'@unit 768\nnote-[1-4]\n\tpos=400$80,768\n\tpos2=400$80,100\n\tsize=80,30\n\ttex=mania-note1.png\n'
+		});
+		expect(manifestMalody.skins[0]?.game).toBe('malody');
+	});
+
+	it('falls back on empty judgement name, ignores negative lighting widths, and scales animated judgement frames', async () => {
+		const { out } = await convert(
+			{
+				...osuSkin,
+				'lightingL-0.png': png(20, 20, GREEN),
+				'skin.ini': osuIni(
+					'[Mania]\nKeys: 4\nHit300g:\nLightingNWidth: -20,-20,-20,-20\nLightingLWidth: -10,-10,-10,-10\nColumnWidth: 50,50,50,50\n'
+				)
+			},
+			'quaver'
+		);
+		expect(out.has('Judgements/judge-marv.png')).toBe(true);
+		const qIni = ini(out);
+		expect(qIni).toContain('HitLightingScale = 234');
+		expect(qIni).toContain('HoldLightingScale = 234');
+
+		const osuOut = new Output(new NodePainter());
+		await writeOsu(
+			{
+				game: 'quaver',
+				name: 'AnimJudge',
+				author: 'Test',
+				layouts: [],
+				judgements: new Map([
+					[
+						'marvellous',
+						{
+							strip: {
+								frames: [drawn('f0', 'fill', RED, 100, 100), drawn('f1', 'fill', BLUE, 100, 50)],
+								ms: 50
+							},
+							height: 70
+						}
+					]
+				]),
+				combo: null,
+				score: null,
+				extras: new Map(),
+				sounds: new Map(),
+				cursorCentred: true
+			},
+			'AnimJudge',
+			'Test',
+			0,
+			osuOut
+		);
+		const f0 = decode(
+			new Uint8Array(await (osuOut.files.get('mania-hit300g-0.png') as Blob).arrayBuffer())
+		);
+		const f1 = decode(
+			new Uint8Array(await (osuOut.files.get('mania-hit300g-1.png') as Blob).arrayBuffer())
+		);
+		expect(f0.height).toBe(100);
+		expect(f1.height).toBe(50);
+	});
+
+	it('only reads frame 0 for osu! extras and stage elements', async () => {
+		const extraFiles: Files = { ...osuSkin };
+		for (let i = 0; i < 4; i++) {
+			extraFiles[`cursor-${i}.png`] = png(16, 16, RED);
+			extraFiles[`mania-stage-left-${i}.png`] = png(16, 16, RED);
+		}
+		const spy = vi.spyOn(Folder.prototype, 'art');
+		try {
+			await open(extraFiles);
+			const read = spy.mock.calls.map(([path]) => path.toLowerCase());
+			expect(read).toContain('cursor-0.png');
+			expect(read).not.toContain('cursor-1.png');
+			expect(read).toContain('mania-stage-left-0.png');
+			expect(read).not.toContain('mania-stage-left-1.png');
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it('CanvasPainter closes decoded ImageBitmap when drawImage throws', async () => {
+		const closed: number[] = [];
+		const fakeContext = {
+			imageSmoothingQuality: 'high',
+			save() {},
+			restore() {},
+			translate() {},
+			scale() {},
+			rotate() {},
+			drawImage() {
+				throw new Error('draw failed');
+			},
+			globalAlpha: 1
+		};
+		class FakeCanvas {
+			width: number;
+			height: number;
+			constructor(width: number, height: number) {
+				this.width = width;
+				this.height = height;
+			}
+			getContext() {
+				return fakeContext;
+			}
+		}
+		vi.stubGlobal('OffscreenCanvas', FakeCanvas);
+		vi.stubGlobal('createImageBitmap', async () => ({
+			width: 4,
+			height: 4,
+			close() {
+				closed.push(1);
+			}
+		}));
+		try {
+			const painter = new CanvasPainter();
+			await expect(
+				painter.paint(4, 4, [
+					{
+						art: { name: 'x', width: 4, height: 4, density: 1, file: new Blob(['png']) },
+						x: 0,
+						y: 0,
+						width: 4,
+						height: 4
+					}
+				])
+			).rejects.toThrow('draw failed');
+			expect(closed).toEqual([1]);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('Folder normalizes paths and caches across equivalent paths', async () => {
+		const reads = vi.fn(async () => new Blob(['hello']));
+		const folder = new Folder(new Input([{ path: 'Sub/File.txt', size: 5, read: reads }]), '');
+		expect(folder.has('./sub\\file.txt')).toBe(true);
+		expect(folder.has('../sub/file.txt')).toBe(false);
+		expect(await folder.text('./sub//file.txt')).toBe('hello');
+		expect(await folder.text('SUB/FILE.TXT')).toBe('hello');
+		expect(reads).toHaveBeenCalledTimes(1);
+		expect(await folder.text('../sub/file.txt')).toBeUndefined();
+		expect(await folder.art('../sub/file.txt')).toBeNull();
+	});
+
+	it('Folder.art reads a 64 KB header slice before falling back for late JPEG SOF', async () => {
+		const pngBytes = png(12, 8, RED);
+		const bigPng = new Uint8Array(70_000);
+		bigPng.set(pngBytes);
+		const pngBlob = new Blob([bigPng]);
+		const pngFullRead = vi.spyOn(pngBlob, 'arrayBuffer');
+		const pngFolder = new Folder(
+			new Input([{ path: 'big.png', size: bigPng.length, read: async () => pngBlob }]),
+			''
+		);
+		const pngArt = await pngFolder.art('big.png');
+		expect([pngArt?.width, pngArt?.height]).toEqual([12, 8]);
+		expect(pngFullRead).not.toHaveBeenCalled();
+
+		// JPEG with a comment/APP0 segment pushing SOF past 64 KB.
+		const jpegParts = [0xff, 0xd8];
+		for (let i = 0; i < 2; i++) {
+			jpegParts.push(0xff, 0xe0, 0x90, 0x00, ...Array(0x9000 - 2).fill(0));
+		}
+		jpegParts.push(0xff, 0xc0, 0, 17, 8, 0, 30, 0, 40, 3, 0, 0, 0);
+		const lateJpeg = new Uint8Array(jpegParts);
+		const jpegBlob = new Blob([lateJpeg]);
+		const jpegFullRead = vi.spyOn(jpegBlob, 'arrayBuffer');
+		const jpegFolder = new Folder(
+			new Input([{ path: 'late.jpg', size: lateJpeg.length, read: async () => jpegBlob }]),
+			''
+		);
+		const jpegArt = await jpegFolder.art('late.jpg');
+		expect([jpegArt?.width, jpegArt?.height]).toEqual([40, 30]);
+		expect(jpegFullRead).toHaveBeenCalledTimes(1);
+	});
+
+	it('opening an osu! skin unpacks skin.ini only once', async () => {
+		const spy = vi.spyOn(Folder.prototype, 'file');
+		try {
+			await open(osuSkin);
+			const iniReads = spy.mock.calls.filter(([path]) => path.toLowerCase() === 'skin.ini');
+			expect(iniReads).toHaveLength(1);
+		} finally {
+			spy.mockRestore();
+		}
 	});
 });

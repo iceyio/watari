@@ -1,7 +1,7 @@
 import { TooLarge, type Source } from '../archive.ts';
 import { InputError } from '../types.ts';
 import { Files, Folder, MOST_FRAMES } from './folder.ts';
-import { drawn, type Layer } from './image.ts';
+import { drawn, shrink, type Layer } from './image.ts';
 import { number, Section } from './ini.ts';
 import {
 	callsOf,
@@ -302,7 +302,8 @@ function tablesOf(text: string, read: ReturnType<typeof readLua>): Rules {
 		const fill = <T extends Value>(map: Map<string, T>, is: (value: Value) => value is T) =>
 			values.forEach((value, i) => is(value) && map.set(keys[i] ?? '', value));
 		const isText = (value: Value) => typeof value === 'string';
-		const isNumber = (value: Value) => typeof value === 'number';
+		const isNumber = (value: Value): value is number =>
+			typeof value === 'number' && Number.isFinite(value);
 		const isFlag = (value: Value) => typeof value === 'boolean';
 		if (values.some(isText)) fill(byButton ? rules.buttons : rules.elements, isText);
 		else if (values.some(isNumber)) {
@@ -536,7 +537,8 @@ class Noteskin {
 				result.kids.push(await this.#build(entry, place, button, element, depth + 1));
 			else if (entry instanceof Script && key.endsWith('Command'))
 				result.commands.set(key.slice(0, -7).toLowerCase(), entry);
-			else if (key === 'BaseRotationZ' && typeof entry === 'number') result.turn += entry;
+			else if (key === 'BaseRotationZ' && typeof entry === 'number' && Number.isFinite(entry))
+				result.turn += entry;
 		}
 		return result;
 	}
@@ -607,7 +609,7 @@ class Noteskin {
 			this.#spend(1);
 			const pose = new Pose();
 			for (const command of commands) this.#play(node, command, pose, 0);
-			const [zx, zy] = [zoom * pose.zoomX, zoom * pose.zoomY];
+			const [zx, zy] = [clamp(zoom * pose.zoomX), clamp(zoom * pose.zoomY)];
 			const opacity = solid ? 1 : alpha * pose.alpha * (pose.visible ? 1 : 0);
 			const angle = turn + node.turn;
 			const [dx, dy] = turnBy(pose.x * zoom, pose.y * zoom, angle);
@@ -634,7 +636,14 @@ class Noteskin {
 			}
 			const within = alpha * pose.alpha * (pose.visible ? 1 : 0);
 			for (const kid of node.kids)
-				walk(kid, x + dx, y + dy, Math.abs(zx), within, angle + pose.base + pose.turn);
+				walk(
+					kid,
+					clamp(x + dx),
+					clamp(y + dy),
+					Math.abs(zx),
+					within,
+					angle + pose.base + pose.turn
+				);
 		};
 		walk(root, 0, 0, 1, 1, 0);
 		return list;
@@ -661,7 +670,14 @@ function order({ entries }: Table): { frame: number; seconds: number }[] | null 
 	const frames = entries.get('Frames');
 	const get = (frame: Value | undefined, delay: Value | undefined) =>
 		typeof frame === 'number' &&
-		list.push({ frame, seconds: typeof delay === 'number' ? delay : 0 });
+		Number.isFinite(frame) &&
+		list.push({
+			frame,
+			seconds:
+				typeof delay === 'number' && Number.isFinite(delay) && delay >= 0
+					? Math.min(10_000, delay)
+					: 0
+		});
 	if (frames instanceof Table)
 		for (let i = 1; i <= Math.min(frames.length, MOST_FRAMES); i++) {
 			const frame = frames.entries.get(i);
@@ -675,6 +691,8 @@ function order({ entries }: Table): { frame: number; seconds: number }[] | null 
 		}
 	return list.length > 0 ? list : null;
 }
+
+const clamp = (value: number, limit = 10_000): number => Math.min(limit, Math.max(-limit, value));
 
 function turnBy(x: number, y: number, degrees: number): [number, number] {
 	const angle = (degrees * Math.PI) / 180;
@@ -715,9 +733,9 @@ class Pose {
 			case 'xy':
 				return set(a, (v) => (this.x = v)) && set(b, (v) => (this.y = v));
 			case 'addx':
-				return set(a, (v) => (this.x += v));
+				return set(a, (v) => (this.x = clamp(this.x + v)));
 			case 'addy':
-				return set(a, (v) => (this.y += v));
+				return set(a, (v) => (this.y = clamp(this.y + v)));
 			case 'zoom':
 				return set(a, zoomX) && set(a, zoomY);
 			case 'zoomx':
@@ -786,6 +804,7 @@ function reach(list: Shown[]): number {
 
 /** One picture as wide as the column, `half` up and down from its middle. */
 function compose(name: string, list: Shown[], half: number, rhythm = 0): Art {
+	const capped = Math.min(10_000, Math.max(1, Number.isFinite(half) ? half : 1));
 	const pick = ({ frame }: Shown): Art => frame.arts[rhythm] ?? frame.arts[0];
 	const [only] = list;
 	if (
@@ -794,7 +813,7 @@ function compose(name: string, list: Shown[], half: number, rhythm = 0): Art {
 		only.alpha > 0.98 &&
 		Math.abs(only.x) + Math.abs(only.y) < 0.5 &&
 		Math.abs(only.width - ETTERNA_COLUMN) < 1 &&
-		Math.abs(only.height - 2 * half) < 1 &&
+		Math.abs(only.height - 2 * capped) < 1 &&
 		(only.turn % 180 === 0 || Math.abs(only.width - only.height) < 1)
 	)
 		return {
@@ -802,10 +821,11 @@ function compose(name: string, list: Shown[], half: number, rhythm = 0): Art {
 			...(only.turn ? { turn: only.turn } : {}),
 			...(only.flip ? { flip: true } : {})
 		};
-	const scale = Math.min(4, Math.max(1, ...list.map((shown) => pick(shown).width / shown.width)));
+	const raw = Math.min(4, Math.max(1, ...list.map((shown) => pick(shown).width / shown.width)));
+	const scale = raw * shrink(ETTERNA_COLUMN * raw, 2 * capped * raw);
 	const [width, height] = [
-		Math.round(ETTERNA_COLUMN * scale),
-		Math.max(1, Math.round(2 * half * scale))
+		Math.max(1, Math.round(ETTERNA_COLUMN * scale)),
+		Math.max(1, Math.round(2 * capped * scale))
 	];
 	const layers = list.map((shown): Layer => {
 		const { turn, flip, alpha } = shown;

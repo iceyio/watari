@@ -284,7 +284,13 @@ class Writer {
 	/** A picture that stands still. */
 	async #image(name: string, art: Art, box: Box, spot: Spot, options: Options = {}): Promise<void> {
 		// Without a height it would get that of the picture.
-		if (box.width <= 0 || box.height <= 0) return;
+		if (!(
+			box.width > 0 &&
+			box.height > 0 &&
+			Number.isFinite(box.width) &&
+			Number.isFinite(box.height)
+		))
+			return;
 		const { place, sides } = this.#put(box, spot);
 		const file = write.text(1, await this.#pictures.art(name, art));
 		const type = options.usage === 9 ? BAR : IMAGE;
@@ -300,7 +306,14 @@ class Writer {
 		options: Options = {}
 	): Promise<void> {
 		const alpha = (spot.alpha ?? 1) * (a / 255);
-		if (alpha <= 0) return;
+		if (!(
+			alpha > 0 &&
+			box.width > 0 &&
+			box.height > 0 &&
+			Number.isFinite(box.width) &&
+			Number.isFinite(box.height)
+		))
+			return;
 		const [width, height] = [box.width, box.height].map((side) =>
 			Math.max(1, Math.round(side))
 		) as [number, number];
@@ -488,11 +501,15 @@ class Writer {
 		] as const) {
 			if (!strip) continue;
 			const box = centred(strip.frames);
-			const fps = Math.max(1, Math.round(1000 / strip.ms));
+			const fps = Math.max(
+				1,
+				Math.round(1000 / Math.max(1, Number.isFinite(strip.ms) ? strip.ms : 1))
+			);
 			for (const [i, column] of columns.entries()) {
 				const scale = scaleOf(column);
 				const [width, height] = [box.width * scale, box.height * scale];
-				if (width < 1 || height < 1) continue;
+				if (!(width >= 1 && height >= 1 && Number.isFinite(width) && Number.isFinite(height)))
+					continue;
 				const frames = boxed(box, scale, width, height);
 				const base = await this.#pictures.frames(`${name}-${i + 1}`, frames);
 				const { place, sides } = this.#put(
@@ -528,7 +545,7 @@ class Writer {
 		const found = gradesOf(skin);
 		if (!found) return [];
 		const { grades, width, height, ms } = found;
-		const fps = Math.max(1, Math.round(1000 / ms));
+		const fps = Math.max(1, Math.round(1000 / Math.max(1, Number.isFinite(ms) ? ms : 1)));
 		const { place, sides } = this.#put(
 			{ x: 0, y: this.#layout.judgementY, width, height },
 			{ layer: LAYER.front, order: ORDER.judge }

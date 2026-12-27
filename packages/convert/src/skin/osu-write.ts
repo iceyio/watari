@@ -124,8 +124,15 @@ async function judgements(out: Output, skin: Skin): Promise<void> {
 	for (const [rank, { strip, height }] of skin.judgements) {
 		const [, name] = JUDGEMENT_NAMES[rank as Rank];
 		const { frames } = strip;
+		const [start] = frames;
+		const base = height / settled(rank);
 		for (const [i, art] of frames.entries())
-			await tall(out, frames.length > 1 ? `${name}-${i}` : name, art, height / settled(rank));
+			await tall(
+				out,
+				frames.length > 1 ? `${name}-${i}` : name,
+				art,
+				(base * art.height * start.density) / (art.density * start.height)
+			);
 	}
 }
 

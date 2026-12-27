@@ -6,6 +6,7 @@ import type { Art } from './model.ts';
 
 const IMAGE_BYTES = 64 * 1024 * 1024;
 const TEXT_BYTES = 1024 * 1024;
+const HEADER_BYTES = 64 * 1024;
 /** Longer animations are cut. */
 export const MOST_FRAMES = 240;
 
@@ -60,7 +61,8 @@ export class Folder {
 	}
 
 	has(path: string): boolean {
-		return this.#files.has(path.toLowerCase());
+		const safe = safePath(path)?.toLowerCase();
+		return safe !== undefined && this.#files.has(safe);
 	}
 
 	paths(): readonly string[] {
@@ -82,26 +84,34 @@ export class Folder {
 	}
 
 	/** The text of a script or of settings. It is unpacked once, since many parts can ask for it. */
-	text(path: string): Promise<string | undefined> {
-		const key = path.toLowerCase();
-		const known = this.#texts.get(key) ?? this.file(path, TEXT_BYTES).then((file) => file?.text());
+	text(path: string, limit = TEXT_BYTES): Promise<string | undefined> {
+		const safe = safePath(path)?.toLowerCase();
+		if (safe === undefined) return Promise.resolve(undefined);
+		const key = `${limit}:${safe}`;
+		const known = this.#texts.get(key) ?? this.file(safe, limit).then((file) => file?.text());
 		this.#texts.set(key, known);
 		return known;
 	}
 
 	/** The picture at a path that includes the extension. The same path gives the same object. */
 	art(path: string, density = 1): Promise<Art | null> {
-		const key = path.toLowerCase();
-		const known = this.#arts.get(key) ?? this.#read(path, density);
-		this.#arts.set(key, known);
+		const safe = safePath(path)?.toLowerCase();
+		if (safe === undefined) return Promise.resolve(null);
+		const known = this.#arts.get(safe) ?? this.#read(safe, density);
+		this.#arts.set(safe, known);
 		return known;
 	}
 
 	async #read(path: string, density: number): Promise<Art | null> {
-		const full = this.#files.get(safePath(path)?.toLowerCase() ?? '')?.path ?? path;
+		const full = this.#files.get(path)?.path ?? path;
 		const file = await this.file(path);
 		if (!file) return null;
-		const size = imageSize(new Uint8Array(await file.arrayBuffer()));
+		const head = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer());
+		const size =
+			imageSize(head) ??
+			(file.size > head.length && head[0] === 0xff && head[1] === 0xd8
+				? imageSize(new Uint8Array(await file.arrayBuffer()))
+				: null);
 		try {
 			if (!size) throw new InputError('This is not a PNG or JPEG picture.');
 			checkSize(full, size.width, size.height);

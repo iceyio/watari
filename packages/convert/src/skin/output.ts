@@ -14,17 +14,29 @@ export class Output {
 
 	/** A picture of that many pixels. A damaged source is left out. */
 	async paint(path: string, width: number, height: number, layers: Layer[]): Promise<boolean> {
-		const [sw, sh] = [Math.max(1, width), Math.max(1, height)];
+		const [sw, sh] = [
+			Number.isFinite(width) ? Math.max(1, width) : 1,
+			Number.isFinite(height) ? Math.max(1, height) : 1
+		];
 		// A picture that is too large for a graphics card keeps its proportions.
 		const factor = shrink(sw, sh);
 		const [w, h] = [Math.max(1, Math.round(sw * factor)), Math.max(1, Math.round(sh * factor))];
-		const scaled = layers.map((layer) => ({
-			...layer,
-			x: (layer.x * w) / sw,
-			y: (layer.y * h) / sh,
-			width: (layer.width * w) / sw,
-			height: (layer.height * h) / sh
-		}));
+		const [sx, sy] = [w / sw, h / sh];
+		const scaled = layers
+			.map((layer) => ({
+				...layer,
+				x: layer.x * sx,
+				y: layer.y * sy,
+				width: layer.width * sx,
+				height: layer.height * sy
+			}))
+			.filter(
+				(layer) =>
+					Number.isFinite(layer.x) &&
+					Number.isFinite(layer.y) &&
+					Number.isFinite(layer.width) &&
+					Number.isFinite(layer.height)
+			);
 		const key = JSON.stringify([w, h, scaled.map((layer) => ({ ...layer, art: look(layer.art) }))]);
 		const painted = this.#painted.get(key) ?? this.painter.paint(w, h, scaled);
 		this.#painted.set(key, painted);

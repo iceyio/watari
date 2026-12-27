@@ -39,24 +39,32 @@ export async function writeQuaver(
 	const common: string[] = [];
 
 	// Quaver gives every frame the size of the first, osu! shows each at its own.
-	const bursts = [...skin.judgements].map(([rank, { strip, height }]) => {
-		const scale = height / first(strip).height;
-		const box = centred(strip.frames);
-		return { rank, box, scale, height: box.height * scale };
-	});
-	const heights = bursts.map(({ height }) => height);
-	if (heights.length > 0) {
+	const bursts = [...skin.judgements]
+		.filter(([, { height }]) => Number.isFinite(height) && height > 0)
+		.map(([rank, { strip, height }]) => {
+			const scale = height / first(strip).height;
+			const box = centred(strip.frames);
+			return { rank, strip, box, scale, height: box.height * scale };
+		})
+		.filter(
+			({ scale, height }) =>
+				scale > 0 && Number.isFinite(1 / scale) && height > 0 && Number.isFinite(height)
+		);
+	if (bursts.length > 0) {
 		// Quaver gives all of them one height, so the smaller ones get space around them.
-		const largest = Math.max(...heights);
+		const largest = Math.max(...bursts.map(({ height }) => height));
 		const height = Math.min(QUAVER_JUDGEMENT, Math.max(1, Math.round(largest)));
 		// Quaver has no larger ones.
 		const fit = Math.min(1, QUAVER_JUDGEMENT / largest);
 		common.push(`JudgementHitBurstScale = ${height}`);
-		const fps = Math.max(...[...skin.judgements.values()].map(({ strip }) => 1000 / strip.ms));
+		const fps = Math.max(
+			...bursts.map(({ strip }) => 1000 / Math.max(1, Number.isFinite(strip.ms) ? strip.ms : 1))
+		);
 		common.push(`JudgementHitBurstFps = ${Math.max(1, Math.round(fps))}`);
 		for (const { rank, box, ...burst } of bursts) {
 			const [scale, own] = [burst.scale * fit, burst.height * fit];
 			const factor = Math.max(1, 1 / scale);
+			if (!Number.isFinite(factor)) continue;
 			const frames = mapSome(box.frames, (layers) =>
 				resize(layers, scale * factor, scale * factor).map((layer) => ({
 					...layer,
@@ -73,15 +81,20 @@ export async function writeQuaver(
 		}
 	}
 
-	if (skin.combo)
-		common.push(`ComboDisplayScale = ${percent(await digits(out, 'combo', skin.combo))}`);
+	if (skin.combo) {
+		const scale = await digits(out, 'combo', skin.combo);
+		if (scale !== null) common.push(`ComboDisplayScale = ${percent(scale)}`);
+	}
 	if (skin.score) {
-		const scale = percent(await digits(out, 'score', skin.score));
-		// osu! shows the accuracy at 0.6 of the score.
-		common.push(
-			`ScoreDisplayScale = ${scale}`,
-			`AccuracyDisplayScale = ${Math.round(scale * 0.6)}`
-		);
+		const raw = await digits(out, 'score', skin.score);
+		if (raw !== null) {
+			const scale = percent(raw);
+			// osu! shows the accuracy at 0.6 of the score.
+			common.push(
+				`ScoreDisplayScale = ${scale}`,
+				`AccuracyDisplayScale = ${Math.round(scale * 0.6)}`
+			);
+		}
 	}
 	if (await extras(out, skin))
 		common.push('HealthBarType = Vertical', 'HealthBarKeysAlignment = RightStage');
@@ -155,14 +168,18 @@ async function strip(out: Output, path: string, { frames }: Strip): Promise<void
 }
 
 /** Writes the digits and returns the scale at which they have their size. */
-async function digits(out: Output, name: string, font: Digits): Promise<number> {
-	const all = [...font.glyphs];
+async function digits(out: Output, name: string, font: Digits): Promise<number | null> {
+	const all = [...font.glyphs].filter(([, { height }]) => Number.isFinite(height) && height > 0);
+	if (all.length === 0) return null;
 	const scale = Math.min(...all.map(([, { art, height }]) => height / art.height));
+	if (!(scale > 0 && Number.isFinite(scale))) return null;
 	for (const [glyph, { art, height }] of all) {
 		const path = `Numbers/${name}-${glyph === 'dot' ? 'decimal' : glyph}.png`;
 		const factor = height / art.height / scale;
+		if (!Number.isFinite(factor)) continue;
 		// Quaver puts them side by side, so the overlap is taken off the picture.
-		const cut = glyph.length === 1 ? font.overlap / scale : 0;
+		const rawCut = glyph.length === 1 ? font.overlap / scale : 0;
+		const cut = Number.isFinite(rawCut) ? rawCut : 0;
 		const [width, tall] = [art.width * factor, art.height * factor];
 		if (factor === 1 && cut === 0) await out.copy(path, art);
 		else
