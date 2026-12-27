@@ -93,8 +93,6 @@
 		accent-color: var(--color-accent);
 		caret-color: var(--color-accent);
 		scrollbar-color: var(--color-edge) var(--color-page);
-		/* Room for the button to convert. */
-		scroll-padding-top: 5.5rem;
 		--fl-outer: var(--color-panel);
 		--fl-inner: var(--color-page);
 	}
@@ -244,6 +242,16 @@
 		min-height: 2.25rem;
 		padding: 0 0.75rem;
 		font-size: 0.9rem;
+	}
+
+	.btn-icon {
+		display: inline-flex;
+		min-height: 2.25rem;
+		width: 2.25rem;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		padding: 0;
 	}
 
 	.btn-icon-lg {
@@ -452,12 +460,22 @@
 			border-color: var(--color-line);
 		}
 
+		&.is-audio {
+			border-style: solid;
+			border-color: transparent;
+		}
+
+		&.is-static {
+			cursor: default;
+		}
+
 		&.is-over {
+			border-style: dashed;
 			border-color: var(--color-accent);
 			background: color-mix(in oklab, var(--color-accent) 12%, var(--color-page));
 		}
 
-		&:hover:not(.is-over) {
+		&:hover:not(.is-over):not(.is-static):not(.is-audio) {
 			border-color: var(--color-edge);
 		}
 	}
@@ -485,14 +503,6 @@
 		opacity: 1;
 	}
 
-	.audio-visual {
-		display: grid;
-		width: 100%;
-		min-width: 0;
-		gap: 0.55rem;
-		align-items: center;
-	}
-
 	.waveform {
 		display: flex;
 		align-items: center;
@@ -510,18 +520,6 @@
 			background: color-mix(in oklab, var(--color-accent) 72%, var(--color-ink));
 			opacity: 0.85;
 		}
-	}
-
-	.audio-meta-bar {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 0.45rem;
-		min-width: 0;
-		font-size: 0.875rem;
-		font-weight: 700;
-		color: var(--color-soft);
-		font-variant-numeric: tabular-nums;
 	}
 
 	.media-footer {
@@ -553,6 +551,7 @@
 
 	/* Compact per-difficulty media override drop rows inside .diff-drawer. */
 	.compact-drop {
+		position: relative;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -560,13 +559,24 @@
 		min-width: 0;
 		padding: 0.5rem 0.55rem 0.5rem 0.75rem;
 		border-radius: var(--radius-control);
-		border: 1.5px dashed var(--color-line);
+		border: 1.5px solid var(--color-line);
 		background: var(--color-panel);
 		transition:
 			border-color 140ms,
 			background 140ms;
 
+		&:hover:not(.is-over) {
+			border-style: dashed;
+			border-color: var(--color-edge);
+			background: color-mix(in oklab, var(--color-raised) 45%, var(--color-panel));
+
+			.compact-drop-icon {
+				color: var(--color-ink);
+			}
+		}
+
 		&.is-over {
+			border-style: dashed;
 			border-color: var(--color-accent);
 			background: color-mix(in oklab, var(--color-accent) 12%, var(--color-panel));
 
@@ -575,6 +585,16 @@
 				font-weight: 700;
 			}
 		}
+	}
+
+	.compact-drop-icon {
+		min-height: 2.1rem;
+		width: 2.1rem;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		color: var(--color-soft);
+		transition: color 140ms;
 	}
 
 	.compact-drop-label {
@@ -598,5 +618,158 @@
 		align-items: center;
 		gap: 0.3rem;
 		flex: none;
+	}
+
+	/* Selectable skin key-count pills. */
+	.key-pills {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.6rem;
+	}
+
+	.key-pill {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.55rem;
+		min-height: 2.75rem;
+		padding: 0 1.05rem 0 0.85rem;
+		border-radius: var(--radius-control);
+		border: 1.5px solid var(--color-line);
+		background: var(--color-page);
+		font-weight: 800;
+		user-select: none;
+		transition:
+			border-color 140ms,
+			background 140ms,
+			color 140ms;
+
+		&:hover {
+			border-color: var(--color-edge);
+			background: color-mix(in oklab, var(--color-raised) 55%, var(--color-page));
+		}
+
+		&[aria-current='true'] {
+			border-color: var(--color-accent);
+			background: color-mix(in oklab, var(--color-accent) 14%, var(--color-page));
+			color: var(--color-accent-light);
+		}
+	}
+
+	/* Skin custom hit sounds 4-row stacked list. */
+	.hs-list {
+		border-radius: var(--radius-control);
+		border: 1px solid var(--color-line);
+		background: var(--color-page);
+		overflow: hidden;
+		transition:
+			border-color 140ms,
+			background 140ms;
+
+		&.is-over {
+			border-style: dashed;
+			border-color: var(--color-accent);
+		}
+	}
+
+	.hs-row {
+		position: relative;
+		display: grid;
+		grid-template-columns: 2.25rem minmax(0, 1fr) 2.25rem;
+		align-items: center;
+		gap: 0.65rem;
+		min-height: 3.35rem;
+		padding: 0.45rem 0.65rem;
+		min-width: 0;
+		transition:
+			background 140ms,
+			box-shadow 140ms;
+
+		& + & {
+			border-top: 1px solid var(--color-line);
+		}
+
+		&:hover:not(.is-over) {
+			background: color-mix(in oklab, var(--color-raised) 45%, transparent);
+
+			.hs-row-empty-icon {
+				border-color: var(--color-edge);
+				color: var(--color-ink);
+			}
+		}
+
+		&.is-over {
+			background: color-mix(in oklab, var(--color-accent) 12%, var(--color-page));
+			box-shadow: inset 0 0 0 1.5px var(--color-accent);
+
+			.hs-row-empty-icon {
+				border-color: var(--color-accent);
+				color: var(--color-accent-light);
+			}
+
+			.hs-slot-file {
+				color: var(--color-accent-light);
+				font-weight: 700;
+			}
+		}
+	}
+
+	.hs-row-empty-icon {
+		width: 2.25rem;
+		height: 2.25rem;
+		border-radius: var(--radius-control);
+		border: 1px dashed var(--color-line);
+		color: var(--color-soft);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		flex: none;
+		transition:
+			border-color 140ms,
+			color 140ms;
+	}
+
+	.hs-info {
+		display: grid;
+		grid-template-columns: 4.75rem minmax(0, 1fr);
+		align-items: center;
+		gap: 0.65rem;
+		min-width: 0;
+	}
+
+	.hs-slot-name {
+		font-weight: 800;
+		font-size: 0.9375rem;
+		white-space: nowrap;
+	}
+
+	.hs-slot-file {
+		font-size: 0.9375rem;
+		color: var(--color-ink);
+		font-weight: 500;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		min-width: 0;
+
+		&.is-empty {
+			color: var(--color-soft);
+		}
+	}
+
+	.hs-spacer {
+		width: 2.25rem;
+		height: 2.25rem;
+	}
+
+	@media (max-width: 40rem) {
+		.hs-info {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0.1rem;
+		}
+
+		.hs-slot-file {
+			font-size: 0.875rem;
+		}
 	}
 }

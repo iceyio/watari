@@ -723,16 +723,15 @@ test('difficulty cards open override drawers, show inline OD/HP, and reset clean
 	await expect(page.getByText(/OD 6/)).toHaveCount(0);
 });
 
-test('set preview, target-specific fields, and scroll/sound selects work', async ({ page }) => {
+test('preview time, target-specific fields, and scroll/sound selects work', async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.goto('/osu-mania-to-quaver-map-converter/');
 	await choose(page, 'set.osz', await osz());
 
-	// Move scrubber and click Set preview.
-	const scrubber = page.getByRole('slider', { name: 'Position in the map' });
-	await scrubber.fill('5000');
-	await page.getByRole('button', { name: 'Set preview' }).click();
+	// Set preview button is removed; set Preview time directly in Timing & gameplay.
+	await expect(page.getByRole('button', { name: 'Set preview' })).toHaveCount(0);
 	const timingGroup = page.getByRole('group', { name: 'Timing & gameplay' });
+	await timingGroup.getByRole('textbox', { name: 'Preview time' }).fill('0:05');
 	await expect(timingGroup.getByRole('textbox', { name: 'Preview time' })).toHaveValue('0:05');
 
 	// Quaver shows Source, Tags, Genre and Hitsounds & keysounds, not Subtitle or OD/HP/lead-in.
@@ -929,4 +928,70 @@ test('audio replacement, flac rejection, direct drop zones and per-difficulty au
 	// Reset clears the per-difficulty audio override.
 	await drawer.getByRole('button', { name: 'Reset to song defaults' }).click();
 	await expect(page.getByText(/custom audio/)).toHaveCount(0);
+});
+
+test('audio box click plays preview with icon replace button, and convert button is not sticky', async ({
+	page
+}) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+
+	const rate = 8000;
+	const samples = Math.floor(rate * 0.6);
+	const dataBytes = samples * 2;
+	const wav = Buffer.alloc(44 + dataBytes);
+	wav.write('RIFF', 0);
+	wav.writeUInt32LE(36 + dataBytes, 4);
+	wav.write('WAVEfmt ', 8);
+	wav.writeUInt32LE(16, 16);
+	wav.writeUInt16LE(1, 20);
+	wav.writeUInt16LE(1, 22);
+	wav.writeUInt32LE(rate, 24);
+	wav.writeUInt32LE(rate * 2, 28);
+	wav.writeUInt16LE(2, 32);
+	wav.writeUInt16LE(16, 34);
+	wav.write('data', 36);
+	wav.writeUInt32LE(dataBytes, 40);
+	for (let i = 0; i < samples; i++)
+		wav.writeInt16LE(Math.round(Math.sin((i / rate) * 440 * Math.PI * 2) * 8000), 44 + i * 2);
+
+	await choose(
+		page,
+		'set.osz',
+		await zip({
+			'4.osu': sample('osu/mania_4k.osu'),
+			'7.osu': sample('osu/mania_7k.osu'),
+			'audio.wav': wav
+		})
+	);
+
+	// Loaded audio box has a solid border (no dashed lines) and a centered icon-only Play button.
+	const audioGroup = page.getByRole('group', { name: 'Audio' });
+	const playBtn = audioGroup.getByRole('button', { name: 'Play audio preview' });
+	await expect(playBtn).toBeVisible();
+	await expect(playBtn).toHaveText('');
+	await expect(audioGroup).toContainText('audio.mp3 · 0:00');
+	await expect(audioGroup.getByRole('button', { name: 'Choose audio' })).toBeVisible();
+	expect(
+		await audioGroup.locator('.media-box').evaluate((el) => getComputedStyle(el).borderTopStyle)
+	).toBe('solid');
+
+	await playBtn.click();
+	const pauseBtn = audioGroup.getByRole('button', { name: 'Pause audio preview' });
+	await expect(pauseBtn).toHaveAttribute('aria-pressed', 'true');
+	await pauseBtn.click();
+	await expect(playBtn).toHaveAttribute('aria-pressed', 'false');
+
+	// Convert button wrapper is no longer sticky.
+	const convert = page.getByRole('button', { name: 'Convert to Quaver' });
+	expect(await convert.evaluate((el) => getComputedStyle(el.parentElement!).position)).not.toBe(
+		'sticky'
+	);
+
+	// Fits at 320 px wide.
+	await page.setViewportSize({ width: 320, height: 800 });
+	await expect
+		.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+		.toBeLessThanOrEqual(320);
 });

@@ -90,19 +90,19 @@
 	ondragleave={dragLeave}
 	ondrop={handleDrop}
 >
-	<span class="compact-drop-label">{label}</span>
-	<span class="compact-drop-name">
+	<button
+		bind:this={chooser}
+		type="button"
+		class="absolute inset-0 cursor-pointer rounded-control"
+		aria-label="Choose {label.toLowerCase()} override"
+		onclick={() => picker?.click()}
+	></button>
+	<span class="compact-drop-label pointer-events-none">{label}</span>
+	<span class="compact-drop-name pointer-events-none">
 		{dragging ? dropHint : value ? value.path : `Song default (${fallback})`}
 	</span>
 	<div class="compact-drop-actions">
-		<button
-			bind:this={chooser}
-			type="button"
-			class="btn-icon-subtle"
-			aria-label="Choose {label.toLowerCase()} override"
-			title="Choose file"
-			onclick={() => picker?.click()}
-		>
+		<span class="compact-drop-icon pointer-events-none" aria-hidden="true">
 			<svg
 				width="16"
 				height="16"
@@ -112,16 +112,16 @@
 				stroke-width="2.1"
 				stroke-linecap="round"
 				stroke-linejoin="round"
-				aria-hidden="true"
 			>
-				<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
-				<path d="M14 2v6h6" />
+				<path
+					d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+				/>
 			</svg>
-		</button>
+		</span>
 		{#if value}
 			<button
 				type="button"
-				class="btn-icon-subtle"
+				class="btn-icon-subtle relative z-1"
 				aria-label="Use song default {label.toLowerCase()}"
 				title="Use song default"
 				onclick={clear}

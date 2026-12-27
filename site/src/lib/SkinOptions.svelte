@@ -15,6 +15,7 @@
 		type SkinInfo
 	} from '@watari/convert';
 	import { onDestroy } from 'svelte';
+	import HitSoundsField from './HitSoundsField.svelte';
 	import MalodyOption from './MalodyOption.svelte';
 	import Select from './Select.svelte';
 	import SkinPreview from './SkinPreview.svelte';
@@ -113,7 +114,13 @@
 					value: (index === 0 ? '' : set) as SkinEdit['hitSounds'],
 					label: SETS[set]
 				}))
-			: [{ value: '' as SkinEdit['hitSounds'], label: 'From the skin' }]),
+			: [
+					{
+						value: '' as SkinEdit['hitSounds'],
+						label: skin.hitSounds ? 'From the skin' : 'Game default'
+					}
+				]),
+		{ value: 'custom' as SkinEdit['hitSounds'], label: 'Custom files' },
 		{ value: 'none' as SkinEdit['hitSounds'], label: 'None' }
 	]);
 	const all = [
@@ -202,29 +209,26 @@
 	{/if}
 	<fieldset>
 		<legend>Key counts</legend>
-		<ul class="flex flex-wrap gap-[0.6rem]">
+		<ul class="key-pills">
 			{#each edit.layouts as layout (layout.keys)}
-				<li class="flex items-center rounded-control bg-page">
-					<label
-						class="flex min-h-11 cursor-pointer items-center gap-[0.6rem] px-[0.9rem] font-extrabold"
-					>
-						<input
-							type="checkbox"
-							bind:checked={layout.picked}
-							disabled={!has(layout.keys)}
-							{onchange}
-						/>
-						{layout.keys}K
-					</label>
+				{const current = $derived(shown === layout)}
+				<li class="key-pill" aria-current={current ? 'true' : undefined}>
 					<button
 						type="button"
-						class="btn"
-						aria-pressed={shown === layout}
+						class="absolute inset-0 cursor-pointer rounded-control"
+						aria-pressed={current}
 						aria-label="Preview {layout.keys}K"
 						onclick={() => (shownKeys = layout.keys)}
-					>
-						Preview
-					</button>
+					></button>
+					<input
+						class="relative z-1 cursor-pointer"
+						type="checkbox"
+						bind:checked={layout.picked}
+						disabled={!has(layout.keys)}
+						aria-label="{layout.keys}K"
+						{onchange}
+					/>
+					<span class="pointer-events-none">{layout.keys}K</span>
 				</li>
 			{/each}
 		</ul>
@@ -318,13 +322,16 @@
 					{#if skin.byRhythm && oneColour}
 						<Select label="Note colour" options={COLOURS} bind:value={edit.rhythm} {onchange} />
 					{/if}
-					{#if skin.hitSounds && audible}
+					{#if audible}
 						<Select
 							label="Hit sounds"
 							options={soundOptions}
 							bind:value={edit.hitSounds}
 							{onchange}
 						/>
+					{/if}
+					{#if audible && edit.hitSounds === 'custom'}
+						<HitSoundsField bind:sounds={edit.customHitSounds} {client} {onchange} />
 					{/if}
 				</fieldset>
 			</div>

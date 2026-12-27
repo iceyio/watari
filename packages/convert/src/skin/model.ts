@@ -165,7 +165,8 @@ export type Extra =
 	| 'grade-d';
 
 export const HIT_SOUNDS = ['hit', 'clap', 'whistle', 'finish'] as const;
-export type Sound = (typeof HIT_SOUNDS)[number] | 'miss';
+export type HitSound = (typeof HIT_SOUNDS)[number];
+export type Sound = HitSound | 'miss';
 export type Sounds = Map<Sound, { file: Blob; extension: string }>;
 /** osu! has three of each hit sound, and the map says which one a note takes. */
 export const SOUND_SETS = ['normal', 'soft', 'drum'] as const;

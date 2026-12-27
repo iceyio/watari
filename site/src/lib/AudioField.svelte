@@ -6,7 +6,7 @@
 		type Client,
 		type MediaChoice
 	} from '@watari/convert';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
@@ -107,7 +107,7 @@
 
 	$effect(() => {
 		const source = typeof shown === 'number' ? { chart: shown } : shown;
-		stopPlayback();
+		untrack(() => stopPlayback());
 		buffer = null;
 		bars = [];
 		duration = null;
@@ -133,8 +133,7 @@
 		};
 	});
 
-	async function togglePlay(event: MouseEvent) {
-		event.stopPropagation();
+	async function togglePlay() {
 		if (playing) {
 			stopPlayback(false);
 			return;
@@ -213,7 +212,13 @@
 <div class="field" role="group" aria-label="Audio">
 	<span>Audio</span>
 	<div
-		class={['media-box', !name && 'is-empty', dragging && 'is-over']}
+		class={[
+			'media-box',
+			!name && 'is-empty',
+			name && 'is-audio',
+			name && !buffer && 'is-static',
+			dragging && 'is-over'
+		]}
 		data-dropzone
 		role="presentation"
 		ondragenter={dragEnter}
@@ -221,73 +226,80 @@
 		ondragleave={dragLeave}
 		ondrop={handleDrop}
 	>
-		<button
-			type="button"
-			class="absolute inset-0 cursor-pointer rounded-control"
-			aria-label="Choose or drop audio"
-			onclick={() => picker?.click()}
-		></button>
-		{#if name}
-			<div class="audio-visual">
-				{#if bars.length > 0}
-					<div class="waveform pointer-events-none" aria-hidden="true">
-						{#each bars as height, index (index)}
-							<span style:height="{height}px"></span>
-						{/each}
-					</div>
-				{/if}
-				<div class="audio-meta-bar">
-					{#if buffer}
-						<button
-							type="button"
-							class="btn-icon-subtle relative z-1"
-							aria-label={playing ? 'Pause audio preview' : 'Play audio preview'}
-							aria-pressed={playing}
-							onclick={togglePlay}
-						>
-							{#if playing}
-								<svg
-									width="14"
-									height="14"
-									viewBox="0 0 24 24"
-									fill="currentColor"
-									aria-hidden="true"
-								>
-									<rect x="6" y="5" width="4" height="14" />
-									<rect x="14" y="5" width="4" height="14" />
-								</svg>
-							{:else}
-								<svg
-									width="14"
-									height="14"
-									viewBox="0 0 24 24"
-									fill="currentColor"
-									aria-hidden="true"
-								>
-									<path d="M8 5v14l11-7z" />
-								</svg>
-							{/if}
-						</button>
-					{/if}
-					<span class="pointer-events-none truncate">
-						{duration !== null ? `${name} · ${formatDuration(duration)}` : text}
-					</span>
+		{#if name && buffer}
+			{#if bars.length > 0}
+				<div class="waveform pointer-events-none" aria-hidden="true">
+					{#each bars as height, index (index)}
+						<span style:height="{height}px"></span>
+					{/each}
 				</div>
-			</div>
+			{/if}
+			<button
+				type="button"
+				class="group/audio absolute inset-0 grid w-full cursor-pointer place-items-center rounded-[calc(var(--radius-control)-2px)]"
+				aria-label={playing ? 'Pause audio preview' : 'Play audio preview'}
+				aria-pressed={playing}
+				onclick={togglePlay}
+			>
+				<svg
+					class={[
+						'size-12 rounded-full p-3 transition-colors',
+						playing
+							? 'bg-accent text-page group-hover/audio:bg-accent-light'
+							: 'bg-[hsl(333_10%_30%/0.9)] text-ink group-hover/audio:bg-hover'
+					]}
+					viewBox="0 0 24 24"
+					fill="currentColor"
+					aria-hidden="true"
+				>
+					<path d={playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M7 4.5v15L20 12z'} />
+				</svg>
+			</button>
+		{:else if name}
+			{#if choice === 'keep' && several}
+				<span class="pointer-events-none px-3 text-center font-semibold text-soft">{text}</span>
+			{:else}
+				<svg
+					class="pointer-events-none size-8 text-soft"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M9 18V5l12-2v13" />
+					<circle cx="6" cy="18" r="3" />
+					<circle cx="18" cy="16" r="3" />
+				</svg>
+			{/if}
 		{:else}
+			<button
+				type="button"
+				class="absolute inset-0 cursor-pointer rounded-control"
+				aria-label="Choose or drop audio"
+				onclick={() => picker?.click()}
+			></button>
 			<span class="pointer-events-none px-3 text-center font-semibold text-soft">{text}</span>
 		{/if}
 		<div class="media-box-overlay" aria-hidden={!dragging}>Drop MP3, OGG or WAV</div>
 	</div>
 	<div class="media-footer">
-		<span class="media-caption">{name && bars.length > 0 ? text : ''}</span>
+		<span class="media-caption">
+			{name && !(choice === 'keep' && several)
+				? duration !== null
+					? `${text} · ${formatDuration(duration)}`
+					: text
+				: ''}
+		</span>
 		<div class="media-icon-actions">
 			<button
 				bind:this={chooser}
 				type="button"
 				class="btn-icon-subtle"
 				aria-label="Choose audio"
-				title="Choose file"
+				title={name ? 'Replace file' : 'Choose file'}
 				onclick={() => picker?.click()}
 			>
 				<svg
@@ -301,8 +313,9 @@
 					stroke-linejoin="round"
 					aria-hidden="true"
 				>
-					<path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
-					<path d="M14 2v6h6" />
+					<path
+						d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+					/>
 				</svg>
 			</button>
 			{#if choice !== 'keep' && own}

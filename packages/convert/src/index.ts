@@ -3,6 +3,7 @@ export { pictures } from './pictures.ts';
 export * from './types.ts';
 export {
 	grow,
+	HIT_SOUNDS,
 	OWN_SIZES,
 	QUAVER_JUDGEMENT,
 	RHYTHMS,
@@ -12,6 +13,7 @@ export {
 	TUNABLE,
 	TUNING_LIMITS,
 	type Colour,
+	type HitSound,
 	type Sizes,
 	type SoundSet,
 	type Tuning

@@ -552,11 +552,10 @@
 							children={failed.length > 0 ? failures : undefined}
 						/>
 					{:else}
-						<!-- Always in reach, however many difficulties there are. -->
-						<div class="sticky top-3 z-1 grid gap-2">
+						<div class="grid gap-2">
 							<button
 								type="submit"
-								class="btn-main min-h-15 text-xl shadow-[0_8px_24px_hsl(333_20%_4%/0.5)]"
+								class="btn-main min-h-15 text-xl"
 								disabled={status === 'converting'}
 								aria-disabled={nothingPicked}
 							>

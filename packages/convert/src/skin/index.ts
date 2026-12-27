@@ -1,4 +1,5 @@
 import { TooLarge, writeArchive, type OutputFile, type Source } from '../archive.ts';
+import { readAudioFile } from '../audio.ts';
 import { extensionOf, folderOf, nameOf, safeName } from '../paths.ts';
 import {
 	InputError,
@@ -6,6 +7,7 @@ import {
 	SKIN_KEYS,
 	skinKeys,
 	type Converted,
+	type CustomHitSounds,
 	type Game,
 	type Look,
 	type SkinInfo,
@@ -264,12 +266,13 @@ export class Skins {
 			const name = plain(request.name) || 'Skin';
 			const author = plain(request.author) || 'Unknown';
 			const rhythm = Math.min(RHYTHMS.length - 1, Math.max(0, Math.trunc(request.rhythm) || 0));
-			const { sizes = OWN_SIZES, hitSounds } = request;
+			const { sizes = OWN_SIZES, hitSounds, customHitSounds } = request;
 			const [least, most] = SIZE_LIMITS;
 			for (const size of [sizes.judgement, sizes.combo])
 				if (!(size >= least && size <= most))
 					throw new InputError('A slider has a value that is not possible.');
-			const sounds = chosenSounds(skin, hitSounds);
+			const audible = target !== 'etterna' && !(target === 'malody' && request.malody === 'V');
+			const sounds = audible ? await chosenSounds(skin, hitSounds, customHitSounds) : skin.sounds;
 			const tuned = resized({ ...skin, layouts, sounds }, sizes);
 			if (target === 'malody' && request.malody === 'V') {
 				const stem = file ?? safeName(name, 'Skin');
@@ -296,8 +299,22 @@ export class Skins {
 	}
 }
 
-function chosenSounds(skin: Skin, choice: SkinRequest['hitSounds']): Sounds {
+async function chosenSounds(
+	skin: Skin,
+	choice: SkinRequest['hitSounds'],
+	custom?: CustomHitSounds
+): Promise<Sounds> {
 	if (!choice) return skin.sounds;
+	if (choice === 'custom') {
+		const sounds: Sounds = new Map(skin.sounds);
+		for (const slot of HIT_SOUNDS) {
+			const input = custom?.[slot];
+			if (!input) continue;
+			const { data, extension } = await readAudioFile(input);
+			sounds.set(slot, { file: data, extension });
+		}
+		return sounds;
+	}
 	const sounds: Sounds =
 		choice === 'none'
 			? // The games play their own if a file is missing.

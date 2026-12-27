@@ -156,14 +156,7 @@
 		<h2 class="mb-3">{shownRow?.name || shown.name}</h2>
 		{#if notes}
 			{#key shown}
-				<Preview
-					chart={shown}
-					{notes}
-					onSetPreview={(ms) => {
-						edit.setPreviewMs(ms);
-						onchange();
-					}}
-				/>
+				<Preview chart={shown} {notes} />
 			{/key}
 		{/if}
 	</section>

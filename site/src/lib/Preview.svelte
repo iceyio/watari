@@ -6,10 +6,9 @@
 	interface Props {
 		chart: Chart;
 		notes: Int32Array;
-		onSetPreview?: ((ms: number) => void) | undefined;
 	}
 
-	let { chart, notes, onSetPreview }: Props = $props();
+	let { chart, notes }: Props = $props();
 
 	/** The most a column takes. Wider ones do not look like a playfield any more. */
 	const LANE = 84;
@@ -149,14 +148,5 @@
 		<span class="font-bold whitespace-nowrap tabular-nums">
 			{clock(position - start)} / {clock(chart.lengthMs)}
 		</span>
-		{#if onSetPreview}
-			<button
-				type="button"
-				class="btn btn-sm"
-				onclick={() => onSetPreview(Math.floor(Math.max(0, position) / 1000) * 1000)}
-			>
-				Set preview
-			</button>
-		{/if}
 	</div>
 </div>

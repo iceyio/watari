@@ -1,4 +1,4 @@
-import type { Colour, Sizes, SoundSet, Tuning } from './skin/model.ts';
+import type { Colour, HitSound, Sizes, SoundSet, Tuning } from './skin/model.ts';
 
 export type Game = 'osu' | 'quaver' | 'etterna' | 'malody';
 
@@ -97,6 +97,8 @@ export interface SkinInfo {
 	soundSets: SoundSet[];
 }
 
+export type CustomHitSounds = Partial<Record<HitSound, InputFile>>;
+
 export interface SkinRequest {
 	skin: number;
 	target: Game;
@@ -108,8 +110,10 @@ export interface SkinRequest {
 	rhythm: number;
 	/** Their own if this is left out. */
 	sizes?: Sizes;
-	/** Which set to take hit sounds from first, or none at all. The first of the skin if it is left out. */
-	hitSounds?: SoundSet | 'none';
+	/** Which set to take hit sounds from first, custom files, or none at all. The first of the skin if it is left out. */
+	hitSounds?: SoundSet | 'none' | 'custom';
+	/** Custom hit sound overrides used when `hitSounds` is `'custom'`. */
+	customHitSounds?: CustomHitSounds;
 	/** For Malody only, 4.3.7 if it is left out. */
 	malody?: MalodyVersion;
 }

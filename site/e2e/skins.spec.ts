@@ -617,3 +617,281 @@ for (const width of [320, 390, 1280])
 		);
 		expect(overflow).toBeLessThanOrEqual(0);
 	});
+
+/** Builds a valid PCM WAV buffer with a 0.6s sine wave so Web Audio playback stays active. */
+function toneWav(tag = '', seconds = 0.6): Buffer {
+	const rate = 8000;
+	const samples = Math.floor(rate * seconds);
+	const dataBytes = samples * 2;
+	const tagBytes = Buffer.from(tag, 'utf8');
+	const pad = tagBytes.length % 2;
+	const listBytes = tagBytes.length > 0 ? 12 + tagBytes.length + pad : 0;
+	const buf = Buffer.alloc(44 + dataBytes + listBytes);
+	buf.write('RIFF', 0);
+	buf.writeUInt32LE(36 + dataBytes + listBytes, 4);
+	buf.write('WAVEfmt ', 8);
+	buf.writeUInt32LE(16, 16);
+	buf.writeUInt16LE(1, 20);
+	buf.writeUInt16LE(1, 22);
+	buf.writeUInt32LE(rate, 24);
+	buf.writeUInt32LE(rate * 2, 28);
+	buf.writeUInt16LE(2, 32);
+	buf.writeUInt16LE(16, 34);
+	buf.write('data', 36);
+	buf.writeUInt32LE(dataBytes, 40);
+	for (let i = 0; i < samples; i++)
+		buf.writeInt16LE(Math.round(Math.sin((i / rate) * 440 * Math.PI * 2) * 8000), 44 + i * 2);
+	if (tagBytes.length > 0) {
+		const at = 44 + dataBytes;
+		buf.write('LIST', at);
+		buf.writeUInt32LE(4 + tagBytes.length + pad, at + 4);
+		buf.write('INFO', at + 8);
+		tagBytes.copy(buf, at + 12);
+	}
+	return buf;
+}
+
+function taggedAudio(header: number[], tag: string): Buffer {
+	const buf = Buffer.alloc(64);
+	Buffer.from(header).copy(buf, 0);
+	Buffer.from(tag, 'utf8').copy(buf, 12);
+	return buf;
+}
+
+test('key-count pills select preview independently of checkboxes and work from keyboard', async ({
+	page
+}) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/');
+	await choose(page, 'sample.osk', osuSkin);
+
+	// No visible "Preview" buttons inside the pills.
+	await expect(page.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
+	const fourPill = page.locator('.key-pill').filter({ hasText: '4K' });
+	const sevenPill = page.locator('.key-pill').filter({ hasText: '7K' });
+	await expect(fourPill).toHaveAttribute('aria-current', 'true');
+	await expect(page.getByRole('heading', { name: '4K, to scale' })).toBeVisible();
+
+	// Clicking the 7K pill switches the preview.
+	await sevenPill.getByRole('button', { name: 'Preview 7K' }).click();
+	await expect(sevenPill).toHaveAttribute('aria-current', 'true');
+	await expect(fourPill).not.toHaveAttribute('aria-current', 'true');
+	await expect(page.getByRole('heading', { name: '7K, to scale' })).toBeVisible();
+
+	// Unchecking 4K checkbox does not switch the preview back.
+	await fourPill.getByRole('checkbox', { name: '4K' }).uncheck();
+	await expect(sevenPill).toHaveAttribute('aria-current', 'true');
+
+	// Keyboard Enter selects 4K pill.
+	await fourPill.getByRole('button', { name: 'Preview 4K' }).focus();
+	await page.keyboard.press('Enter');
+	await expect(fourPill).toHaveAttribute('aria-current', 'true');
+	await expect(page.getByRole('heading', { name: '4K, to scale' })).toBeVisible();
+});
+
+test('custom skin hit sounds support drop auto-match, validation, Web Audio preview, clear and export', async ({
+	page
+}) => {
+	const errors: string[] = [];
+	page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
+	page.on('pageerror', (error) => errors.push(error.message));
+
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/osu-mania-to-quaver-skin-converter/');
+	await choose(page, 'sample.osk', osuSkin);
+
+	await pick(page, 'Hit sounds', 'Custom files');
+	const group = page.getByRole('group', { name: 'Custom hit sounds' });
+	await expect(group).toBeVisible();
+	for (const label of ['Normal', 'Whistle', 'Finish', 'Clap'])
+		await expect(group.locator('.hs-slot-name', { hasText: label })).toBeVisible();
+
+	// Switching to Etterna and Malody V hides both Hit sounds and Custom hit sounds; switching back restores.
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await expect(page.getByRole('combobox', { name: 'Hit sounds' })).toHaveCount(0);
+	await expect(group).toHaveCount(0);
+	await page.getByRole('radio', { name: /Malody/ }).check();
+	await page.getByRole('radio', { name: /^V / }).check();
+	await expect(page.getByRole('combobox', { name: 'Hit sounds' })).toHaveCount(0);
+	await expect(group).toHaveCount(0);
+	await page.getByRole('radio', { name: /Quaver/ }).check();
+	await expect(group).toBeVisible();
+
+	// Rejects .flac via file input.
+	const flac = Buffer.from([0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0x22]);
+	await group.getByLabel('Normal hit sound file').setInputFiles({
+		name: 'bad.flac',
+		mimeType: 'audio/flac',
+		buffer: flac
+	});
+	await expect(page.getByRole('alert')).toHaveText(
+		'bad.flac is not an MP3, OGG or WAV audio file.'
+	);
+
+	// Multi-file drop auto-matches keywords (normal-hitclap.mp3 must match Clap, not Normal).
+	const normalWav = toneWav('normal-tag');
+	const whistleWav = toneWav('whistle-tag');
+	const finishOgg = taggedAudio([0x4f, 0x67, 0x67, 0x53], 'finish-tag');
+	const clapMp3 = taggedAudio([0x49, 0x44, 0x33, 4, 0, 0], 'clap-tag');
+
+	await group.locator('.hs-list').evaluate(
+		(list, items) => {
+			const dt = new DataTransfer();
+			for (const item of items)
+				dt.items.add(new File([new Uint8Array(item.bytes)], item.name, { type: item.type }));
+			list.dispatchEvent(
+				new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt })
+			);
+			list.dispatchEvent(
+				new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt })
+			);
+			list.dispatchEvent(
+				new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })
+			);
+		},
+		[
+			{ name: 'normal-hitwhistle.wav', bytes: [...whistleWav], type: 'audio/wav' },
+			{ name: 'drum-hitfinish.ogg', bytes: [...finishOgg], type: 'audio/ogg' },
+			{ name: 'normal-hitclap.mp3', bytes: [...clapMp3], type: 'audio/mpeg' },
+			{ name: 'soft-hitnormal.wav', bytes: [...normalWav], type: 'audio/wav' }
+		]
+	);
+
+	await expect(group).toContainText('soft-hitnormal.wav');
+	await expect(group).toContainText('normal-hitwhistle.wav');
+	await expect(group).toContainText('drum-hitfinish.ogg');
+	await expect(group).toContainText('normal-hitclap.mp3');
+
+	// Web Audio API play/pause works without CSP errors.
+	const playNormal = group.getByRole('button', { name: 'Play Normal' });
+	await playNormal.click();
+	const pauseNormal = group.getByRole('button', { name: 'Pause Normal' });
+	await expect(pauseNormal).toHaveAttribute('aria-pressed', 'true');
+	await pauseNormal.click();
+	await expect(group.getByRole('button', { name: 'Play Normal' })).toHaveAttribute(
+		'aria-pressed',
+		'false'
+	);
+
+	// Per-row single-file drop replaces that slot without triggering global file open.
+	const altWhistle = taggedAudio([0x4f, 0x67, 0x67, 0x53], 'alt-whistle');
+	await group
+		.locator('.hs-row')
+		.nth(1)
+		.evaluate(
+			(row, bytes) => {
+				const dt = new DataTransfer();
+				dt.items.add(new File([new Uint8Array(bytes)], 'my-cue.ogg', { type: 'audio/ogg' }));
+				row.dispatchEvent(
+					new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt })
+				);
+				row.dispatchEvent(
+					new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })
+				);
+			},
+			[...altWhistle]
+		);
+	await expect(group).toContainText('my-cue.ogg');
+	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeChecked();
+
+	// Clear stops playback if active and empties the slot.
+	await group.getByRole('button', { name: 'Play Normal' }).click();
+	await expect(group.getByRole('button', { name: 'Pause Normal' })).toBeVisible();
+	await group.getByRole('button', { name: 'Clear Finish' }).click();
+	await expect(group).not.toContainText('drum-hitfinish.ogg');
+	await group.getByRole('button', { name: 'Clear Normal' }).click();
+	await expect(group).not.toContainText('soft-hitnormal.wav');
+
+	// Re-add Normal via file input for export verification.
+	await group.getByLabel('Normal hit sound file').setInputFiles({
+		name: 'custom-normal.wav',
+		mimeType: 'audio/wav',
+		buffer: normalWav
+	});
+	await expect(group).toContainText('custom-normal.wav');
+
+	// Fits at 320 px wide with the 4-row list open.
+	await page.setViewportSize({ width: 320, height: 800 });
+	await expect
+		.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+		.toBeLessThanOrEqual(320);
+
+	// Convert to Quaver.
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	const quaverOut = await download(page);
+	expect(await quaverOut.files.get('SFX/sound-hit.wav')!.text()).toContain('normal-tag');
+	expect(await quaverOut.files.get('SFX/sound-hitwhistle.wav')!.text()).toContain('alt-whistle');
+	expect(await quaverOut.files.get('SFX/sound-hitclap.wav')!.text()).toContain('clap-tag');
+
+	// Convert to Malody 4.3.7.
+	await page.getByRole('radio', { name: /Malody/ }).check();
+	await page.getByRole('radio', { name: '4.3.7 (.msz)' }).check();
+	await page.getByRole('button', { name: 'Convert to Malody' }).click();
+	const malodyOut = await download(page);
+	expect(await malodyOut.files.get('hit.wav')!.text()).toContain('normal-tag');
+	expect(await malodyOut.files.get('script-key-4K.mui')!.text()).toContain('@best hit.wav');
+
+	// Verify osu!mania export too using a Quaver skin input.
+	await choose(page, 'sample.qs', quaverSkin);
+	await page.getByRole('radio', { name: /osu!mania/ }).check();
+	await pick(page, 'Hit sounds', 'Custom files');
+	const osuGroup = page.getByRole('group', { name: 'Custom hit sounds' });
+	await osuGroup.getByLabel('Normal hit sound file').setInputFiles({
+		name: 'hit.ogg',
+		mimeType: 'audio/ogg',
+		buffer: taggedAudio([0x4f, 0x67, 0x67, 0x53], 'osu-hit')
+	});
+	await osuGroup.getByLabel('Clap hit sound file').setInputFiles({
+		name: 'clap.mp3',
+		mimeType: 'audio/mpeg',
+		buffer: clapMp3
+	});
+	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
+	const osuOut = await download(page);
+	for (const set of ['normal', 'soft', 'drum']) {
+		expect(await osuOut.files.get(`${set}-hitnormal.ogg`)!.text()).toContain('osu-hit');
+		expect(await osuOut.files.get(`${set}-hitclap.mp3`)!.text()).toContain('clap-tag');
+	}
+
+	expect(errors).toEqual([]);
+});
+
+test('batch skin conversion unwraps custom hit sound files safely over postMessage', async ({
+	page
+}) => {
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	const file = async (name: string, files: Files) => ({
+		name,
+		mimeType: '',
+		buffer: Buffer.from(await (await zip(files)).arrayBuffer())
+	});
+	await page.getByLabel('Map or skin files').setInputFiles([
+		await file('one.osk', osuSkin),
+		await file('two.osk', {
+			...osuSkin,
+			'skin.ini': String(osuSkin['skin.ini']).replace('Sample skin', 'Second skin')
+		})
+	]);
+	await page.getByRole('radio', { name: /Quaver/ }).check();
+	await page.getByRole('button', { name: 'Edit Skin: Sample skin' }).click();
+	await pick(page, 'Hit sounds', 'Custom files');
+	const group = page.getByRole('group', { name: 'Custom hit sounds' });
+	await group.getByLabel('Normal hit sound file').setInputFiles({
+		name: 'batch-hit.ogg',
+		mimeType: 'audio/ogg',
+		buffer: taggedAudio([0x4f, 0x67, 0x67, 0x53], 'batch-tag')
+	});
+	await expect(group).toContainText('batch-hit.ogg');
+	await page.getByRole('button', { name: 'Done' }).click();
+
+	await page.getByRole('button', { name: 'Convert 2 to Quaver' }).click();
+	await expect(page.getByRole('heading', { name: '2 of 2 converted' })).toBeVisible();
+	const { files } = await download(page);
+	const editedQs = files.get('Sample skin.qs')!;
+	const inner = new Map<string, Blob>();
+	for (const entry of await new ZipReader(new BlobReader(editedQs)).getEntries())
+		if (!entry.directory) inner.set(entry.filename, await entry.getData(new BlobWriter()));
+	expect(await inner.get('SFX/sound-hit.wav')!.text()).toContain('batch-tag');
+});

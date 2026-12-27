@@ -8,6 +8,7 @@ import {
 	type OutputFile,
 	type Source
 } from './archive.ts';
+import { readAudioFile } from './audio.ts';
 import { BatchFile } from './batch.ts';
 import { Names, extensionOf, folderOf, nameOf, safeName, safePath } from './paths.ts';
 import { playable } from './silence.ts';
@@ -553,48 +554,10 @@ async function readPicture(input: InputFile) {
 	return { data, name: `${mediaName(stem, 'picture')}.${size.png ? 'png' : 'jpg'}` };
 }
 
-/** Detects an MP3, OGG or WAV file from its header bytes. */
-function audioExtension(bytes: Uint8Array): 'mp3' | 'ogg' | 'wav' | null {
-	if (
-		bytes.length >= 12 &&
-		bytes[0] === 0x52 &&
-		bytes[1] === 0x49 &&
-		bytes[2] === 0x46 &&
-		bytes[3] === 0x46 &&
-		bytes[8] === 0x57 &&
-		bytes[9] === 0x41 &&
-		bytes[10] === 0x56 &&
-		bytes[11] === 0x45
-	)
-		return 'wav';
-	if (
-		bytes.length >= 4 &&
-		bytes[0] === 0x4f &&
-		bytes[1] === 0x67 &&
-		bytes[2] === 0x67 &&
-		bytes[3] === 0x53
-	)
-		return 'ogg';
-	if (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
-		return 'mp3';
-	if (
-		bytes.length >= 2 &&
-		bytes[0] === 0xff &&
-		((bytes[1] ?? 0) & 0xe0) === 0xe0 &&
-		((bytes[1] ?? 0) & 0x18) !== 0x08 &&
-		((bytes[1] ?? 0) & 0x06) !== 0x00
-	)
-		return 'mp3';
-	return null;
-}
-
 /** An audio file of a kind that all games play. */
 async function readAudio(input: InputFile) {
 	const name = nameOf(input.path);
-	const data = await looseFile(input).read();
-	const head = new Uint8Array(await data.slice(0, 12).arrayBuffer());
-	const extension = audioExtension(head);
-	if (!extension) throw new InputError(`${name} is not an MP3, OGG or WAV audio file.`);
+	const { data, extension } = await readAudioFile(input);
 	const stem = name.replace(/\.[^.]*$/, '');
 	return { data, name: `${mediaName(stem, 'audio')}.${extension}` };
 }

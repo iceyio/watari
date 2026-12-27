@@ -622,6 +622,36 @@ describe.each(skinDirections)('a skin from $from to $name', ({ from, to, malody 
 		if (to === 'etterna' || malody === 'V') expect(files).toEqual((await unchanged()).files);
 		else expect(files.get(names[to])).toMatch(/^RIFF.{4}WAVEfmt .{20}data.{4}\0+$/s);
 	});
+
+	test('custom hit sounds', async () => {
+		const ogg = new Uint8Array(64);
+		ogg.set([0x4f, 0x67, 0x67, 0x53]);
+		ogg.set(new TextEncoder().encode('hit-tag'), 12);
+		const mp3 = new Uint8Array(64);
+		mp3.set([0x49, 0x44, 0x33, 4, 0, 0]);
+		mp3.set(new TextEncoder().encode('clap-tag'), 12);
+		const { files } = await convert(() => ({
+			hitSounds: 'custom',
+			customHitSounds: {
+				hit: { path: 'normal.ogg', file: new Blob([ogg]) },
+				clap: { path: 'clap.mp3', file: new Blob([mp3]) }
+			}
+		}));
+		if (to === 'etterna' || malody === 'V') {
+			expect(files).toEqual((await unchanged()).files);
+		} else if (to === 'osu') {
+			for (const set of ['normal', 'soft', 'drum']) {
+				expect(files.get(`${set}-hitnormal.ogg`)).toContain('hit-tag');
+				expect(files.get(`${set}-hitclap.mp3`)).toContain('clap-tag');
+			}
+		} else if (to === 'quaver') {
+			expect(files.get('SFX/sound-hit.wav')).toContain('hit-tag');
+			expect(files.get('SFX/sound-hitclap.wav')).toContain('clap-tag');
+		} else {
+			expect(files.get('hit.ogg')).toContain('hit-tag');
+			expect(files.get('script-key-4K.mui')).toContain('@best hit.ogg');
+		}
+	});
 });
 
 test('without a version a skin for Malody is an .msz for 4.3.7', async () => {

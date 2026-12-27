@@ -1,8 +1,11 @@
 import {
+	HIT_SOUNDS,
 	OWN_PICTURES,
 	OWN_SIZES,
 	type Chart,
 	type ChartChange,
+	type CustomHitSounds,
+	type HitSound,
 	type InputFile,
 	type MediaChoice,
 	type PictureChoices,
@@ -14,6 +17,8 @@ import {
 	type SvMode,
 	type Tuning
 } from '@watari/convert';
+
+const plainFile = ({ path, file }: InputFile): InputFile => ({ path, file });
 
 export const sameTuning = (a: Tuning, b: Tuning): boolean =>
 	(Object.keys(a) as (keyof Tuning)[]).every((key) => a[key] === b[key]);
@@ -132,11 +137,6 @@ export class SongEdit {
 		this.previewEdited = true;
 	}
 
-	setPreviewMs(ms: number) {
-		this.preview = formatPreviewTime(ms);
-		this.previewEdited = true;
-	}
-
 	get picked() {
 		return this.rows.filter((row) => row.picked);
 	}
@@ -176,7 +176,6 @@ export class SongEdit {
 		const both = twoScripts(this.#song)
 			? {}
 			: { titleOriginal: details.title, artistOriginal: details.artist };
-		const plainFile = ({ path, file }: InputFile): InputFile => ({ path, file });
 		const plainMedia = (choice: MediaChoice): MediaChoice =>
 			choice && typeof choice === 'object' ? plainFile(choice) : choice;
 		const charts: ChartChange[] = this.picked.map((row) => {
@@ -227,6 +226,12 @@ export class SkinEdit {
 	sizes = $state({ ...OWN_SIZES });
 	/** Empty for those that the skin has first. */
 	hitSounds = $state<NonNullable<SkinChanges['hitSounds']> | ''>('');
+	customHitSounds = $state<Record<HitSound, InputFile | null>>({
+		hit: null,
+		whistle: null,
+		finish: null,
+		clap: null
+	});
 	layouts = $state<(SkinInfo['layouts'][number] & { picked: boolean })[]>([]);
 
 	constructor(skin: SkinInfo) {
@@ -251,7 +256,9 @@ export class SkinEdit {
 			this.rhythm !== 0 ||
 			this.sizes.judgement !== OWN_SIZES.judgement ||
 			this.sizes.combo !== OWN_SIZES.combo ||
-			this.hitSounds !== '' ||
+			(this.hitSounds === 'custom'
+				? Object.values(this.customHitSounds).some(Boolean)
+				: this.hitSounds !== '') ||
 			this.layouts.some(({ picked, tuning }, i) => {
 				const own = this.#skin.layouts[i]?.tuning;
 				return !picked || !own || !sameTuning(own, tuning);
@@ -260,12 +267,20 @@ export class SkinEdit {
 	}
 
 	changes(): SkinChanges {
+		const custom: CustomHitSounds = {};
+		if (this.hitSounds === 'custom') {
+			for (const slot of HIT_SOUNDS) {
+				const input = this.customHitSounds[slot];
+				if (input) custom[slot] = plainFile(input);
+			}
+		}
 		return {
 			name: this.name,
 			author: this.author,
 			rhythm: this.rhythm,
 			sizes: $state.snapshot(this.sizes),
 			...(this.hitSounds && { hitSounds: this.hitSounds }),
+			...(Object.keys(custom).length > 0 && { customHitSounds: custom }),
 			layouts: $state.snapshot(this.picked).map(({ keys, tuning }) => ({ keys, tuning }))
 		};
 	}

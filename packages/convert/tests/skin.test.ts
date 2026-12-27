@@ -703,6 +703,98 @@ describe('sounds', () => {
 			expect(out.has(`${set}-hitnormal.wav`), set).toBe(true);
 		expect(ini(out)).toContain('LayeredHitSounds: 0');
 	});
+
+	it('replaces chosen slots with validated custom hit sounds and keeps the rest', async () => {
+		const makeOgg = (tag: string) => {
+			const data = new Uint8Array(64);
+			data.set([0x4f, 0x67, 0x67, 0x53]);
+			data.set(new TextEncoder().encode(tag), 12);
+			return data;
+		};
+		const makeMp3 = (tag: string) => {
+			const data = new Uint8Array(64);
+			data.set([0x49, 0x44, 0x33, 4, 0, 0]);
+			data.set(new TextEncoder().encode(tag), 12);
+			return data;
+		};
+		const makeWav = (tag: string) => {
+			const data = new Uint8Array(64);
+			data.set([0x52, 0x49, 0x46, 0x46, 56, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]);
+			data.set(new TextEncoder().encode(tag), 12);
+			return data;
+		};
+		const readTag = (data: Uint8Array | undefined) =>
+			new TextDecoder().decode(data?.slice(12, 24)).replace(/\0+$/, '');
+
+		const customHitSounds = {
+			// Mismatched extension on purpose: header bytes win.
+			hit: { path: 'kick.wav', file: new Blob([makeOgg('custom-hit')]) },
+			clap: { path: 'snap.bin', file: new Blob([makeMp3('custom-clap')]) }
+		};
+
+		const osuOut = await convert(quaverSkin, 'osu', { hitSounds: 'custom', customHitSounds });
+		for (const set of ['normal', 'soft', 'drum']) {
+			expect(readTag(osuOut.out.get(`${set}-hitnormal.ogg`)), `${set} hit`).toBe('custom-hit');
+			expect(readTag(osuOut.out.get(`${set}-hitclap.mp3`)), `${set} clap`).toBe('custom-clap');
+		}
+
+		const quaverOut = await convert(files, 'quaver', { hitSounds: 'custom', customHitSounds });
+		expect(readTag(quaverOut.out.get('SFX/sound-hit.wav'))).toBe('custom-hit');
+		expect(readTag(quaverOut.out.get('SFX/sound-hitclap.wav'))).toBe('custom-clap');
+		expect(say(quaverOut.out, 'SFX/sound-combobreak.wav')).toBe('miss');
+
+		const malodyOut = await convert(files, 'malody', { hitSounds: 'custom', customHitSounds });
+		expect(readTag(malodyOut.out.get('hit.ogg'))).toBe('custom-hit');
+		expect(new TextDecoder().decode(malodyOut.out.get('script-key-4K.mui'))).toContain(
+			'@best hit.ogg'
+		);
+		expect(say(malodyOut.out, 'miss.mp3')).toBe('miss');
+
+		// Validating a WAV works too.
+		const wavOut = await convert(files, 'malody', {
+			hitSounds: 'custom',
+			customHitSounds: { hit: { path: 'norm.ogg', file: new Blob([makeWav('wav-hit')]) } }
+		});
+		expect(readTag(wavOut.out.get('hit.wav'))).toBe('wav-hit');
+
+		// Invalid audio is rejected for audible targets.
+		const flac = new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0x22]);
+		for (const [name, data] of [
+			['bad.flac', flac],
+			['bad.txt', new TextEncoder().encode('not audio')]
+		] as const) {
+			await expect(
+				convert(files, 'quaver', {
+					hitSounds: 'custom',
+					customHitSounds: { hit: { path: name, file: new Blob([data]) } }
+				})
+			).rejects.toThrow(`${name} is not an MP3, OGG or WAV audio file.`);
+		}
+
+		// Etterna and Malody V ignore custom hit sounds completely (even invalid files).
+		const invalid = { hit: { path: 'bad.flac', file: new Blob([flac]) } };
+		const etternaPlain = await convert(files, 'etterna');
+		const etternaCustom = await convert(files, 'etterna', {
+			hitSounds: 'custom',
+			customHitSounds: invalid
+		});
+		expect(etternaCustom.out).toEqual(etternaPlain.out);
+
+		const mvPlain = await convert(files, 'malody', { malody: 'V' });
+		const mvCustom = await convert(files, 'malody', {
+			malody: 'V',
+			hitSounds: 'custom',
+			customHitSounds: invalid
+		});
+		expect([...mvCustom.out.keys()]).toEqual([...mvPlain.out.keys()]);
+		for (const [path, data] of mvPlain.out) {
+			const plainInner = await contents({ file: new Blob([new Uint8Array(data)]) });
+			const customInner = await contents({
+				file: new Blob([new Uint8Array(mvCustom.out.get(path)!)])
+			});
+			expect(customInner, path).toEqual(plainInner);
+		}
+	});
 });
 
 describe('missing and damaged files', () => {

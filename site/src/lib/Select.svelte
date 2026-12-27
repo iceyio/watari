@@ -26,17 +26,21 @@
 
 	let typed = '';
 	let typedAt = 0;
+	let pointer: [number, number] | null = null;
 
 	const selected = $derived(options.findIndex((option) => option.value === value));
 
-	function openAt(index = selected >= 0 ? selected : 0) {
+	function openAt(index = selected >= 0 ? selected : 0, at: [number, number] | null = null) {
 		if (options.length === 0) return;
 		active = Math.max(0, Math.min(index, options.length - 1));
+		pointer = at;
 		open = true;
 	}
 
-	function toggle() {
+	function toggle(event: MouseEvent) {
 		if (open) open = false;
+		else if (event.detail > 0)
+			openAt(undefined, [Math.round(event.clientX), Math.round(event.clientY)]);
 		else openAt();
 		trigger?.focus();
 	}
@@ -233,7 +237,16 @@
 						]}
 						onclick={() => choose(index)}
 						onpointermove={(event) => {
-							if (event.pointerType === 'mouse') active = index;
+							if (event.pointerType !== 'mouse') return;
+							const x = Math.round(event.clientX);
+							const y = Math.round(event.clientY);
+							if (!pointer) {
+								pointer = [x, y];
+								return;
+							}
+							if (pointer[0] === x && pointer[1] === y) return;
+							pointer = [x, y];
+							active = index;
 						}}
 					>
 						<span>{option.label}</span>

@@ -19,7 +19,7 @@
 	bind:this={box}
 	role="alert"
 	aria-atomic="false"
-	class="pointer-events-none fixed right-5 bottom-5 z-10 grid w-96 gap-2.5 max-sm:inset-x-4 max-sm:bottom-4 max-sm:w-auto"
+	class="pointer-events-none fixed right-5 bottom-5 z-40 grid w-96 gap-2.5 max-sm:inset-x-4 max-sm:bottom-4 max-sm:w-auto"
 	onfocusin={({ relatedTarget }) => {
 		if (!box.contains(relatedTarget as Node | null)) before = relatedTarget;
 	}}
