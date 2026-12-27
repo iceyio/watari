@@ -23,16 +23,19 @@ export class BatchFile {
 	#writer: ZipWriter<unknown>;
 	#finish: () => Promise<Blob>;
 	#discard: () => Promise<void>;
+	#release: () => void;
 	#broken: unknown;
 
 	private constructor(
 		writer: ZipWriter<unknown>,
 		finish: () => Promise<Blob>,
-		discard: () => Promise<void>
+		discard: () => Promise<void>,
+		release: () => void
 	) {
 		this.#writer = writer;
 		this.#finish = finish;
 		this.#discard = discard;
+		this.#release = release;
 	}
 
 	static async create(): Promise<BatchFile> {
@@ -43,13 +46,14 @@ export class BatchFile {
 				await writer.close();
 				return stored.file();
 			};
-			return new BatchFile(writer, finish, () => stored.remove());
+			return new BatchFile(writer, finish, () => stored.remove(), stored.release);
 		}
 		const writer = new ZipWriter(new BlobWriter('application/zip'));
 		return new BatchFile(
 			writer,
 			() => writer.close(),
-			async () => {}
+			async () => {},
+			() => {}
 		);
 	}
 
@@ -79,13 +83,18 @@ export class BatchFile {
 	discard(): Promise<void> {
 		return this.#discard();
 	}
+
+	/** Leaves a finished file to `sweep`, since a download may still be reading it. */
+	release(): void {
+		this.#release();
+	}
 }
 
 async function storedFile() {
 	const root = await navigator.storage.getDirectory();
 	const name = `${PREFIX}${crypto.randomUUID()}`;
 	let release: (() => void) | undefined;
-	// Held until this worker ends (or the file is removed). It tells other windows that the file is in use.
+	// Held until this worker ends (or the file is removed or released). It tells other windows that the file is in use.
 	await new Promise<void>((resolve, reject) => {
 		navigator.locks
 			.request(name, () => {
@@ -146,8 +155,8 @@ async function storedFile() {
 			close();
 			await root.removeEntry(name).catch(() => {});
 			release?.();
-			release = undefined;
-		}
+		},
+		release: () => release?.()
 	};
 }
 

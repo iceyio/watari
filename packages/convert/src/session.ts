@@ -99,7 +99,7 @@ export class Session {
 	/** Finds the songs in the files. Problems with single files do not stop the others. */
 	async open(inputs: InputFile[], progress: Progress = () => {}): Promise<Opened> {
 		await this.cancelBatch();
-		await this.#discardLastBatch();
+		this.#releaseLastBatch();
 		const skipped: Skipped[] = [];
 		const listings: (Listing & { name: string })[] = [];
 		const skins: SkinInfo[] = [];
@@ -252,7 +252,7 @@ export class Session {
 
 	async startBatch(target: Game, settings: BatchSettings): Promise<void> {
 		await this.cancelBatch();
-		await this.#discardLastBatch();
+		this.#releaseLastBatch();
 		this.#batch = {
 			target,
 			settings,
@@ -299,7 +299,7 @@ export class Session {
 			await this.cancelBatch();
 			throw error;
 		}
-		// The file stays until the next startBatch(), open() or close(), since it is downloaded from there.
+		// The file stays, since it is downloaded from there. It is in use until the next one is started.
 		this.#batch = undefined;
 		this.#lastBatch = batch.file;
 		return { fileName, file, entries };
@@ -311,15 +311,14 @@ export class Session {
 		await batch?.file.discard();
 	}
 
-	async #discardLastBatch(): Promise<void> {
-		const last = this.#lastBatch;
+	#releaseLastBatch(): void {
+		this.#lastBatch?.release();
 		this.#lastBatch = undefined;
-		await last?.discard();
 	}
 
 	async close(): Promise<void> {
 		await this.cancelBatch();
-		await this.#discardLastBatch();
+		this.#releaseLastBatch();
 	}
 
 	async #songOf(

@@ -499,7 +499,7 @@ describe('what stops a batch', () => {
 		expect(lockSettled).toBe(true);
 	});
 
-	test('discards the previous finished batch on startBatch(), open() and close()', async () => {
+	test('keeps finished batches, which may still be downloading, and only gives up their locks', async () => {
 		const created: string[] = [];
 		const removed: string[] = [];
 		const held = new Set<string>();
@@ -549,35 +549,38 @@ describe('what stops a batch', () => {
 			expect(finished.file).not.toBeNull();
 		};
 
-		// Batch 1 stays until batch 2 starts.
+		// Batch 1 is in use until batch 2 starts.
 		await runBatch();
 		expect(created).toHaveLength(1);
 		expect(removed).toEqual([]);
 		expect(held.has(created[0]!)).toBe(true);
 
-		// Starting batch 2 discards batch 1.
+		// Starting batch 2 leaves batch 1 to be swept.
 		await from.startBatch('quaver', MAP_DEFAULTS);
-		expect(removed).toEqual([created[0]!]);
 		expect(held.has(created[0]!)).toBe(false);
 		await from.addToBatch({ song: opened.songs[0]!.id });
 		await from.finishBatch();
 		expect(created).toHaveLength(2);
 		expect(held.has(created[1]!)).toBe(true);
 
-		// open() discards batch 2.
+		// open() leaves batch 2.
 		await from.open([{ path: 'a.osz', file: await zip(sets.osu) }]);
-		expect(removed).toEqual([created[0]!, created[1]!]);
 		expect(held.has(created[1]!)).toBe(false);
 
-		// close() discards batch 3 and is idempotent.
+		// close() leaves batch 3 and is idempotent.
 		await runBatch();
 		expect(created).toHaveLength(3);
 		expect(held.has(created[2]!)).toBe(true);
 		await from.close();
-		expect(removed).toEqual([created[0]!, created[1]!, created[2]!]);
 		expect(held.size).toBe(0);
 		await from.close();
-		expect(removed).toHaveLength(3);
+		expect(removed).toEqual([]);
+
+		// One that is not finished is of no use to anybody.
+		await from.startBatch('quaver', MAP_DEFAULTS);
+		await from.cancelBatch();
+		expect(removed).toEqual([created[3]!]);
+		expect(held.size).toBe(0);
 	});
 
 	test('opened charts omit removed holds and rolls fields', async () => {
