@@ -163,13 +163,13 @@
 
 <div
 	bind:this={root}
-	class={['field', className]}
+	class={['fl-field', className]}
 	onfocusout={(event) => {
 		if (open && event.relatedTarget instanceof Node && !root?.contains(event.relatedTarget))
 			open = false;
 	}}
 >
-	<label id={labelId} for={buttonId}>{label}</label>
+	<label id={labelId} for={buttonId} class="fl-label">{label}</label>
 	<div class="relative">
 		<button
 			bind:this={trigger}
@@ -182,7 +182,7 @@
 			aria-labelledby={labelId}
 			aria-activedescendant={open ? optionId(active) : undefined}
 			class={[
-				'flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-control border bg-page px-3 py-[0.4rem] text-left font-medium hover:border-accent-light',
+				'fl-control flex w-full cursor-pointer items-center justify-between gap-2 rounded-control border text-left font-medium hover:border-accent-light',
 				open ? 'border-accent-light' : 'border-edge'
 			]}
 			onclick={toggle}

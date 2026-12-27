@@ -2,7 +2,7 @@
 mod common;
 
 use common::*;
-use watari_maps::{Game, Map, read, write};
+use watari_maps::{Game, Map, SoundMode, SvMode, read, write};
 
 #[test]
 fn six_directions_in_every_key_count() {
@@ -74,8 +74,8 @@ fn hit_sounds_cross_between_osu_and_quaver() {
     assert_eq!(quaver.hit_sounds.len(), 18);
     let (osu, _) = convert(&quaver, Game::Osu);
     assert_eq!(osu.hit_sounds, map.hit_sounds);
-    // osu! plays the normal one under a whistle, Quaver only if the map says so.
-    assert!(quaver.hit_sounds.values().all(|flags| *flags == 0b0011));
+    // Native osu!mania does not layer the normal hit sound under a whistle.
+    assert!(quaver.hit_sounds.values().all(|flags| *flags == 0b0010));
 }
 
 /// Two notes with a clap and one with a finish. Volumes and sets are those of the green line after 1 s.
@@ -98,7 +98,6 @@ fn an_osu_map_names_the_files_of_its_hit_sounds() {
         [
             "drum-hitclap.wav",
             "drum-hitclap2.wav",
-            "drum-hitnormal.wav",
             "normal-hitfinish3.wav",
             "own.ogg",
             "soft-hitnormal2.wav",
@@ -118,8 +117,8 @@ fn custom_hit_sounds_become_keysounds_in_quaver() {
         files,
         [
             "new-drum-hitclap2.wav",
-            "new-soft-hitnormal2.wav",
-            "new-own.ogg"
+            "new-own.ogg",
+            "new-soft-hitnormal2.wav"
         ]
     );
     let notes: Vec<_> = map
@@ -137,12 +136,12 @@ fn custom_hit_sounds_become_keysounds_in_quaver() {
     assert_eq!(
         notes,
         [
-            // The files are missing, so the skin plays both.
-            (0b1001, vec![]),
-            (0, vec![(1, 70), (2, 70)]),
+            // The files are missing, so the skin plays the clap without a layered normal.
+            (0b1000, vec![]),
+            (0, vec![(1, 70)]),
             // Its file stands for the normal one, and the finish is the skin's.
-            (0b0100, vec![(3, 55)]),
-            (0, vec![(2, 70)]),
+            (0b0100, vec![(2, 55)]),
+            (0, vec![(3, 70)]),
         ]
     );
 }
@@ -463,4 +462,138 @@ fn common_bpm_tie_picks_first_seen_bpm() {
     // First BPM (120) wins the equal-duration tie as base, so SV at 120 is 1.0 and at 180 is 120/180.
     assert!((speeds.0 - 120.0).abs() < 0.01, "{speeds:?}");
     assert!((speeds.1 - 120.0).abs() < 0.01, "{speeds:?}");
+}
+
+#[test]
+fn const_mode_keeps_scroll_speed_constant_in_every_target() {
+    let map = one("x.osu", &osu(4, &song(4, false)));
+    for target in [Game::Quaver, Game::Etterna, Game::Malody] {
+        let maps = [map.clone()];
+        let mut req = request(target, &maps);
+        req.sv_mode = SvMode::Const;
+        let text = write(&maps, &req).unwrap().files[0].text.clone();
+        let out = one(extension(target), &text);
+        let base = speed(&out, 2000.0);
+        for ms in [2000.0, 8000.0, 9500.0, 13000.0] {
+            let now = speed(&out, ms);
+            assert!(
+                (now - base).abs() < 0.02 * base,
+                "{target:?} at {ms}: {now} vs {base}"
+            );
+        }
+        if target == Game::Quaver {
+            assert!(text.contains("BPMDoesNotAffectScrollVelocity: true"));
+            assert!(text.contains("SliderVelocities: []"));
+        }
+    }
+    let qua_map = one("x.qua", &qua(4, &song(4, false)));
+    let maps = [qua_map];
+    let mut req = request(Game::Osu, &maps);
+    req.sv_mode = SvMode::Const;
+    let out = one("x.osu", &write(&maps, &req).unwrap().files[0].text);
+    let base = speed(&out, 2000.0);
+    for ms in [2000.0, 8000.0, 9500.0, 13000.0] {
+        let now = speed(&out, ms);
+        assert!((now - base).abs() < 0.02 * base, "osu at {ms}: {now} vs {base}");
+    }
+}
+
+#[test]
+fn sound_modes_filter_hitsounds_and_keysounds() {
+    let maps = [one("x.osu", SAMPLES)];
+    for mode in [
+        SoundMode::Both,
+        SoundMode::Hitsounds,
+        SoundMode::Keysounds,
+        SoundMode::None,
+    ] {
+        let mut req = request(Game::Quaver, &maps);
+        req.sound_mode = mode;
+        req.charts[0].sounds = [("own.ogg".to_string(), "own.ogg".to_string())].into();
+        let text = write(&maps, &req).unwrap().files[0].text.clone();
+        let qua = rox::formats::qua::parser::parse(text.as_bytes()).unwrap();
+        let has_hs = qua.hit_objects.iter().any(|ho| ho.hit_sound.0 != 0);
+        let has_ks = !qua.custom_audio_samples.is_empty();
+        assert_eq!(
+            has_hs,
+            matches!(mode, SoundMode::Both | SoundMode::Hitsounds),
+            "{mode:?}"
+        );
+        assert_eq!(
+            has_ks,
+            matches!(mode, SoundMode::Both | SoundMode::Keysounds),
+            "{mode:?}"
+        );
+    }
+    // osu! target drops hitsounds for Keysounds and None.
+    for mode in [
+        SoundMode::Both,
+        SoundMode::Hitsounds,
+        SoundMode::Keysounds,
+        SoundMode::None,
+    ] {
+        let mut req = request(Game::Osu, &[one("x.qua", &qua(4, &song(4, false)))]);
+        // Use a quaver map with hitsounds by converting osu -> qua first.
+        let src = convert(&one("x.osu", SAMPLES), Game::Quaver).0;
+        let maps = [src];
+        req.sound_mode = mode;
+        let out = one("x.osu", &write(&maps, &req).unwrap().files[0].text);
+        assert_eq!(
+            !out.hit_sounds.is_empty(),
+            matches!(mode, SoundMode::Both | SoundMode::Hitsounds),
+            "osu {mode:?}"
+        );
+    }
+}
+
+#[test]
+fn metadata_lead_in_preview_and_per_chart_overrides_apply() {
+    let osu_a = one("a.osu", &osu(4, &song(4, false)));
+    let osu_b = one("b.osu", &osu(7, &song(7, false)));
+    let maps = [osu_a, osu_b];
+
+    // Quaver: source, tags, genre, song preview cleared vs per-diff override, per-diff offset.
+    let mut req = request(Game::Quaver, &maps);
+    req.source = Some("My Source".into());
+    req.tags = Some("alpha beta".into());
+    req.genre = Some("Electronic".into());
+    req.preview_ms = Some(None);
+    req.offset_ms = 50;
+    req.charts[1].offset_ms = Some(-100);
+    req.charts[1].preview_ms = Some(Some(9876));
+    let written = write(&maps, &req).unwrap().files;
+    let qa = one("a.qua", &written[0].text).summary();
+    let qb = one("b.qua", &written[1].text).summary();
+    assert_eq!((qa.source.as_str(), qa.tags.as_str(), qa.genre.as_str()), ("My Source", "alpha beta", "Electronic"));
+    assert_eq!((qa.preview_ms, qb.preview_ms), (None, Some(9876)));
+    let a_first = notes(&one("a.qua", &written[0].text))[0].0;
+    let b_first = notes(&one("b.qua", &written[1].text))[0].0;
+    let orig_a = notes(&maps[0])[0].0;
+    let orig_b = notes(&maps[1])[0].0;
+    assert!((a_first - orig_a - 50.0).abs() < 1e-6);
+    assert!((b_first - orig_b + 100.0).abs() < 1e-6);
+
+    // osu!: audioLeadInMs, per-diff OD/HP, previewMs.
+    let qa_src = [one("a.qua", &written[0].text), one("b.qua", &written[1].text)];
+    let mut oreq = request(Game::Osu, &qa_src);
+    oreq.audio_lead_in_ms = 1200;
+    oreq.od = 8.0;
+    oreq.hp = 7.0;
+    oreq.preview_ms = Some(Some(5000));
+    oreq.charts[1].od = Some(6.0);
+    oreq.charts[1].hp = Some(5.5);
+    let ow = write(&qa_src, &oreq).unwrap().files;
+    let oa = one("a.osu", &ow[0].text).summary();
+    let ob = one("b.osu", &ow[1].text).summary();
+    assert_eq!((oa.audio_lead_in_ms, ob.audio_lead_in_ms), (1200, 1200));
+    assert_eq!((oa.od, oa.hp, ob.od, ob.hp), (Some(8.0), Some(7.0), Some(6.0), Some(5.5)));
+    assert_eq!((oa.preview_ms, ob.preview_ms), (Some(5000), Some(5000)));
+
+    // Etterna: subtitle, genre.
+    let mut ereq = request(Game::Etterna, &maps);
+    ereq.subtitle = Some("Remix".into());
+    ereq.genre = Some("DnB".into());
+    let ew = write(&maps, &ereq).unwrap().files;
+    let es = read("x.ssc", ew[0].text.as_bytes()).maps[0].summary();
+    assert_eq!((es.subtitle.as_str(), es.genre.as_str()), ("Remix", "DnB"));
 }

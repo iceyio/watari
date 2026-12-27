@@ -27,6 +27,11 @@ export function skinKeys(target: Game, malody: MalodyVersion = '4.3.7'): readonl
 	return target === 'malody' && malody === 'V' ? FROM_FOUR : SKIN_KEYS[target];
 }
 
+/** How scroll velocity changes are written. */
+export type SvMode = 'sv' | 'const';
+/** Which hit sounds and keysounds are kept in the output. */
+export type SoundMode = 'both' | 'hitsounds' | 'keysounds' | 'none';
+
 /** A difficulty that can be converted. */
 export interface Chart {
 	id: number;
@@ -36,11 +41,19 @@ export interface Chart {
 	titleOriginal: string;
 	artist: string;
 	artistOriginal: string;
+	subtitle: string;
+	source: string;
+	tags: string;
+	genre: string;
 	creator: string;
 	name: string;
 	audio: string;
 	background: string | null;
 	banner: string | null;
+	previewMs: number | null;
+	audioLeadInMs: number;
+	od: number | null;
+	hp: number | null;
 	sounds: string[];
 	notes: number;
 	holds: number;
@@ -164,12 +177,23 @@ export interface MapSettings {
 	/** Judgement settings of osu!, from 0 to 10. */
 	od: number;
 	hp: number;
+	/** Audio lead-in for osu!, in ms. */
+	audioLeadInMs: number;
 	/** The pack in Etterna that the songs go into. */
 	pack: string;
+	svMode: SvMode;
+	soundMode: SoundMode;
 }
 /** What counts for everything in a batch. */
 export type BatchSettings = MapSettings & Pick<SkinRequest, 'malody'>;
-export const MAP_DEFAULTS: MapSettings = { od: 8, hp: 8, pack: 'Watari' };
+export const MAP_DEFAULTS: MapSettings = {
+	od: 8,
+	hp: 8,
+	audioLeadInMs: 0,
+	pack: 'Watari',
+	svMode: 'sv',
+	soundMode: 'both'
+};
 
 /** A picture for all difficulties, null for none, `keep` for what each has. */
 export type PictureChoice = InputFile | 'keep' | null;
@@ -183,15 +207,32 @@ export const OWN_PICTURES: PictureChoices = { background: 'keep', banner: 'keep'
 /** A picture to show: a new one, or what a difficulty has. */
 export type PictureSource = InputFile | { chart: number; kind: keyof PictureChoices };
 
+/** One difficulty in a conversion request, with optional per-difficulty overrides. */
+export interface ChartChange {
+	id: number;
+	name: string;
+	creator?: string | null | undefined;
+	od?: number | null | undefined;
+	hp?: number | null | undefined;
+	offsetMs?: number | null | undefined;
+	previewMs?: number | null | undefined;
+}
+
 export interface ConvertRequest extends MapSettings, PictureChoices {
 	song: number;
 	target: Game;
-	/** The chosen difficulties and their names. */
-	charts: { id: number; name: string }[];
+	/** The chosen difficulties and their names and overrides. */
+	charts: ChartChange[];
 	title: string;
 	titleOriginal: string;
 	artist: string;
 	artistOriginal: string;
+	source?: string | undefined;
+	tags?: string | undefined;
+	genre?: string | undefined;
+	subtitle?: string | undefined;
+	/** Replaces every difficulty's own preview point when set; `null` clears it. */
+	previewMs?: number | null | undefined;
 	/** Replaces every difficulty's own creator when it is set. */
 	creator: string | null;
 	/** Positive makes the notes later. */
@@ -203,8 +244,11 @@ export interface Converted {
 	file: Blob;
 }
 
+/** Song settings that can be set at the batch level and overridden per song. */
+export type SongOverridable = Omit<MapSettings, 'pack'>;
 /** What is chosen for one song or skin, apart from what counts for all maps. */
-export type SongChanges = Omit<ConvertRequest, 'song' | 'target' | keyof MapSettings>;
+export type SongChanges = Omit<ConvertRequest, 'song' | 'target' | keyof MapSettings> &
+	Partial<SongOverridable>;
 export type SkinChanges = Omit<SkinRequest, 'skin' | 'target' | 'malody'>;
 
 /** A song or a skin to convert together with others, as it is unless it has changes. Both are numbers of `Opened`. */

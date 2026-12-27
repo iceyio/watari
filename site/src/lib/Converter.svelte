@@ -308,10 +308,10 @@
 						...entry.edit.changes()
 					})
 				: client.convert({
-						song: entry.song.id,
-						target,
+						...mapSettings(),
 						...entry.edit.changes(),
-						...mapSettings()
+						song: entry.song.id,
+						target
 					}));
 			if (mine !== run) return;
 			result = made;
@@ -366,11 +366,14 @@
 	}
 
 	function mapSettings() {
-		const { od, hp, pack } = settings;
+		const { od, hp, audioLeadInMs, pack, svMode, soundMode } = settings;
 		return {
 			od: od ?? MAP_DEFAULTS.od,
 			hp: hp ?? MAP_DEFAULTS.hp,
-			pack: pack?.trim() || MAP_DEFAULTS.pack
+			audioLeadInMs: audioLeadInMs ?? MAP_DEFAULTS.audioLeadInMs,
+			pack: pack?.trim() || MAP_DEFAULTS.pack,
+			svMode: svMode ?? MAP_DEFAULTS.svMode,
+			soundMode: soundMode ?? MAP_DEFAULTS.soundMode
 		};
 	}
 
@@ -585,14 +588,14 @@
 
 				{#if !entry}
 					<div class="sheet">
-						{#if chosenEntries.some(({ song }) => song) && (target === 'osu' || target === 'etterna')}
+						{#if chosenEntries.some(({ song }) => song)}
 							<fieldset
-								class="grid cols-fit-56 gap-4"
+								class="fl-grid grid cols-fit-56 gap-4"
 								oninput={forget}
 								disabled={status === 'converting'}
 							>
 								<legend class="col-span-full mb-0">For all maps</legend>
-								<MapOptions {target} bind:settings />
+								<MapOptions {target} bind:settings onchange={forget} />
 							</fieldset>
 						{/if}
 						{#if skinForMalody}
@@ -634,6 +637,7 @@
 								bind:settings={
 									() => (several ? undefined : settings), (next) => next && (settings = next)
 								}
+								batchSettings={several ? settings : undefined}
 								onchange={forget}
 							/>
 						{/if}

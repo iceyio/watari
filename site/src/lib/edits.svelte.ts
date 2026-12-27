@@ -2,16 +2,41 @@ import {
 	OWN_PICTURES,
 	OWN_SIZES,
 	type Chart,
+	type ChartChange,
 	type PictureChoices,
 	type SkinChanges,
 	type SkinInfo,
 	type Song,
 	type SongChanges,
+	type SoundMode,
+	type SvMode,
 	type Tuning
 } from '@watari/convert';
 
 export const sameTuning = (a: Tuning, b: Tuning): boolean =>
 	(Object.keys(a) as (keyof Tuning)[]).every((key) => a[key] === b[key]);
+
+/** Formats milliseconds as `m:ss`, or empty when unset. */
+export function formatPreviewTime(ms: number | null): string {
+	if (ms === null || !Number.isFinite(ms) || ms < 0) return '';
+	const total = Math.floor(ms / 1000);
+	return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/** Parses `m:ss` (or seconds as a number) into milliseconds, or null when empty/invalid. */
+export function parsePreviewTime(text: string): number | null {
+	const trimmed = text.trim();
+	if (!trimmed) return null;
+	const match = /^(\d+):(\d{1,2})$/.exec(trimmed);
+	if (match) {
+		const mins = Number(match[1]);
+		const secs = Number(match[2]);
+		if (secs >= 60) return null;
+		return (mins * 60 + secs) * 1000;
+	}
+	const num = Number(trimmed);
+	return Number.isFinite(num) && num >= 0 ? Math.round(num * 1000) : null;
+}
 
 /** Whether the title or the artist is there in Latin letters and in its original script. */
 export function twoScripts({ charts }: Song): boolean {
@@ -29,29 +54,78 @@ function detailsOf({ charts }: Song) {
 		titleOriginal: first?.titleOriginal ?? '',
 		artist: first?.artist ?? '',
 		artistOriginal: first?.artistOriginal ?? '',
+		subtitle: first?.subtitle ?? '',
+		source: first?.source ?? '',
+		tags: first?.tags ?? '',
+		genre: first?.genre ?? '',
 		creator: (same && first?.creator) || ''
 	};
+}
+
+export interface RowEdit {
+	chart: Chart;
+	picked: boolean;
+	name: string;
+	od: number | null;
+	hp: number | null;
+	creator: string;
+	offset: number | null;
+	preview: string;
 }
 
 /** What is chosen for a song. */
 export class SongEdit {
 	#song: Song;
-	rows = $state<{ chart: Chart; picked: boolean; name: string }[]>([]);
+	rows = $state<RowEdit[]>([]);
 	details = $state<ReturnType<typeof detailsOf>>({
 		title: '',
 		titleOriginal: '',
 		artist: '',
 		artistOriginal: '',
+		subtitle: '',
+		source: '',
+		tags: '',
+		genre: '',
 		creator: ''
 	});
 	/** Null while its field is empty. */
 	offset = $state<number | null>(0);
+	preview = $state('');
+	previewEdited = $state(false);
+	/** Per-song overrides when editing inside a batch (null / '' means inherit batch default). */
+	od = $state<number | null>(null);
+	hp = $state<number | null>(null);
+	audioLeadIn = $state<number | null>(null);
+	svMode = $state<SvMode | ''>('');
+	soundMode = $state<SoundMode | ''>('');
 	pictures = $state.raw<PictureChoices>(OWN_PICTURES);
 
 	constructor(song: Song) {
 		this.#song = song;
-		this.rows = song.charts.map((chart) => ({ chart, picked: true, name: chart.name }));
+		this.rows = song.charts.map((chart) => ({
+			chart,
+			picked: true,
+			name: chart.name,
+			od: null,
+			hp: null,
+			creator: '',
+			offset: null,
+			preview: ''
+		}));
 		this.details = detailsOf(song);
+		const [first] = song.charts;
+		const samePreview = song.charts.every((chart) => chart.previewMs === first?.previewMs);
+		this.preview = samePreview ? formatPreviewTime(first?.previewMs ?? null) : '';
+	}
+
+	setPreview(text: string) {
+		this.preview = text;
+		this.previewEdited = true;
+	}
+
+	setPreviewMs(ms: number) {
+		this.preview = formatPreviewTime(ms);
+		this.previewEdited = true;
 	}
 
 	get picked() {
@@ -61,9 +135,24 @@ export class SongEdit {
 	get changed(): boolean {
 		const own = detailsOf(this.#song);
 		return (
-			this.rows.some(({ chart, picked, name }) => !picked || name !== chart.name) ||
+			this.rows.some(
+				({ chart, picked, name, od, hp, creator, offset, preview }) =>
+					!picked ||
+					name !== chart.name ||
+					od !== null ||
+					hp !== null ||
+					creator.trim() !== '' ||
+					offset !== null ||
+					preview.trim() !== ''
+			) ||
 			Object.entries(own).some(([key, value]) => this.details[key as keyof typeof own] !== value) ||
 			!!this.offset ||
+			this.previewEdited ||
+			this.od !== null ||
+			this.hp !== null ||
+			this.audioLeadIn !== null ||
+			this.svMode !== '' ||
+			this.soundMode !== '' ||
 			Object.values(this.pictures).some((choice) => choice !== 'keep')
 		);
 	}
@@ -74,12 +163,35 @@ export class SongEdit {
 		const both = twoScripts(this.#song)
 			? {}
 			: { titleOriginal: details.title, artistOriginal: details.artist };
+		const charts: ChartChange[] = this.picked.map((row) => {
+			const parsedPreview = row.preview.trim() ? parsePreviewTime(row.preview) : null;
+			return {
+				id: row.chart.id,
+				name: row.name,
+				...(row.creator.trim() && { creator: row.creator.trim() }),
+				...(row.od !== null && { od: row.od }),
+				...(row.hp !== null && { hp: row.hp }),
+				...(row.offset !== null && { offsetMs: Math.round(row.offset) }),
+				...(parsedPreview !== null && { previewMs: parsedPreview })
+			};
+		});
+		const previewMs = this.previewEdited
+			? this.preview.trim() === ''
+				? null
+				: parsePreviewTime(this.preview)
+			: undefined;
 		return {
-			charts: this.picked.map(({ chart, name }) => ({ id: chart.id, name })),
+			charts,
 			...details,
 			...both,
 			creator: details.creator.trim() || null,
 			offsetMs: Math.round(this.offset ?? 0),
+			...(previewMs !== undefined && { previewMs }),
+			...(this.od !== null && { od: this.od }),
+			...(this.hp !== null && { hp: this.hp }),
+			...(this.audioLeadIn !== null && { audioLeadInMs: Math.round(this.audioLeadIn) }),
+			...(this.svMode !== '' && { svMode: this.svMode }),
+			...(this.soundMode !== '' && { soundMode: this.soundMode }),
 			...this.pictures
 		};
 	}

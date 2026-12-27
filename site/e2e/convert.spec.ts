@@ -317,10 +317,12 @@ test('switching difficulties resets the map preview position even when notes sta
 	const start = Number(await position.inputValue());
 	await position.fill(String(start + 5000));
 	expect(Number(await position.inputValue())).toBeGreaterThan(start);
-	await page
-		.getByRole('button', { name: /Preview/ })
-		.nth(1)
-		.click();
+	// Click the lower metadata region of the selectable card (avoiding the overlaid name input).
+	const secondCard = page.getByRole('button', { name: /Preview/ }).nth(1);
+	const box = (await secondCard.boundingBox())!;
+	await secondCard.click({
+		position: { x: Math.round(box.width / 2), y: Math.round(box.height - 8) }
+	});
 	await expect
 		.poll(async () => Math.abs(Number(await position.inputValue()) - start))
 		.toBeLessThan(1500);
@@ -658,4 +660,147 @@ test('reloading while scrolled down restores scroll before hydration', async ({ 
 	await page.unroute('**/*.js');
 	expect(await page.evaluate(() => history.scrollRestoration)).toBe('auto');
 	await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(400);
+});
+
+test('difficulty cards open override drawers, show inline OD/HP, and reset cleanly', async ({
+	page
+}) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.setViewportSize({ width: 1280, height: 800 });
+	await page.goto('/quaver-to-osu-mania-map-converter/');
+	await choose(
+		page,
+		'set.qp',
+		await zip({
+			'4.qua': sample('quaver/4K.qua'),
+			'7.qua': sample('quaver/7K.qua'),
+			'audio.mp3': 'audio'
+		})
+	);
+	// Inline muted OD and HP show for osu!mania target.
+	await expect(page.getByText(/4K, .* notes, .* BPM, OD 8, HP 8/)).toBeVisible();
+	// Whole card is selectable without a visible "Preview" button.
+	await expect(page.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
+
+	// Expand the first difficulty's override drawer.
+	const toggle = page.getByRole('button', { name: /^Options for / }).first();
+	await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	const reset = page.getByRole('button', { name: 'Reset to song defaults' });
+	await expect(reset).toBeDisabled();
+
+	const drawer = page.locator('.diff-drawer');
+	await drawer.getByRole('spinbutton', { name: 'OD' }).fill('6');
+	await drawer.getByRole('spinbutton', { name: 'HP' }).fill('5.5');
+	await drawer.getByRole('textbox', { name: 'Creator' }).fill('Guest');
+	await drawer.getByRole('spinbutton', { name: 'Offset in ms' }).fill('120');
+	await drawer.getByRole('textbox', { name: 'Preview time' }).fill('0:05');
+	await expect(page.getByText(/OD 6, HP 5\.5, Guest, \+120 ms, preview 0:05/)).toBeVisible();
+	await expect(reset).toBeEnabled();
+
+	// Fits at 320 px wide with the drawer open.
+	await page.setViewportSize({ width: 320, height: 800 });
+	await expect
+		.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+		.toBeLessThanOrEqual(320);
+
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
+	const entries = await new ZipReader(
+		new BlobReader(new Blob([readFileSync(await (await download).path())]))
+	).getEntries();
+	const osuFiles = entries.filter((entry) => !entry.directory && entry.filename.endsWith('.osu'));
+	const texts = await Promise.all(
+		osuFiles.map((entry) => !entry.directory && entry.getData(new TextWriter()))
+	);
+	const guest = texts.find((text) => text && text.includes('Creator:Guest'));
+	expect(guest).toContain('OverallDifficulty:6');
+	expect(guest).toContain('HPDrainRate:5.5');
+	expect(guest).toContain('PreviewTime: 5000');
+
+	await reset.click();
+	await expect(reset).toBeDisabled();
+	await expect(page.getByText(/OD 6/)).toHaveCount(0);
+});
+
+test('set preview, target-specific fields, and scroll/sound selects work', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(page, 'set.osz', await osz());
+
+	// Move scrubber and click Set preview.
+	const scrubber = page.getByRole('slider', { name: 'Position in the map' });
+	await scrubber.fill('5000');
+	await page.getByRole('button', { name: 'Set preview' }).click();
+	const timingGroup = page.getByRole('group', { name: 'Timing & gameplay' });
+	await expect(timingGroup.getByRole('textbox', { name: 'Preview time' })).toHaveValue('0:05');
+
+	// Quaver shows Source, Tags, Genre and Hitsounds & keysounds, not Subtitle or OD/HP/lead-in.
+	await expect(page.getByRole('textbox', { name: 'Source' })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Tags' })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Genre' })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Subtitle' })).toHaveCount(0);
+	await expect(page.getByRole('spinbutton', { name: 'Audio lead-in in ms' })).toHaveCount(0);
+
+	await page.getByRole('textbox', { name: 'Source' }).fill('Album');
+	await page.getByRole('textbox', { name: 'Tags' }).fill('one two');
+	await page.getByRole('textbox', { name: 'Genre' }).fill('Electronic');
+	await page.getByRole('combobox', { name: 'Scroll' }).click();
+	await page.getByRole('option', { name: 'Constant speed', exact: true }).click();
+	await page.getByRole('combobox', { name: 'Hitsounds & keysounds' }).click();
+	await page.getByRole('option', { name: 'Hitsounds only', exact: true }).click();
+
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	const entries = await new ZipReader(
+		new BlobReader(new Blob([readFileSync(await (await download).path())]))
+	).getEntries();
+	const qua = entries.find((entry) => !entry.directory && entry.filename.endsWith('.qua'));
+	const text = qua && !qua.directory ? await qua.getData(new TextWriter()) : '';
+	expect(text).toContain('SongPreviewTime: 5000');
+	expect(text).toContain('Source: Album');
+	expect(text).toContain('Tags: one two');
+	expect(text).toContain('Genre: Electronic');
+	expect(text).toContain('BPMDoesNotAffectScrollVelocity: true');
+
+	// Switching to Etterna shows Subtitle and Pack, hides Source, Tags and Hitsounds & keysounds.
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await expect(page.getByRole('textbox', { name: 'Subtitle' })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Pack' })).toBeVisible();
+	await expect(page.getByRole('textbox', { name: 'Source' })).toHaveCount(0);
+	await expect(page.getByRole('textbox', { name: 'Tags' })).toHaveCount(0);
+	await expect(page.getByRole('combobox', { name: 'Hitsounds & keysounds' })).toHaveCount(0);
+});
+
+test('batch settings propagate and can be overridden per song', async ({ page }) => {
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(page, 'pack.zip', await pack(2));
+
+	const allGroup = page.getByRole('group', { name: 'For all maps' });
+	await expect(allGroup).toBeVisible();
+	await allGroup.getByRole('combobox', { name: 'Scroll' }).click();
+	await page.getByRole('option', { name: 'Constant speed', exact: true }).click();
+
+	// Override song 0 back to Scroll velocity inside in-place edit.
+	await page.getByRole('button', { name: /^Edit Watari - Song 0/ }).click();
+	const timingGroup = page.getByRole('group', { name: 'Timing & gameplay' });
+	await expect(timingGroup.getByRole('combobox', { name: 'Scroll' })).toHaveText('Default');
+	await timingGroup.getByRole('combobox', { name: 'Scroll' }).click();
+	await page.getByRole('option', { name: 'Scroll velocity', exact: true }).click();
+	await page.getByRole('button', { name: 'Done' }).click();
+
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert 2 to Quaver' }).click();
+	const outer = await new ZipReader(
+		new BlobReader(new Blob([readFileSync(await (await download).path())]))
+	).getEntries();
+	const readSong = async (part: string) => {
+		const entry = outer.find((item) => !item.directory && item.filename.includes(part));
+		const blob = entry && !entry.directory ? await entry.getData(new BlobWriter()) : new Blob();
+		const inner = await new ZipReader(new BlobReader(blob)).getEntries();
+		const qua = inner.find((item) => !item.directory && item.filename.endsWith('.qua'));
+		return qua && !qua.directory ? qua.getData(new TextWriter()) : '';
+	};
+	expect(await readSong('Song 0')).not.toContain('BPMDoesNotAffectScrollVelocity: true');
+	expect(await readSong('Song 1')).toContain('BPMDoesNotAffectScrollVelocity: true');
 });

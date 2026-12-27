@@ -73,7 +73,7 @@ fn sounds(note: &OsuHitObject, points: &[&OsuTimingPoint], default: u8) -> Vec<(
             sounds.push((bit, Hitsound::with_volume(file, volume)));
         }
     }
-    if file.is_empty() {
+    if file.is_empty() && (note.hit_sound & 0b1110 == 0 || note.hit_sound & NORMAL != 0) {
         let file = format!("{}-hitnormal{suffix}.wav", name(set));
         sounds.push((NORMAL, Hitsound::with_volume(file, volume)));
     }

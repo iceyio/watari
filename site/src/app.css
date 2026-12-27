@@ -95,6 +95,8 @@
 		scrollbar-color: var(--color-edge) var(--color-page);
 		/* Room for the button to convert. */
 		scroll-padding-top: 5.5rem;
+		--fl-outer: var(--color-panel);
+		--fl-inner: var(--color-page);
 	}
 
 	body {
@@ -228,13 +230,38 @@
 			@apply bg-hover;
 		}
 
-		&[aria-pressed='true'] {
+		&[aria-pressed='true'],
+		&[aria-expanded='true'] {
 			@apply border-accent text-accent-light;
 		}
 
 		&:disabled {
 			@apply cursor-default opacity-55;
 		}
+	}
+
+	.btn-sm {
+		min-height: 2.25rem;
+		padding: 0 0.75rem;
+		font-size: 0.9rem;
+	}
+
+	.btn-icon-lg {
+		display: inline-flex;
+		min-height: 2.75rem;
+		width: 2.75rem;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		padding: 0;
+	}
+
+	.chevron-icon {
+		transition: transform 160ms ease;
+	}
+
+	[aria-expanded='true'] .chevron-icon {
+		transform: rotate(180deg);
 	}
 
 	.btn-main {
@@ -262,5 +289,116 @@
 	/* A label with its input below. */
 	.field {
 		@apply grid content-start gap-[0.35rem] font-bold;
+	}
+
+	/* Outlined (border-notched) floating labels for text, number and select fields. */
+	.fl-grid {
+		row-gap: 1.2rem;
+		padding-top: 0.2rem;
+	}
+
+	.fl-grid > legend + .fl-field,
+	.fl-grid > legend + * {
+		margin-top: 0.25rem;
+	}
+
+	.fl-field {
+		position: relative;
+		display: block;
+		min-width: 0;
+		margin-top: 0.2rem;
+	}
+
+	.fl-label {
+		position: absolute;
+		top: 0;
+		left: 0.65rem;
+		transform: translateY(-50%);
+		z-index: 2;
+		padding: 0 0.35rem;
+		font-size: 0.78rem;
+		font-weight: 700;
+		line-height: 1;
+		color: var(--color-soft);
+		background: linear-gradient(to bottom, var(--fl-outer) 50%, var(--fl-inner) 50%);
+		pointer-events: none;
+		white-space: nowrap;
+		max-width: calc(100% - 1.3rem);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		transition: color 140ms;
+	}
+
+	.fl-field > input[type='text'],
+	.fl-field > input[type='number'],
+	.fl-field .fl-control {
+		min-height: 3.1rem;
+		padding: 0.7rem 0.85rem 0.55rem;
+		background: var(--fl-inner);
+		transition:
+			border-color 140ms,
+			box-shadow 140ms;
+	}
+
+	.fl-field:hover > input:not(:disabled),
+	.fl-field:hover .fl-control:not(:disabled) {
+		border-color: var(--color-accent-light);
+	}
+
+	.fl-field:focus-within > input,
+	.fl-field:focus-within .fl-control {
+		border-color: var(--color-accent-light);
+		box-shadow: 0 0 0 1px var(--color-accent-light);
+		outline: none;
+	}
+
+	.fl-field:focus-within .fl-label {
+		color: var(--color-accent-light);
+	}
+
+	/* Selectable difficulty cards and expandable override drawers. */
+	.diff-card {
+		min-width: 0;
+		border-radius: var(--radius-control);
+		border: 1px solid var(--color-line);
+		background: color-mix(in oklab, var(--color-page) 58%, var(--color-panel));
+		padding: 0.6rem 0.75rem;
+		transition:
+			border-color 140ms,
+			background 140ms;
+	}
+
+	.diff-card:hover {
+		border-color: var(--color-edge);
+		background: color-mix(in oklab, var(--color-page) 40%, var(--color-panel));
+	}
+
+	.diff-card[aria-current='true'] {
+		border-color: var(--color-accent);
+		background: color-mix(in oklab, var(--color-accent) 9%, var(--color-page));
+	}
+
+	.diff-row {
+		position: relative;
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto;
+		align-items: start;
+		gap: 0.45rem 0.7rem;
+	}
+
+	.diff-row > input[type='checkbox'] {
+		margin-top: 0.75rem;
+	}
+
+	.diff-drawer {
+		--fl-outer: var(--color-page);
+		--fl-inner: var(--color-panel);
+		margin-top: 0.75rem;
+		padding: 0.95rem;
+		border-radius: var(--radius-control);
+		border: 1px solid var(--color-line);
+		background: var(--color-page);
+		display: grid;
+		gap: 0.85rem;
 	}
 }

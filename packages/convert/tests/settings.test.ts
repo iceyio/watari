@@ -14,7 +14,7 @@ import {
 	type SkinInfo,
 	type SkinRequest
 } from '../src/types.ts';
-import { open, png, request, sets, unzip, zip } from './helpers.ts';
+import { open, png, request, sets, unzip, zip, type Files } from './helpers.ts';
 import { NodePainter } from './raster.ts';
 import { malodySkin, osuSkin, quaverSkin } from './skins.ts';
 
@@ -108,6 +108,283 @@ describe.each(directions(games))('a map from %s to %s', (from, to) => {
 			expect(moved.first).toHaveLength(first.length);
 			for (const [i, time] of moved.first.entries())
 				expect(Math.abs(time - first[i]! - offsetMs)).toBeLessThanOrEqual(1);
+		}
+	});
+
+	test('source, tags, genre and subtitle', async () => {
+		const plain = await convert();
+		const { charts, files } = await convert({
+			source: 'Album X',
+			tags: 'alpha beta',
+			genre: 'Electronic',
+			subtitle: 'Remix'
+		});
+		if (to === 'osu') {
+			for (const chart of charts) {
+				expect(chart.source).toBe('Album X');
+				expect(chart.tags).toBe('alpha beta');
+				expect(chart.genre).toBe('');
+				expect(chart.subtitle).toBe('');
+			}
+		} else if (to === 'quaver') {
+			for (const chart of charts) {
+				expect(chart.source).toBe('Album X');
+				expect(chart.tags).toBe('alpha beta');
+				expect(chart.genre).toBe('Electronic');
+				expect(chart.subtitle).toBe('');
+			}
+		} else if (to === 'etterna') {
+			for (const chart of charts) {
+				expect(chart.genre).toBe('Electronic');
+				expect(chart.subtitle).toBe('Remix');
+				expect(chart.source).toBe('');
+				expect(chart.tags).toBe('');
+			}
+		} else {
+			expect(files).toEqual(plain.files);
+		}
+	});
+
+	test('previewMs set and cleared', async () => {
+		const set = await convert({ previewMs: 12345 });
+		for (const chart of set.charts) expect(chart.previewMs).toBe(12345);
+		const cleared = await convert({ previewMs: null });
+		for (const chart of cleared.charts) expect(chart.previewMs).toBeNull();
+	});
+
+	test('audioLeadInMs', async () => {
+		const plain = await convert();
+		const { charts, files } = await convert({ audioLeadInMs: 1500 });
+		if (to === 'osu') {
+			for (const chart of charts) expect(chart.audioLeadInMs).toBe(1500);
+			for (const text of files.values()) {
+				if (text.startsWith('osu file')) expect(text).toContain('AudioLeadIn: 1500');
+			}
+		} else {
+			expect(files).toEqual(plain.files);
+		}
+	});
+
+	test('svMode const', async () => {
+		const { files } = await convert({ svMode: 'const' });
+		if (to === 'osu') {
+			for (const text of files.values()) {
+				if (!text.startsWith('osu file')) continue;
+				const timing = text
+					.split('[TimingPoints]')[1]!
+					.split('[HitObjects]')[0]!
+					.trim()
+					.split('\n')
+					.filter(Boolean);
+				const green = timing.filter((line) => line.split(',')[6] === '0');
+				// Single-BPM sources need no compensating green lines; multi-BPM (Etterna) gets them.
+				if (from !== 'etterna') expect(green).toHaveLength(0);
+				else expect(green.length).toBeGreaterThan(0);
+			}
+		} else if (to === 'quaver') {
+			for (const text of files.values()) {
+				if (!text.includes('HitObjects:')) continue;
+				expect(text).toContain('BPMDoesNotAffectScrollVelocity: true');
+				expect(text).toContain('SliderVelocities: []');
+			}
+		} else if (to === 'etterna') {
+			for (const text of files.values()) {
+				if (!text.startsWith('#VERSION:')) continue;
+				if (from !== 'etterna') expect(text).not.toContain('#SCROLLS:');
+				else expect(text).toContain('#SCROLLS:');
+			}
+		} else {
+			for (const text of files.values()) {
+				if (!text.trim().startsWith('{')) continue;
+				const parsed = JSON.parse(text) as { effect: { scroll?: number }[] };
+				const scrolls = parsed.effect.filter((entry) => entry.scroll !== undefined);
+				if (from !== 'etterna') expect(scrolls).toHaveLength(0);
+				else expect(scrolls.length).toBeGreaterThan(0);
+			}
+		}
+	});
+
+	test('soundMode filters hitsounds and keysounds', async () => {
+		const keySound = new Uint8Array([
+			0x52, 0x49, 0x46, 0x46, 0x24, 0, 0, 0, 0x57, 0x41, 0x56, 0x45
+		]);
+		const sourceFiles: Files =
+			from === 'osu'
+				? {
+						'a.osu':
+							'osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 3\n\n[Metadata]\nTitle:S\nArtist:A\nVersion:4K\n\n[Difficulty]\nCircleSize:4\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n64,192,500,1,2,0:0:0:80:kick.wav\n192,192,1000,1,8,0:0:0:0:\n',
+						'audio.mp3': new Uint8Array([0x49, 0x44, 0x33, 4]),
+						'kick.wav': keySound
+					}
+				: from === 'quaver'
+					? {
+							'a.qua':
+								'AudioFile: audio.mp3\nMode: Keys4\nTitle: S\nArtist: A\nDifficultyName: 4K\nCustomAudioSamples:\n- Path: kick.wav\nTimingPoints:\n- StartTime: 0\n  Bpm: 120\nHitObjects:\n- StartTime: 500\n  Lane: 1\n  HitSound: Whistle\n  KeySounds:\n  - Sample: 1\n    Volume: 80\n- StartTime: 1000\n  Lane: 2\n  HitSound: Clap\n',
+							'audio.mp3': new Uint8Array([0x49, 0x44, 0x33, 4]),
+							'kick.wav': keySound
+						}
+					: from === 'malody'
+						? {
+								'0/a.mc': JSON.stringify({
+									meta: {
+										mode: 0,
+										mode_ext: { column: 4 },
+										version: '4K',
+										song: { title: 'S', artist: 'A' }
+									},
+									time: [{ beat: [0, 0, 1], bpm: 120 }],
+									note: [
+										{ beat: [1, 0, 1], column: 0, sound: 'kick.wav', vol: 80 },
+										{ beat: [0, 0, 1], type: 1, sound: 'audio.mp3', offset: 0 }
+									]
+								}),
+								'0/audio.mp3': new Uint8Array([0x49, 0x44, 0x33, 4]),
+								'0/kick.wav': keySound
+							}
+						: sets.etterna;
+
+		const [session, { songs }] = await open(sourceFiles);
+		for (const soundMode of ['both', 'hitsounds', 'keysounds', 'none'] as const) {
+			const { file } = await session.convert(request(songs[0]!, to, { soundMode }));
+			const files = await unzip(file);
+			const hasKick = [...files.keys()].some((path) => path.endsWith('kick.wav'));
+			const expectKs =
+				to !== 'etterna' &&
+				from !== 'etterna' &&
+				(soundMode === 'both' || soundMode === 'keysounds');
+			expect(hasKick, `${from}->${to} ${soundMode} kick.wav`).toBe(expectKs);
+
+			if (to === 'osu') {
+				const osuText = [...files.values()].find((t) => t.startsWith('osu file'))!;
+				const objects = osuText.split('[HitObjects]')[1]!.trim().split('\n').filter(Boolean);
+				const hsFlags = objects.map((line) => Number(line.split(',')[4]));
+				const keepHs = soundMode === 'both' || soundMode === 'hitsounds';
+				if ((from === 'osu' || from === 'quaver') && keepHs)
+					expect(hsFlags.some((flag) => flag !== 0)).toBe(true);
+				else expect(hsFlags.every((flag) => flag === 0)).toBe(true);
+			} else if (to === 'quaver') {
+				const quaText = [...files.values()].find((t) => t.includes('HitObjects:'))!;
+				const keepHs = soundMode === 'both' || soundMode === 'hitsounds';
+				if ((from === 'osu' || from === 'quaver') && keepHs)
+					expect(quaText).toMatch(/HitSound: (Whistle|Clap)/);
+				else expect(quaText).not.toMatch(/HitSound:/);
+			}
+		}
+	});
+
+	test('per-difficulty overrides', async () => {
+		const plain = await convert();
+		expect(plain.source.length).toBeGreaterThanOrEqual(2);
+		const [firstSrc, secondSrc] = [...plain.source].sort((a, b) => a.keys - b.keys);
+		const edited = await convert({
+			od: 8,
+			hp: 7,
+			creator: 'SongCreator',
+			offsetMs: 0,
+			previewMs: 4000,
+			charts: [
+				{ id: firstSrc!.id, name: 'First' },
+				{
+					id: secondSrc!.id,
+					name: 'Second',
+					creator: 'DiffCreator',
+					od: 6,
+					hp: 5.5,
+					offsetMs: 250,
+					previewMs: 9000
+				}
+			]
+		});
+		const [c0, c1] = edited.charts;
+		expect(c0!.creator).toBe('SongCreator');
+		expect(c1!.creator).toBe('DiffCreator');
+		expect(Math.abs(edited.first[0]! - plain.first[0]!)).toBeLessThanOrEqual(1);
+		expect(Math.abs(edited.first[1]! - plain.first[1]! - 250)).toBeLessThanOrEqual(1);
+		if (to === 'osu') {
+			expect(c0!.od).toBeCloseTo(8);
+			expect(c0!.hp).toBeCloseTo(7);
+			expect(c1!.od).toBeCloseTo(6);
+			expect(c1!.hp).toBeCloseTo(5.5);
+		}
+		if (to === 'etterna') {
+			expect(c0!.previewMs).toBe(4000);
+			expect(c1!.previewMs).toBe(4000);
+		} else {
+			expect(c0!.previewMs).toBe(4000);
+			expect(c1!.previewMs).toBe(9000);
+		}
+	});
+
+	test('batch defaults and per-song overrides', async () => {
+		const [session, { songs }] = await open(sets[from]);
+		const [song] = songs;
+		const base = song!.charts[0]!;
+		const settings = {
+			od: 6.5,
+			hp: 5,
+			audioLeadInMs: 800,
+			pack: 'BatchPack',
+			svMode: 'const' as const,
+			soundMode: 'none' as const
+		};
+		await session.startBatch(to, settings);
+		await session.addToBatch({ song: song!.id });
+		const { file } = await session.finishBatch();
+		const files = await unzip(file!);
+		if (to === 'osu') {
+			for (const text of files.values()) {
+				if (!text.startsWith('osu file')) continue;
+				expect(text).toContain('OverallDifficulty:6.5');
+				expect(text).toContain('HPDrainRate:5');
+				expect(text).toContain('AudioLeadIn: 800');
+			}
+		} else if (to === 'quaver') {
+			for (const text of files.values()) {
+				if (!text.includes('HitObjects:')) continue;
+				expect(text).toContain('BPMDoesNotAffectScrollVelocity: true');
+				expect(text).not.toContain('HitSound:');
+			}
+		} else if (to === 'etterna') {
+			for (const path of files.keys()) expect(path).toMatch(/^Songs\/BatchPack\//);
+		}
+
+		// Now override batch defaults on the single song.
+		await session.startBatch(to, settings);
+		await session.addToBatch({
+			song: song!.id,
+			changes: {
+				charts: song!.charts.map(({ id, name }) => ({ id, name })),
+				title: base.title,
+				titleOriginal: base.titleOriginal,
+				artist: base.artist,
+				artistOriginal: base.artistOriginal,
+				creator: null,
+				offsetMs: 0,
+				background: 'keep',
+				banner: 'keep',
+				od: 9,
+				hp: 9.5,
+				audioLeadInMs: 300,
+				svMode: 'sv',
+				soundMode: 'both'
+			}
+		});
+		const overridden = await session.finishBatch();
+		const ofiles = await unzip(overridden.file!);
+		if (to === 'osu') {
+			for (const text of ofiles.values()) {
+				if (!text.startsWith('osu file')) continue;
+				expect(text).toContain('OverallDifficulty:9');
+				expect(text).toContain('HPDrainRate:9.5');
+				expect(text).toContain('AudioLeadIn: 300');
+			}
+		} else if (to === 'quaver') {
+			for (const text of ofiles.values()) {
+				if (!text.includes('HitObjects:')) continue;
+				expect(text).not.toContain('BPMDoesNotAffectScrollVelocity: true');
+			}
+		} else if (to === 'etterna') {
+			for (const path of ofiles.keys()) expect(path).toMatch(/^Songs\/BatchPack\//);
 		}
 	});
 });

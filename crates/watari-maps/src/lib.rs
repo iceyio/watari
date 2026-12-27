@@ -9,7 +9,7 @@ mod write;
 
 pub use model::{Game, Map, Summary};
 pub use read::{ReadResult, read};
-pub use write::{Request, WriteResult, Written, write};
+pub use write::{Request, SoundMode, SvMode, WriteResult, Written, write};
 
 use wasm_bindgen::prelude::wasm_bindgen;
 

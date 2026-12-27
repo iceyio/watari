@@ -308,7 +308,12 @@ export class Session {
 			song: id,
 			target,
 			...chosen,
-			...settings
+			od: chosen.od ?? settings.od,
+			hp: chosen.hp ?? settings.hp,
+			audioLeadInMs: chosen.audioLeadInMs ?? settings.audioLeadInMs,
+			svMode: chosen.svMode ?? settings.svMode,
+			soundMode: chosen.soundMode ?? settings.soundMode,
+			pack: settings.pack
 		});
 		if (target !== 'etterna') {
 			const data = await writeArchive(files);
@@ -369,8 +374,10 @@ export class Session {
 		let firstBg: string | null = null;
 		let firstBanner: string | null = null;
 		const unsupported = new Set<string>();
+		const keepKeysounds = request.soundMode === 'both' || request.soundMode === 'keysounds';
 		const charts = [];
-		for (const { id, name } of request.charts) {
+		for (const chartReq of request.charts) {
+			const { id, name } = chartReq;
 			const chart = song.charts.find((chart) => chart.id === id);
 			if (!chart) throw new InputError(GONE);
 			if (!MAP_KEYS[request.target].includes(chart.keys)) {
@@ -379,7 +386,7 @@ export class Session {
 			}
 			const sounds: Record<string, string> = {};
 			// Etterna has no use for them.
-			if (!shared)
+			if (!shared && keepKeysounds)
 				for (const sound of chart.sounds) {
 					const file = await media.sound(sound);
 					if (file) sounds[sound] = file;
@@ -397,21 +404,57 @@ export class Session {
 			charts.push({
 				id,
 				name,
-				creator: request.creator ?? chart.creator,
+				creator: chartReq.creator?.trim() || request.creator || chart.creator,
 				audio: await media.audio(chart),
 				background: chartBg,
 				banner: chartBanner,
-				sounds
+				sounds,
+				...(chartReq.od !== undefined && chartReq.od !== null && { od: chartReq.od }),
+				...(chartReq.hp !== undefined && chartReq.hp !== null && { hp: chartReq.hp }),
+				...(chartReq.offsetMs !== undefined &&
+					chartReq.offsetMs !== null && { offsetMs: chartReq.offsetMs }),
+				...(chartReq.previewMs !== undefined && { previewMs: chartReq.previewMs })
 			});
 		}
 		if (charts.length === 0 && request.charts.length > 0)
 			throw new InputError(`No difficulty is left. ${[...unsupported].join(' ')}`);
-		const { title, titleOriginal, artist, artistOriginal, offsetMs, od, hp } = request;
+		const {
+			title,
+			titleOriginal,
+			artist,
+			artistOriginal,
+			source,
+			tags,
+			genre,
+			subtitle,
+			previewMs,
+			audioLeadInMs,
+			svMode,
+			soundMode,
+			offsetMs,
+			od,
+			hp
+		} = request;
 		const result: { files: Written[]; error?: string } = JSON.parse(
 			this.#converter.write(
 				JSON.stringify({
-					...{ target, charts, title, titleOriginal, artist, artistOriginal },
-					...{ offsetMs, od, hp }
+					target,
+					charts,
+					title,
+					titleOriginal,
+					artist,
+					artistOriginal,
+					...(source !== undefined && { source }),
+					...(tags !== undefined && { tags }),
+					...(genre !== undefined && { genre }),
+					...(subtitle !== undefined && { subtitle }),
+					...(previewMs !== undefined && { previewMs }),
+					audioLeadInMs,
+					svMode,
+					soundMode,
+					offsetMs,
+					od,
+					hp
 				})
 			)
 		);

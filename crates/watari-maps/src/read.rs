@@ -149,13 +149,10 @@ fn read_osu(data: &[u8]) -> Result<Map, String> {
         .hit_objects
         .iter()
         .filter(|ho| ho.hit_sound & 0b1110 != 0)
-        // osu! plays the normal one under the others, whether the map says so or not.
+        // Native osu!mania beatmaps do not layer the normal hit sound under whistle, finish or clap.
         .map(|ho| {
             let time = i64::from(ho.time) * 1000 + shift;
-            (
-                (time, ho.column(chart.key_count)),
-                ho.hit_sound & 0b1111 | 1,
-            )
+            ((time, ho.column(chart.key_count)), ho.hit_sound & 0b1111)
         })
         .collect();
     let original = |unicode: &Option<String>, plain: &str| {
@@ -169,8 +166,12 @@ fn read_osu(data: &[u8]) -> Result<Map, String> {
         game: Game::Osu,
         title_original: original(&map.metadata.title_unicode, &map.metadata.title),
         artist_original: original(&map.metadata.artist_unicode, &map.metadata.artist),
+        subtitle: String::new(),
         banner: None,
         preview_us: (preview >= 0).then(|| i64::from(preview) * 1000 + shift),
+        audio_lead_in_ms: map.general.audio_lead_in.max(0),
+        od: Some(map.difficulty.overall_difficulty),
+        hp: Some(map.difficulty.hp_drain_rate),
         hit_sounds,
         samples: samples::of(&map, shift, chart.key_count),
         chart,
@@ -196,8 +197,12 @@ fn read_qua(data: &[u8]) -> Result<Map, String> {
         game: Game::Quaver,
         title_original: same(&map.title),
         artist_original: same(&map.artist),
+        subtitle: String::new(),
         banner: map.banner_file.as_deref().and_then(some),
         preview_us: (map.preview_time > 0).then(|| i64::from(map.preview_time) * 1000),
+        audio_lead_in_ms: 0,
+        od: None,
+        hp: None,
         hit_sounds,
         samples: BTreeMap::new(),
         chart,
@@ -246,8 +251,12 @@ fn sm_map(file: &SmFile, source: &SmChart) -> Map {
         game: Game::Etterna,
         title_original: subtitled(&meta.title),
         artist_original: meta.artist.clone(),
+        subtitle: meta.subtitle.clone(),
         banner: some(&meta.banner),
         preview_us: (preview > 0).then_some(preview),
+        audio_lead_in_ms: 0,
+        od: None,
+        hp: None,
         hit_sounds: BTreeMap::new(),
         samples: BTreeMap::new(),
         chart,

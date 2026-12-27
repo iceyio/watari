@@ -6,9 +6,10 @@
 	interface Props {
 		chart: Chart;
 		notes: Int32Array;
+		onSetPreview?: ((ms: number) => void) | undefined;
 	}
 
-	let { chart, notes }: Props = $props();
+	let { chart, notes, onSetPreview }: Props = $props();
 
 	/** The most a column takes. Wider ones do not look like a playfield any more. */
 	const LANE = 84;
@@ -131,12 +132,11 @@
 		</div>
 		<PlayButton {playing} onclick={toggle} />
 	</div>
-	<!-- It lies over the picture while the pointer or the keyboard is there. -->
 	<div
-		class="absolute inset-x-2 bottom-2 flex items-center gap-3 rounded-control bg-page/92 px-3 py-1 group-hover/player:opacity-100 can-hover:opacity-0 can-hover:transition-opacity can-hover:group-has-focus-visible/player:opacity-100 no-hover:static no-hover:mt-2 no-hover:bg-transparent no-hover:p-0"
+		class="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-control bg-page py-1.5 pr-2 pl-3"
 	>
 		<input
-			class="min-w-0 flex-1"
+			class="min-w-0 flex-[1_1_8rem]"
 			type="range"
 			min={start}
 			max={end}
@@ -146,6 +146,17 @@
 			aria-label="Position in the map"
 			aria-valuetext={clock(position - start)}
 		/>
-		<span class="tabular-nums">{clock(position - start)} / {clock(chart.lengthMs)}</span>
+		<span class="font-bold whitespace-nowrap tabular-nums">
+			{clock(position - start)} / {clock(chart.lengthMs)}
+		</span>
+		{#if onSetPreview}
+			<button
+				type="button"
+				class="btn btn-sm"
+				onclick={() => onSetPreview(Math.floor(Math.max(0, position) / 1000) * 1000)}
+			>
+				Set preview
+			</button>
+		{/if}
 	</div>
 </div>

@@ -305,10 +305,16 @@
 						</fieldset>
 					{/if}
 				{/if}
-				<fieldset class="grid cols-fit-48 gap-4" oninput={onchange}>
+				<fieldset class="fl-grid grid cols-fit-48 gap-4" oninput={onchange}>
 					<legend class={['col-span-full mb-0', !tunable && 'md:leading-11']}>Details</legend>
-					<label class="field">Name<input type="text" bind:value={edit.name} required /></label>
-					<label class="field">Author<input type="text" bind:value={edit.author} /></label>
+					<label class="fl-field">
+						<span class="fl-label">Name</span>
+						<input type="text" bind:value={edit.name} required />
+					</label>
+					<label class="fl-field">
+						<span class="fl-label">Author</span>
+						<input type="text" bind:value={edit.author} />
+					</label>
 					{#if skin.byRhythm && oneColour}
 						<Select label="Note colour" options={COLOURS} bind:value={edit.rhythm} {onchange} />
 					{/if}
