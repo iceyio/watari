@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::malody::{Details, extend_first_bpm as extend_malody_bpm, write_mc};
 use crate::model::{Game, Map};
-use crate::read::some;
+use crate::read::{one_per_place, some};
 
 /// How scroll velocity changes are written.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -214,11 +214,10 @@ fn job<'a>(map: &'a Map, chart: &'a ChartRequest, name: String, request: &Reques
         *time_us = time_us.saturating_add(offset_us);
     }
     // The others have whole milliseconds or hardly more. Etterna has rows, and moves a note to the next.
-    let mut seen = BTreeSet::new();
     if request.target != Game::Etterna {
-        rox.notes.retain(|note| {
+        one_per_place(&mut rox.notes, |note| {
             let ms = note.time_us.saturating_add(500).div_euclid(1000);
-            seen.insert((ms, note.column, note.is_mine()))
+            (ms, note.column, note.is_mine())
         });
     }
     if request.target == Game::Etterna {

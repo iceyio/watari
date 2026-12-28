@@ -14,11 +14,11 @@ pub fn parse_hit_object_bytes(line: &[u8]) -> Option<OsuHitObject> {
         if let Some(end) = iter.next() {
             let field = &line[start..end];
             start = end + 1;
-            Some(field)
+            Some(field.trim_ascii())
         } else if start <= line.len() {
             let field = &line[start..];
             start = line.len() + 1;
-            Some(field)
+            Some(field.trim_ascii())
         } else {
             None
         }
@@ -53,7 +53,7 @@ fn parse_hold_end_time(object_type: u8, line: &[u8], start: usize) -> Option<i32
     let end_pos = memchr::memchr(b',', rest).unwrap_or(rest.len());
     let field = &rest[..end_pos];
     let colon_pos = memchr::memchr(b':', field).unwrap_or(field.len());
-    atoi::atoi(&field[..colon_pos])
+    atoi::atoi(field[..colon_pos].trim_ascii())
 }
 
 fn extract_extras(line: &[u8], extras_start: usize) -> compact_str::CompactString {

@@ -86,7 +86,8 @@ impl OsuTimingPoint {
             #[allow(clippy::cast_possible_truncation)]
             // ms/beats→f32: safe for any realistic SV value
             let sv = (-100.0 / self.beat_length) as f32;
-            sv
+            // osu! allows 0.01 to 10.
+            sv.clamp(0.01, 10.0)
         }
     }
 }

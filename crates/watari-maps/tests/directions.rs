@@ -761,3 +761,66 @@ fn summary_omits_removed_hold_and_roll_fields() {
     assert!(object.contains_key("notes"));
     assert!(object.contains_key("mines"));
 }
+
+/// A 4K map of osu! with these lines.
+fn osu_lines(points: &str, objects: &str) -> String {
+    format!(
+        "osu file format v14\n\n[General]\nMode: 3\n\n[Difficulty]\nCircleSize:4\n\n[TimingPoints]\n{points}\n\n[HitObjects]\n{objects}\n"
+    )
+}
+
+#[test]
+fn scroll_velocities_of_osu_stay_within_its_limits() {
+    let text = osu_lines(
+        "0,500,4,1,0,100,1,0\n2000,-1,4,1,0,100,0,0\n3000,-20000,4,1,0,100,0,0",
+        "64,192,1000,1,0,0:0:0:0:",
+    );
+    let (quaver, _) = convert(&one("x.osu", &text), Game::Quaver);
+    for (ms, shown) in [(1000.0, 120.0), (2500.0, 1200.0), (3500.0, 1.2)] {
+        let now = speed(&quaver, ms);
+        assert!((now - shown).abs() < 0.01, "at {ms}: {now}");
+    }
+}
+
+#[test]
+fn a_hold_goes_before_a_tap_at_the_same_place() {
+    let [tap, hold] = [
+        "64,192,1000,1,0,0:0:0:0:",
+        "64,192,1000,128,0,2000:0:0:0:0:",
+    ];
+    for objects in [format!("{tap}\n{hold}"), format!("{hold}\n{tap}")] {
+        let map = one("x.osu", &osu_lines("0,500,4,1,0,100,1,0", &objects));
+        assert_eq!(notes(&map), [(1000.0, 2000.0, 0, 'h')], "{objects}");
+    }
+}
+
+#[test]
+fn a_hold_goes_before_a_tap_that_falls_onto_it() {
+    // The tap is a row earlier, at a BPM so high that both get the same millisecond.
+    let text = "#TITLE:a;#BPMS:0=150,4=9999999,6=150;#NOTES:dance-single:::1::\n0000\n,\n1000\n2000\n0000\n0000\n0000\n3000\n0000\n0000;";
+    let map = one("x.sm", text);
+    assert_eq!(map.chart.notes.len(), 2);
+    for target in [Game::Osu, Game::Quaver, Game::Malody] {
+        let kinds: Vec<_> = notes(&convert(&map, target).0)
+            .iter()
+            .map(|note| note.3)
+            .collect();
+        assert_eq!(kinds, ['h'], "{target:?}");
+    }
+}
+
+#[test]
+fn an_osu_map_may_have_spaces_after_its_commas() {
+    let text = osu_lines(
+        "0, 500, 4, 1, 0, 100, 1, 0\n2000, -50, 4, 1, 0, 100, 0, 0",
+        " 64, 192, 1000, 1, 2, 0:0:0:0:\n192, 192, 1500, 128, 0, 2500:0:0:0:0:",
+    );
+    let map = one("x.osu", &text);
+    assert_eq!(
+        notes(&map),
+        [(1000.0, 1000.0, 0, 'n'), (1500.0, 2500.0, 1, 'h')]
+    );
+    assert_eq!(map.hit_sounds.len(), 1);
+    assert!((speed(&map, 1000.0) - 120.0).abs() < 0.01);
+    assert!((speed(&map, 2500.0) - 240.0).abs() < 0.01);
+}

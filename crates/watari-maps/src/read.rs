@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rox::formats::sm::types::{SmChart, SmFile};
 use rox::formats::{osu, qua, sm};
-use rox::model::{NoteType, RoxChart, TimingPoint};
+use rox::model::{Note, NoteType, RoxChart, TimingPoint};
 use serde::Serialize;
 
 use crate::malody::read_mc;
@@ -70,12 +70,9 @@ pub fn read(name: &str, data: &[u8]) -> ReadResult {
 /// Repairs what would make a chart invalid in some game.
 fn clean(map: &mut Map) {
     let keys = map.chart.key_count;
-    let mut seen = BTreeSet::new();
     map.chart.notes.sort_by_key(|note| note.time_us);
     map.chart.notes.retain(|note| note.column < keys);
-    map.chart
-        .notes
-        .retain(|note| seen.insert((note.time_us, note.column)));
+    one_per_place(&mut map.chart.notes, |note| (note.time_us, note.column));
     for note in &mut map.chart.notes {
         if let NoteType::Hold { duration_us } | NoteType::Burst { duration_us } = note.note_type
             && duration_us <= 0
@@ -101,6 +98,21 @@ fn clean(map: &mut Map) {
             .insert(0, TimingPoint::bpm(start, 60.0));
         map.chart.timing_points.sort_by_key(TimingPoint::time_us);
     }
+}
+
+/// Leaves one note at each place: the first hold there, or else the first note.
+pub(crate) fn one_per_place<P: Ord>(notes: &mut Vec<Note>, place: impl Fn(&Note) -> P) {
+    let is_hold = |note: &Note| note.duration_us() > 0;
+    let held: BTreeSet<P> = notes
+        .iter()
+        .filter(|note| is_hold(note))
+        .map(&place)
+        .collect();
+    let mut seen = BTreeSet::new();
+    notes.retain(|note| {
+        let here = place(note);
+        (is_hold(note) || !held.contains(&here)) && seen.insert(here)
+    });
 }
 
 pub(crate) fn some(text: &str) -> Option<String> {
