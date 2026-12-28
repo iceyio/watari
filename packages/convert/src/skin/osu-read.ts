@@ -149,7 +149,7 @@ export function soundsOf(sets: Map<SoundSet, Sounds>, first?: SoundSet): Sounds 
 	return new Map(order.reverse().flatMap((sounds) => [...sounds]));
 }
 
-/** osu! shows a body that is not stretched over the hold this high, whatever the file has. */
+/** osu!lazer shows a body that is not stretched over the hold this high. Higher ones it has shrunk before. */
 const LONG_BODY = 32_800;
 
 /** Height on the screen of a picture osu! draws at its own size. */

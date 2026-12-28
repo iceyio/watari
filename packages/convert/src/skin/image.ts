@@ -100,16 +100,17 @@ export interface Painter {
 	bitmap(width: number, height: number, layers: Layer[]): Promise<ImageBitmap>;
 	/** The mean colour. */
 	average(art: Art): Promise<Colour>;
-	/** How many rows at the top are transparent, 0 if nothing is found in the first ones. */
-	emptyTop(art: Art): Promise<number>;
+	/** The colours of all pixels, as a canvas gives them. */
+	pixels(art: Art): Promise<Uint8ClampedArray>;
 }
 
-/** The part of a picture that `emptyTop` looks at. */
+/** The first rows of a picture that may be too high to look at as a whole. */
 export function topOf(art: Art): Art {
 	const { x = 0, y = 0 } = art.crop ?? {};
 	return { ...art, height: Math.min(TEXTURE, art.height), crop: { x, y } };
 }
 
+/** How many rows at the top are transparent, 0 if nothing is found. */
 export function emptyRows(data: Uint8ClampedArray, width: number): number {
 	const seen = data.findIndex((value, i) => i % 4 === 3 && value > 0);
 	return Math.max(0, Math.floor(seen / 4 / width));
@@ -193,12 +194,10 @@ export class CanvasPainter implements Painter {
 		return mean(data);
 	}
 
-	async emptyTop(whole: Art): Promise<number> {
-		const art = topOf(whole);
+	async pixels(art: Art): Promise<Uint8ClampedArray> {
 		const { width, height } = art;
 		const canvas = await this.#draw(width, height, [{ art, x: 0, y: 0, width, height }]);
-		const { data } = (canvas.getContext('2d') as Context).getImageData(0, 0, width, height);
-		return emptyRows(data, width);
+		return (canvas.getContext('2d') as Context).getImageData(0, 0, width, height).data;
 	}
 
 	/** Browsers that hide the canvas from trackers give back noise, which would end up in the skin. */

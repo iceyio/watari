@@ -234,6 +234,7 @@ export class SkinEdit {
 	name = $state('');
 	author = $state('');
 	rhythm = $state(0);
+	percy = $state<NonNullable<SkinChanges['percy']>>('lazer');
 	sizes = $state({ ...OWN_SIZES });
 	/** Empty for those that the skin has first. */
 	hitSounds = $state<NonNullable<SkinChanges['hitSounds']> | ''>('');
@@ -265,6 +266,7 @@ export class SkinEdit {
 			this.name !== this.#skin.name ||
 			this.author !== this.#skin.author ||
 			this.rhythm !== 0 ||
+			this.percy !== 'lazer' ||
 			this.sizes.judgement !== OWN_SIZES.judgement ||
 			this.sizes.combo !== OWN_SIZES.combo ||
 			(this.hitSounds === 'custom'
@@ -289,6 +291,7 @@ export class SkinEdit {
 			name: this.name,
 			author: this.author,
 			rhythm: this.rhythm,
+			percy: this.percy,
 			sizes: $state.snapshot(this.sizes),
 			...(this.hitSounds && { hitSounds: this.hitSounds }),
 			...(Object.keys(custom).length > 0 && { customHitSounds: custom }),

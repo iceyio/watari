@@ -23,9 +23,11 @@ import {
 	type SkinRequest
 } from '../src/types.ts';
 import { sets, zip, type Files } from './helpers.ts';
+import type { Colour } from '../src/skin/model.ts';
 import { decode, NodePainter, pixel, png, type Pixels } from './raster.ts';
 import {
 	BLUE,
+	CLEAR,
 	GREEN,
 	GREY,
 	osuIni,
@@ -293,7 +295,7 @@ describe('osu!mania to Quaver', () => {
 			paint: async () => blank,
 			bitmap: async () => ({ close() {} }) as ImageBitmap,
 			average: async () => RED,
-			emptyTop: async () => 0
+			pixels: async () => new Uint8ClampedArray()
 		};
 		const session = new Session(new Converter(), painter);
 		const opened = await session.open([
@@ -800,6 +802,163 @@ describe('sounds', () => {
 	});
 });
 
+/** 100 of nothing, then a red end of 5. osu!lazer shows it 32,800 high, so 8.2 for each row. */
+const capped = png(16, 4000, (_, y) => (y < 100 ? CLEAR : y < 105 ? RED : GREEN));
+
+describe('an end that is drawn on a long hold body of osu!', () => {
+	const files = { ...osuSkin, 'mania-note2L.png': capped, 'mania-note2T.png': png(80, 40, CLEAR) };
+
+	it('becomes the picture of the end in Quaver, above the body', async () => {
+		const { out } = await convert(files, 'quaver');
+		const end = picture(out, '4k/HitObjects/note-holdend-2.png');
+		// The body ends in the middle of the picture. Notes are 80 wide.
+		expect((end.height / end.width) * 80).toBeCloseTo(10);
+		const middle = end.height / 2;
+		expect(pixel(end, 8, 1)).toEqual(RED);
+		expect(pixel(end, 8, middle - 1)).toEqual(RED);
+		expect(pixel(end, 8, end.height - 1)[3]).toBe(0);
+		expect(pixel(picture(out, '4k/HitObjects/note-holdbody-2.png'), 8, 8)).toEqual(GREEN);
+	});
+
+	it('goes a little over a solid body, since a gap between them would be a dark line', async () => {
+		const below = async (body: Colour) => {
+			const drawn = png(16, 4000, (_, y) => (y < 100 ? CLEAR : y < 105 ? RED : body));
+			const { out } = await convert({ ...files, 'mania-note2L.png': drawn }, 'quaver');
+			const end = picture(out, '4k/HitObjects/note-holdend-2.png');
+			return pixel(end, 8, end.height / 2);
+		};
+		expect(await below(GREEN)).toEqual(GREEN);
+		// On one that can be seen through, it would be a light line.
+		expect((await below([0, 255, 0, 128]))[3]).toBe(0);
+	});
+
+	it('grows with the column, as the preview shows', async () => {
+		const [, opened] = await open(files);
+		const [four] = only(opened).layouts;
+		const tuning = { ...four!.tuning, columnWidth: four!.tuning.columnWidth * 1.25 };
+		const { out: wide } = await convert(files, 'quaver', { layouts: [{ keys: 4, tuning }] });
+		const end = picture(wide, '4k/HitObjects/note-holdend-2.png');
+		expect((end.height / end.width) * 80).toBeCloseTo(10);
+	});
+
+	it('leaves an end alone that has a picture', async () => {
+		const own = png(80, 40, BLUE);
+		const { out } = await convert({ ...files, 'mania-note2T.png': own }, 'quaver');
+		const end = picture(out, '4k/HitObjects/note-holdend-2.png');
+		expect([end.width, end.height]).toEqual([80, 40]);
+		expect(pixel(end, 40, 20)).toEqual(BLUE);
+	});
+
+	it('is not lost behind an end in the colour of the lane', async () => {
+		// As in osu!, the end only hides what is above the short hold.
+		const lane = png(80, 40, [10, 20, 30, 255]);
+		const { out } = await convert({ ...files, 'mania-note2T.png': lane }, 'quaver');
+		const end = picture(out, '4k/HitObjects/note-holdend-2.png');
+		expect(pixel(end, 8, 1)).toEqual(RED);
+		expect(pixel(end, 8, end.height - 1)[3]).toBe(0);
+	});
+
+	it('stays hidden if the end in the colour of the lane covers it', async () => {
+		const lane = png(80, 200, [10, 20, 30, 255]);
+		const near = png(16, 4000, (_, y) => (y < 5 ? RED : GREEN));
+		const { out } = await convert(
+			{ ...files, 'mania-note2L.png': near, 'mania-note2T.png': lane },
+			'quaver'
+		);
+		const end = picture(out, '4k/HitObjects/note-holdend-2.png');
+		expect([end.width, end.height]).toEqual([80, 200]);
+	});
+
+	it('stays empty if the body starts as it goes on', async () => {
+		const flat = png(16, 4000, (_, y) => (y < 100 ? CLEAR : GREEN));
+		const { out } = await convert({ ...files, 'mania-note2L.png': flat }, 'quaver');
+		const end = picture(out, '4k/HitObjects/note-holdend-2.png');
+		expect(end.data.every((value) => value === 0)).toBe(true);
+	});
+});
+
+describe('the preview of short holds', () => {
+	const looks = async (files: Files, holds?: 'lazer' | 'stable' | 'tail' | 'full') => {
+		const [session, opened] = await open({ ...osuSkin, ...files });
+		return session.look(only(opened).id, 4, 0, holds);
+	};
+	const empty = png(80, 40, CLEAR);
+
+	it('shows a body that is higher than osu!lazer shows any as high as the others', async () => {
+		const body = (height: number, rows: number) =>
+			looks({
+				'mania-note2L.png': png(4, height, (_, y) => (y < rows ? CLEAR : GREEN)),
+				'mania-note2T.png': empty
+			});
+		const [usual, high] = [await body(4000, 10), await body(40_000, 100)];
+		expect(usual.columns[1]!.drop).toBeGreaterThan(0);
+		expect(high.columns[1]!.drop).toBeCloseTo(usual.columns[1]!.drop!);
+	});
+
+	it('has the end on the body, and how much sooner the body stops', async () => {
+		const look = await looks({ 'mania-note2L.png': capped, 'mania-note2T.png': empty });
+		expect(look.percy).toBe(true);
+		expect(look.columns[1]!.cap!.height).toBeCloseTo(41);
+		expect(look.columns[1]!.drop).toBeCloseTo(861);
+		expect([look.columns[0]!.cap, look.columns[0]!.drop]).toEqual([null, 0]);
+	});
+
+	it.each(['tail', 'full'] as const)('has it as the picture of the end for %s', async (holds) => {
+		const look = await looks({ 'mania-note2L.png': capped, 'mania-note2T.png': empty }, holds);
+		expect(look.percy).toBe(true);
+		expect(look.columns[1]!.cap).toBeNull();
+		expect(look.columns[1]!.drop).toBe(0);
+		// The end is as high as it was drawn, 5, below where the middle of its own picture was.
+		expect(look.columns[1]!.tail!.height).toBeCloseTo(holds === 'full' ? 30 : 10);
+	});
+
+	it('has every row of a body as one unit in osu!stable, from half a note above the beat', async () => {
+		const files = { 'mania-note2L.png': capped, 'mania-note2T.png': empty };
+		const [, column] = (await looks(files, 'stable')).columns;
+		expect(column!.cap!.height).toBeCloseTo(5);
+		// Down from the middle of an end of 40, where osu!lazer starts, on a note of 20.
+		expect(column!.drop).toBeCloseTo(20 - 10 + 100 + 5);
+		// There a high end in the colour of the lane does not reach the drawn one.
+		const lane = png(80, 400, [10, 20, 30, 255]);
+		const [, other] = (await looks({ ...files, 'mania-note2T.png': lane }, 'stable')).columns;
+		expect(other!.drop).toBeCloseTo(200 - 10 + 100 + 5);
+	});
+
+	it('finds an end that osu!lazer stretches beyond the width of the column', async () => {
+		const round = png(16, 4000, (_, y) => (y < 100 ? CLEAR : y < 140 ? RED : GREEN));
+		const files = { 'mania-note2L.png': round, 'mania-note2T.png': empty };
+		expect((await looks(files)).columns[1]!.cap!.height).toBeCloseTo(40 * 8.2);
+		expect((await looks(files, 'tail')).columns[1]!.tail!.height).toBeCloseTo(80);
+	});
+
+	it('has the same full length whatever the height of an end in the colour of the lane', async () => {
+		const height = async (tall: number, body: string) => {
+			const lane = png(80, tall, [10, 20, 30, 255]);
+			const files = { 'mania-note2L.png': body === 'capped' ? capped : png(16, 4000, GREEN) };
+			const look = await looks({ ...files, 'mania-note2T.png': lane }, 'full');
+			return look.columns[1]!.tail!.height;
+		};
+		expect(await height(400, 'capped')).toBeCloseTo(10);
+		expect(await height(400, 'plain')).toBeLessThan(2);
+	});
+
+	it('says that other skins have none', async () => {
+		const plain = png(16, 4000, GREEN);
+		expect((await looks({})).percy).toBe(false);
+		expect((await looks({ 'mania-note2L.png': plain })).percy).toBe(false);
+		// What is drawn below an end of its own does not count.
+		const under = png(16, 4000, (_, y) => (y < 5 ? RED : GREEN));
+		expect((await looks({ 'mania-note2L.png': under })).percy).toBe(false);
+	});
+
+	it('knows an end in the colour of the lane', async () => {
+		const lane = png(80, 40, [10, 20, 30, 255]);
+		const plain = png(16, 4000, GREEN);
+		const files = { 'mania-note2L.png': plain, 'mania-note2T.png': lane };
+		expect((await looks(files)).percy).toBe(true);
+	});
+});
+
 describe('missing and damaged files', () => {
 	it('draws plain pictures instead of copying those of the game', async () => {
 		for (const [files, target] of [
@@ -1047,7 +1206,7 @@ describe('audit regressions', () => {
 				throw new Error('unused');
 			},
 			average: async () => [0, 0, 0, 0] as [number, number, number, number],
-			emptyTop: async () => 0
+			pixels: async () => new Uint8ClampedArray()
 		};
 		const output = new Output(painter);
 		const art = drawn('box', 'fill', [255, 0, 0, 255], 100, 100);
@@ -1119,7 +1278,7 @@ describe('audit regressions', () => {
 				throw new Error('unused');
 			},
 			average: async () => [0, 0, 0, 0] as [number, number, number, number],
-			emptyTop: async () => 0
+			pixels: async () => new Uint8ClampedArray()
 		};
 		const output = new Output(painter);
 		await output.paint('nan.png', NaN, Infinity, [

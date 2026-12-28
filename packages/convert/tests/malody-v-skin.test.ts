@@ -1060,6 +1060,23 @@ describe('writing', () => {
 		};
 	};
 
+	test('an end that is drawn on a long body of osu! is above the middle, where bodies end', async () => {
+		const files = {
+			...osuSkin,
+			'mania-note2L.png': png(16, 4000, (_, y) => (y < 100 ? CLEAR : y < 116 ? RED : GREEN)),
+			'mania-note2T.png': png(80, 40, CLEAR),
+			// Higher than the end, which has to fit the box of all notes.
+			'mania-note1.png': png(80, 80, GREY)
+		};
+		const { file, fileName } = await convert(files, 'a.osk', only(4));
+		const { sources } = await listArchive(fileName, file);
+		const end = sources.find(({ path }) => /end-2\.png$/.test(path))!;
+		const picture = decode(new Uint8Array(await (await end.read()).arrayBuffer()));
+		const at = (y: number) => pixel(picture, picture.width / 2, Math.floor(picture.height * y));
+		expect([at(0.35), at(0.47)]).toEqual([[...RED], [...RED]]);
+		expect([at(0.25)[3], at(0.53)[3]]).toEqual([0, 0]);
+	});
+
 	test('osu! there and back keeps every place and size', async () => {
 		const files = {
 			...osuSkin,

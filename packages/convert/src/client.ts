@@ -1,3 +1,4 @@
+import type { Holds } from './skin/holds.ts';
 import {
 	Cancelled,
 	InputError,
@@ -22,7 +23,7 @@ export type Request =
 	| { method: 'picture'; source: PictureSource; large: boolean }
 	| { method: 'audio'; source: AudioSource }
 	| { method: 'convert'; request: ConvertRequest }
-	| { method: 'look'; skin: number; keys: number; rhythm: number }
+	| { method: 'look'; skin: number; keys: number; rhythm: number; holds: Holds }
 	| { method: 'convertSkin'; request: SkinRequest }
 	| { method: 'room' }
 	| { method: 'startBatch'; target: Game; settings: BatchSettings }
@@ -69,8 +70,8 @@ export class Client {
 	}
 
 	/** What a key count of a skin looks like. `rhythm` picks one of RHYTHMS. */
-	look(skin: number, keys: number, rhythm: number): Promise<Look> {
-		return this.#ask({ method: 'look', skin, keys, rhythm }) as Promise<Look>;
+	look(skin: number, keys: number, rhythm: number, holds: Holds): Promise<Look> {
+		return this.#ask({ method: 'look', skin, keys, rhythm, holds }) as Promise<Look>;
 	}
 
 	convertSkin(request: SkinRequest): Promise<Converted> {

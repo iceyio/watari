@@ -194,7 +194,7 @@ describe('skins for Malody V', () => {
 		paint: async () => blank,
 		bitmap: async () => ({ close() {} }) as ImageBitmap,
 		average: async (): Promise<[number, number, number, number]> => [0, 0, 0, 255],
-		emptyTop: async () => 0
+		pixels: async () => new Uint8ClampedArray()
 	};
 	const tried = async (asm: Uint8Array<ArrayBuffer>) => {
 		const one = new Session(new Converter(), painter);

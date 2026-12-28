@@ -1,7 +1,7 @@
 /** Pictures for the tests without a browser: plain PNG files and a painter that takes the nearest pixel. */
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
 import { InputError } from '../src/types.ts';
-import { emptyRows, mean, topOf, type Layer, type Painter } from '../src/skin/image.ts';
+import { mean, type Layer, type Painter } from '../src/skin/image.ts';
 import type { Art, Colour } from '../src/skin/model.ts';
 
 export interface Pixels {
@@ -126,12 +126,8 @@ export class NodePainter implements Painter {
 		return mean((await this.#draw(width, height, [{ art, x: 0, y: 0, width, height }])).data);
 	}
 
-	async emptyTop(whole: Art): Promise<number> {
-		const art = topOf(whole);
+	async pixels(art: Art): Promise<Uint8ClampedArray> {
 		const { width, height } = art;
-		return emptyRows(
-			(await this.#draw(width, height, [{ art, x: 0, y: 0, width, height }])).data,
-			width
-		);
+		return (await this.#draw(width, height, [{ art, x: 0, y: 0, width, height }])).data;
 	}
 }

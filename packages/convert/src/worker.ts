@@ -41,7 +41,7 @@ async function handle(request: Request, progress: Progress): Promise<unknown> {
 		case 'convert':
 			return session.convert(request.request);
 		case 'look':
-			return session.look(request.skin, request.keys, request.rhythm);
+			return session.look(request.skin, request.keys, request.rhythm, request.holds);
 		case 'convertSkin':
 			return session.convertSkin(request.request);
 		case 'room':

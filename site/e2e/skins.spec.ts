@@ -6,6 +6,8 @@ import { png } from '../../packages/convert/tests/raster.ts';
 import {
 	malodySkin,
 	malodyVSkin,
+	CLEAR,
+	GREEN,
 	osuSkin,
 	quaverSkin,
 	RED
@@ -511,6 +513,59 @@ test('for Etterna only 4K and 7K can be chosen, and there are no sliders', async
 	await page.getByRole('radio', { name: /osu!mania/ }).check();
 	await expect(slider).toHaveValue('500');
 	await expect(page.getByRole('checkbox', { name: /^5K/ })).toBeEnabled();
+});
+
+test('holds that end early in the skin can get their full length', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/');
+	await choose(page, 'sample.osk', {
+		...osuSkin,
+		// The preview that stands still shows a hold in the first column.
+		'skin.ini': String(osuSkin['skin.ini']).replace(
+			'NoteImage0H:',
+			'NoteImage0L: mania-note2L\nNoteImage0T: mania-note2T\nNoteImage0H:'
+		),
+		// Far empty at the top, then the end of the hold in red.
+		'mania-note2L.png': png(16, 4000, (_, y) => (y < 10 ? CLEAR : y < 15 ? RED : GREEN)),
+		'mania-note2T.png': png(80, 40, CLEAR)
+	});
+	const holds = page.getByRole('combobox', { name: 'Percy', exact: true });
+	// Neither can do that.
+	await page.getByRole('radio', { name: /Quaver/ }).check();
+	await expect(page.getByRole('combobox', { name: 'Hit sounds' })).toBeVisible();
+	await expect(holds).toHaveCount(0);
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await expect(holds).toBeVisible();
+
+	const metrics = async () => {
+		await page.getByRole('button', { name: 'Convert to Etterna' }).click();
+		await expect(page.getByRole('heading', { name: 'Your Etterna skin is ready' })).toBeVisible();
+		const { files } = await download(page);
+		const text = await files.get('NoteSkins/dance/Sample_skin/metrics.ini')!.text();
+		const caps = [...files.keys()].filter((path) => path.includes('/dance/') && /cap/.test(path));
+		return { stop: /\[Down\]\r\nStop\w+=(-?\d+)/.exec(text)?.[1], caps: caps.length };
+	};
+	// 82 empty and an end of 41, on a note of 20 with an end of 40, at 64 for 83.2.
+	expect(await metrics()).toEqual({ stop: '-87', caps: 8 });
+
+	const picture = () =>
+		page.locator('canvas').evaluate((element: HTMLCanvasElement) => element.toDataURL());
+	const short = await picture();
+	await pick(page, 'Percy', 'osu!stable');
+	await expect.poll(picture).not.toBe(short);
+	const stable = await picture();
+	// There 10 empty and an end of 5, from half a note above the beat.
+	expect(await metrics()).toEqual({ stop: '-12', caps: 8 });
+	await pick(page, 'Percy', 'Full length');
+	await expect.poll(picture).not.toBe(stable);
+	expect(await metrics()).toEqual({ stop: '4', caps: 0 });
+
+	// In Malody the holds of the two are not told apart.
+	await pick(page, 'Percy', 'osu!stable');
+	await page.getByRole('radio', { name: /Malody/ }).check();
+	await expect(holds).toContainText('Keep');
+	await holds.click();
+	await expect(page.getByRole('option')).toHaveText(['Keep', 'Full length']);
 });
 
 test('a preview that fails is explained, and its box stays', async ({ page }) => {

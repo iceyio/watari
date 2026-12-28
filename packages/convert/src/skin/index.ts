@@ -42,13 +42,14 @@ import { readEtterna } from './etterna-read.ts';
 import { writeEtterna } from './etterna-write.ts';
 import { malodyScripts, readMalody } from './malody-read.ts';
 import { isMalodyV, readMalodyV } from './malody-v-read.ts';
+import { isPercy, withHolds, type Holds, type Tops } from './holds.ts';
 import { writeMalodyV } from './malody-v-write.ts';
 import { writeMalody } from './malody-write.ts';
 import { osuIni, readOsu, soundsOf } from './osu-read.ts';
 import { writeOsu } from './osu-write.ts';
 import { Output } from './output.ts';
 import { quaverIni, readQuaver } from './quaver-read.ts';
-import { writeQuaver } from './quaver-write.ts';
+import { stretchedBody, writeQuaver } from './quaver-write.ts';
 
 /** The key counts that can be read. */
 const KEYS = SKIN_KEYS.osu;
@@ -57,6 +58,8 @@ const EXTENSIONS = { osu: 'osk', quaver: 'qs', etterna: 'zip', malody: 'msz' } a
 interface Entry {
 	info: SkinInfo;
 	skin: Skin;
+	/** What is known of its long hold bodies. */
+	tops: Tops;
 }
 
 /** The skins of the input. */
@@ -141,7 +144,7 @@ export class Skins {
 			hitSounds: HIT_SOUNDS.some((sound) => skin.sounds.has(sound)),
 			soundSets: [...(skin.soundSets?.keys() ?? [])]
 		};
-		this.#entries.push({ info, skin });
+		this.#entries.push({ info, skin, tops: new Map() });
 		return info;
 	}
 
@@ -210,13 +213,16 @@ export class Skins {
 	}
 
 	/** Pictures and places of one key count, to draw on the page. */
-	async look(id: number, keys: number, rhythm: number): Promise<Look> {
-		const { skin } = this.#entry(id);
+	async look(id: number, keys: number, rhythm: number, holds: Holds = 'lazer'): Promise<Look> {
+		const { skin, tops } = this.#entry(id);
 		const layout = skin.layouts.find((layout) => layout.keys === keys);
 		if (!layout) throw new InputError('The skin has no such key count.');
 		const painter = await this.#ready();
 		try {
-			return await lookAt(skin, layout, rhythm, painter);
+			let percy = false;
+			for (const each of skin.layouts) percy ||= await isPercy(each, painter, tops);
+			const shown = await withHolds(layout, holds, painter, tops);
+			return { ...(await lookAt(skin, shown, rhythm, painter)), percy };
 		} finally {
 			this.#painter.clear?.();
 		}
@@ -241,16 +247,16 @@ export class Skins {
 		request: SkinRequest,
 		file?: string
 	): Promise<Omit<Converted, 'file'> & { files: OutputFile[]; finished: boolean }> {
-		const { skin, info } = this.#entry(request.skin);
+		const { skin, info, tops } = this.#entry(request.skin);
 		const { target } = request;
 		if (target === info.game) throw new InputError('The skin is for this game already.');
 		const chosen = new Set(request.layouts.map(({ keys }) => keys));
-		const layouts = skin.layouts
+		const chosenLayouts = skin.layouts
 			.filter(({ keys }) => chosen.has(keys))
 			.map((layout) => {
 				const tuning = request.layouts.find(({ keys }) => keys === layout.keys)?.tuning;
 				// What the sliders change belongs to the player in Etterna, not to the noteskin.
-				if (!tuning || target === 'etterna') return layout;
+				if (!tuning || target === 'etterna') return { layout };
 				for (const key of TUNABLE) {
 					const [least, most] = TUNING_LIMITS[key];
 					// A value of the skin itself may be outside of what the sliders offer.
@@ -261,11 +267,20 @@ export class Skins {
 					))
 						throw new InputError('A slider has a value that is not possible.');
 				}
-				return tune(layout, tuning);
+				return { layout, tuning };
 			});
-		if (layouts.length === 0) throw new InputError('Choose at least one key count.');
+		if (chosenLayouts.length === 0) throw new InputError('Choose at least one key count.');
 		const output = new Output(await this.#ready());
 		try {
+			// Neither can let holds end early.
+			const never = target === 'quaver' || (target === 'malody' && request.malody === 'V');
+			const holds = never ? 'tail' : (request.percy ?? 'lazer');
+			const layouts: Layout[] = [];
+			for (const { layout, tuning } of chosenLayouts) {
+				const held = await withHolds(layout, holds, output.painter, tops, target !== 'etterna');
+				// After the holds, as in the preview: an end that was on the body grows with the column.
+				layouts.push(tuning ? tune(held, tuning) : held);
+			}
 			const name = plain(request.name) || 'Skin';
 			const author = plain(request.author) || 'Unknown';
 			const rhythm = Math.min(RHYTHMS.length - 1, Math.max(0, Math.trunc(request.rhythm) || 0));
@@ -429,7 +444,12 @@ const QUAVER =
 /** Pixels per unit of the pictures on the page. */
 const SHARP = 2;
 
-async function lookAt(skin: Skin, layout: Layout, rhythm: number, painter: Painter): Promise<Look> {
+async function lookAt(
+	skin: Skin,
+	layout: Layout,
+	rhythm: number,
+	painter: Painter
+): Promise<Omit<Look, 'percy'>> {
 	const show = async (art: Art, width: number, height: number): Promise<ImageBitmap | null> => {
 		const [w, h] = [width * SHARP, height * SHARP].map((side) =>
 			Math.min(2048, Math.max(1, Math.round(side)))
@@ -474,8 +494,8 @@ async function lookAt(skin: Skin, layout: Layout, rhythm: number, painter: Paint
 			layout.columns.map(async (column, i) => {
 				const note = (column.note[rhythm] ?? column.note[0]).frames[0];
 				const head = (column.head[rhythm] ?? column.head[0]).frames[0];
-				const body = column.body.frames[0];
-				const { tail } = column;
+				const body = stretchedBody(column.body, layout).frames[0];
+				const { tail, cap, drop = 0 } = column;
 				const picture = async (art: Art) => {
 					const height = ratio(art) * layout.noteBase;
 					return { image: await show(art, column.width, height), height };
@@ -487,6 +507,10 @@ async function lookAt(skin: Skin, layout: Layout, rhythm: number, painter: Paint
 					head: await picture(head),
 					body: await show(body, column.width, Math.min(256, ratio(body) * column.width)),
 					tail: tail && (await picture(tail)),
+					cap: cap
+						? { image: await show(cap.art, column.width, cap.height), height: cap.height }
+						: null,
+					drop,
 					receptor: await place(column.receptor, column.width),
 					pressed: await place(column.pressed, column.width),
 					background: column.background,

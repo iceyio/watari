@@ -122,6 +122,14 @@
 			},
 			{
 				'@type': 'Question',
+				name: 'Are Percy skins converted?',
+				acceptedAnswer: {
+					'@type': 'Answer',
+					text: 'Yes. These osu!mania skins let holds end early. Skins for Etterna and Malody 4.3.7 can do the same, or get holds of full length with "Percy". osu!lazer mostly ends them sooner than osu!stable, so for Etterna choose the one you play. Skins for Quaver and Malody V cannot, so holds have their full length there. In Quaver, set "Long Note Shrink Amount" in the options of the game.'
+				}
+			},
+			{
+				'@type': 'Question',
 				name: 'Notes still go down in osu!lazer',
 				acceptedAnswer: {
 					'@type': 'Answer',
@@ -275,6 +283,15 @@
 		Move “Hit position” and convert again. The positions count from the top of a screen that is 768
 		high, and Watari turns them into the numbers of the game. “Reset” goes back to the layout and
 		sizes of the skin.
+	</p>
+
+	<h2 id="percy">Are Percy skins converted?</h2>
+	<p>
+		Yes. These osu!mania skins let holds end early. Skins for Etterna and Malody 4.3.7 can do the
+		same, or get holds of full length with “Percy”. osu!lazer mostly ends them sooner than
+		osu!stable, so for Etterna choose the one you play. Skins for Quaver and Malody V cannot, so
+		holds have their full length there. In Quaver, set “Long Note Shrink Amount” in the options of
+		the game.
 	</p>
 
 	<h2 id="osu-lazer">Notes still go down in osu!lazer</h2>

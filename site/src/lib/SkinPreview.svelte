@@ -212,11 +212,14 @@
 			const note = length > 0 ? column.head : column.note;
 			const height = note.height * factor;
 			if (length > 0) {
-				const { tail } = column;
+				const { tail, cap, drop } = column;
 				const last = hitY - (end - now) * SPEED;
 				const tall = (tail?.height ?? 0) * factor;
-				const top = last - tall / 2;
-				picture(column.body, left, top, own, y - height / 2 - top, look.flipNotes);
+				const top = last - tall / 2 + drop;
+				const head = y - height / 2;
+				picture(column.body, left, top, own, head - top, look.flipNotes);
+				// Nothing of a hold is beyond its head.
+				if (cap && top < head) picture(cap.image, left, top - cap.height, own, cap.height, true);
 				if (tail) picture(tail.image, left, last - tall, own, tall, look.flipTails);
 			}
 			picture(note.image, left, y - height, own, height, look.flipNotes);

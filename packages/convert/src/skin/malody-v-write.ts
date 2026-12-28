@@ -404,10 +404,11 @@ class Writer {
 		const { note, head } = this.#still(column);
 		const factor = this.#height / (NOTE_HEIGHT * this.#scale * TO_UNITS);
 		const { width } = column;
-		const picture = async (name: string, art: Art): Promise<Field[]> => {
+		const picture = async (name: string, art: Art, centred = false): Promise<Field[]> => {
 			const own = this.#tall(art);
 			// From the lower edge on, so that it stays where it was. What is too high is cut above.
-			const layer = { art, x: 0, y: this.#height - own, width, height: own };
+			const y = (this.#height - own) / (centred ? 2 : 1);
+			const layer = { art, x: 0, y, width, height: own };
 			const same = Math.abs(own - this.#height) < 0.5;
 			const fitted = same ? art : joined(art.name, width, this.#height, [layer]);
 			return [write.text(1, await this.#pictures.art(name, fitted)), write.float(7, factor)];
@@ -429,7 +430,8 @@ class Writer {
 		module(`hold-${n}`, HOLD, [
 			await picture(`head-${n}`, head),
 			[write.text(1, await this.#pictures.art(`body-${n}`, frames[0]))],
-			column.tail ? await picture(`end-${n}`, column.tail) : [],
+			// Bodies end in the middle of the box, and an end that comes from one goes on from there.
+			column.tail ? await picture(`end-${n}`, column.tail, column.halfTail) : [],
 			[],
 			[]
 		]);

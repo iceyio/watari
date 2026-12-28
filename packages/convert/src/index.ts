@@ -1,5 +1,6 @@
 export { Client } from './client.ts';
 export { pictures } from './pictures.ts';
+export type { Holds } from './skin/holds.ts';
 export * from './types.ts';
 export {
 	grow,

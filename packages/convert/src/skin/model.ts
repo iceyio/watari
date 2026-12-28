@@ -89,6 +89,12 @@ export interface Column {
 	bodyHeight?: number | undefined;
 	/** The way up it is drawn when notes fall down. Null if holds have no end. */
 	tail: Art | null;
+	/** The picture starts above its middle, where the body ends. */
+	halfTail?: boolean;
+	/** How far below the middle of the end the body stops, if the hold ends early. */
+	drop?: number;
+	/** A picture that is drawn on the end of the body then. */
+	cap?: { art: Art; height: number } | null;
 	receptor: Placed;
 	pressed: Placed;
 	/** Units per pixel of the hit lighting. */

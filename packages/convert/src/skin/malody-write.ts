@@ -430,10 +430,11 @@ class Writer {
 		);
 		const height = Math.max(1, ...heights);
 		// A note has one size for all of its pictures, which start at the hit line.
-		const fit = (art: Art) => {
+		const fit = (art: Art, centred = false) => {
 			const own = (art.height / art.width) * noteBase;
 			if (Math.abs(own - height) < 0.5) return art;
-			const layer = { art, x: 0, y: this.#up ? 0 : height - own, width, height: own };
+			const y = centred ? (height - own) / 2 : this.#up ? 0 : height - own;
+			const layer = { art, x: 0, y, width, height: own };
 			return joined(art.name, width, height, [layer]);
 		};
 		const blank = drawn('blank', 'fill', [0, 0, 0, 0], 8, Math.max(1, (8 * height) / width));
@@ -448,7 +449,10 @@ class Writer {
 				tex: await this.#pictures.art(this.#name(`note-${n}`), fit(arts.tex)),
 				tex5: await this.#pictures.art(this.#name(`head-${n}`), fit(arts.tex5)),
 				tex2: await this.#pictures.art(this.#name(`body-${n}`), body),
-				tex3: await this.#pictures.art(this.#name(`end-${n}`), arts.tex3 ? fit(arts.tex3) : blank),
+				tex3: await this.#pictures.art(
+					this.#name(`end-${n}`),
+					arts.tex3 ? fit(arts.tex3, column.halfTail) : blank
+				),
 				pos: `${middle},${this.#y(0)}`,
 				pos2: `${middle},${this.#y(hitY)}`,
 				size,

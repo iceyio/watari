@@ -20,6 +20,7 @@ import { zip, type Files } from './helpers.ts';
 import { decode, NodePainter, pixel, png } from './raster.ts';
 import {
 	BLUE,
+	CLEAR,
 	GREEN,
 	GRADES,
 	GREY,
@@ -639,6 +640,27 @@ describe('from the other games', () => {
 		expect(seen('tex', 7)).toEqual([255, 0]);
 	});
 
+	test('short holds stay as they are, or get their full length', async () => {
+		const files = {
+			...osuSkin,
+			'mania-note2L.png': png(16, 4000, (_, y) => (y < 100 ? CLEAR : y < 105 ? RED : GREEN)),
+			'mania-note2T.png': png(80, 40, CLEAR)
+		};
+		const file = (out: Map<string, Uint8Array>, tex: string) => {
+			const [, node = ''] = text(out, 'script-key-4K.mui').split(/^note-2\s*$/m);
+			return decode(out.get(new RegExp(`\\b${tex}=(.+)`).exec(node)![1]!.trim())!);
+		};
+		const kept = await write(files, 'a.osk');
+		expect(file(kept.out, 'tex2').height).toBe(4000);
+		const full = await write(files, 'a.osk', { percy: 'full' });
+		const body = file(full.out, 'tex2');
+		expect([body.height, pixel(body, 8, 0), pixel(body, 8, 15)]).toEqual([16, GREEN, GREEN]);
+		const end = file(full.out, 'tex3');
+		// Bodies end in the middle of an end.
+		expect(pixel(end, end.width / 2, Math.floor(end.height * 0.45))).toEqual(RED);
+		expect(pixel(end, end.width / 2, Math.floor(end.height * 0.55))[3]).toBe(0);
+	});
+
 	test('hit lighting is added to what is behind it, as in osu!', async () => {
 		const { out } = await osu;
 		expect(text(out, 'script-key-4K.mui')).toMatch(/^hit-1\s[^]*?\sblend=1\s/m);
@@ -793,7 +815,7 @@ test.skipIf(real.length === 0).each(real)('%s can be converted', async (path) =>
 		paint: async () => blank,
 		bitmap: async () => ({ close() {} }) as ImageBitmap,
 		average: async () => RED,
-		emptyTop: async () => 0
+		pixels: async () => new Uint8ClampedArray()
 	};
 	const session = new Session(new Converter(), painter);
 	const { skins } = await session.open([{ path, file }]);

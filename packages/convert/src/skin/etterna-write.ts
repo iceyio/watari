@@ -1,16 +1,8 @@
 import { safeName } from '../paths.ts';
 import { InputError } from '../types.ts';
 import { ETTERNA_COLUMN, ETTERNA_MODES, type Mode } from './etterna-read.ts';
-import type { Layer } from './image.ts';
-import {
-	meanWidth,
-	type Art,
-	type Column,
-	type Layout,
-	type Placed,
-	type Skin,
-	type Strip
-} from './model.ts';
+import { drawn, type Layer } from './image.ts';
+import { meanWidth, type Art, type Layout, type Placed, type Skin, type Strip } from './model.ts';
 import { centred, first, Output } from './output.ts';
 import { stretchedBody } from './quaver-write.ts';
 
@@ -105,19 +97,24 @@ class Writer {
 		arts: Art[],
 		width: number,
 		height: number,
-		{ box = even(height), exact = false } = {}
+		{
+			box = even(height),
+			exact = false,
+			y = (box - height) / 2,
+			rows
+		}: { box?: number; exact?: boolean; y?: number; rows?: number } = {}
 	): Promise<void> {
 		const wide = Math.max(ETTERNA_COLUMN, even(width));
 		const sharp = Math.min(4, Math.max(1, ...arts.map((art) => art.width / width)));
 		const size = (value: number) =>
 			exact ? Math.min(1024, power(value * sharp)) : even(value * sharp);
-		const [w, h] = [size(wide), size(box)];
+		const [w, h] = [size(wide), rows ?? size(box)];
 		const layers = arts.map((art, i): Layer => {
 			const [sx, sy] = [w / wide, h / box];
 			return {
 				art,
 				x: ((wide - width) / 2) * sx,
-				y: i * h + ((box - height) / 2) * sy,
+				y: i * h + y * sy,
 				width: width * sx,
 				height: height * sy
 			};
@@ -136,6 +133,7 @@ class Writer {
 		const unit = this.#unit;
 		const coloured = columns.some(({ note, head }) => note.length > 1 || head.length > 1);
 
+		const caps = columns.some(({ cap }) => cap);
 		const receptors: string[] = [];
 		const lights: string[] = [];
 		const sides: string[] = [];
@@ -160,7 +158,7 @@ class Writer {
 			await this.#body(button, column.body, width);
 			// Etterna puts the middle of an end on the beat, the other games its lower edge.
 			const early = (tall(first(column.note[0])) - (column.tail ? tall(column.tail) : 0)) / 2;
-			const offset = Math.round(-early - (await this.#empty(column)));
+			const offset = Math.round(-early - (column.drop ?? 0) * unit);
 			if (offset !== 0) ends.push('', `[${button}]`, `StopDrawingHoldBodyOffsetFromTail=${offset}`);
 			if (column.tail) places.push(`${button} = ${lua(early)}`);
 			if (column.tail) {
@@ -168,6 +166,22 @@ class Writer {
 				const box = Math.max(1, Math.round(tall(column.tail)));
 				const options = { box, exact: true };
 				await this.#picture(`${button} Hold Tail`, [column.tail], width, box, options);
+			}
+			if (caps) {
+				// Unlike a tail, Etterna leaves out what of it would be beyond the head of a short hold.
+				const cap = column.cap ?? { art: drawn('blank', 'fill', [0, 0, 0, 0], 2, 2), height: 2 };
+				const box = Math.max(1, Math.round(cap.height * unit));
+				// The way up it is when notes rise, as the body.
+				const arts = [{ ...cap.art, flip: true }];
+				await this.#picture(`${button} Hold Bottomcap`, arts, width, box, { box, exact: true });
+				// Etterna draws the lower edge of a cap one unit too low, which shows as a line over a body that
+				// can be seen through. That part is empty. Etterna stretches caps of up to 16 units over it, and
+				// a gap would be a dark line, so there are many rows and the last half of one is over the body.
+				const rows = Math.min(1024, power(box * 20));
+				const empty = Math.floor(rows / (box > 16 ? box : box + 1) - 0.5);
+				const y = (empty * box) / rows;
+				const options = { box, exact: true, y, rows };
+				await this.#picture(`${button} Reverse Bottomcap`, arts, width, box - y, options);
 			}
 
 			// Etterna puts the middle of a note on the middle of the receptor.
@@ -241,7 +255,11 @@ class Writer {
 			'\treturn element',
 			'end',
 			'ret.Redir = function(button, element)',
-			'\treturn button, plain(element)',
+			'\telement = plain(element)',
+			...(caps
+				? [`\tif element == "Hold Bottomcap" and ${REVERSE} then element = "Reverse Bottomcap" end`]
+				: []),
+			'\treturn button, element',
 			'end',
 			'',
 			'-- The ends of holds are drawn as tails, over the body.',
@@ -253,7 +271,7 @@ class Writer {
 			'for _, kind in ipairs({ "Hold", "Roll" }) do',
 			'\tfor _, state in ipairs({ "Active", "Inactive" }) do',
 			'\t\tret.Blank[kind .. " Topcap " .. state] = true',
-			'\t\tret.Blank[kind .. " Bottomcap " .. state] = true',
+			`\t\tret.Blank[kind .. " Bottomcap " .. state] = ${!caps}`,
 			'\t\tret.Blank[kind .. " Tail " .. state] = not tails',
 			'\tend',
 			'end',
@@ -300,17 +318,6 @@ class Writer {
 			Math.min(512, Math.round(height)),
 			{ box: Math.min(512, Math.max(1, Math.round(height))), exact: true }
 		);
-	}
-
-	/** Rows without a picture at the top of a long body let holds look shorter than they are. */
-	async #empty({ body, bodyHeight }: Column): Promise<number> {
-		if (!bodyHeight) return 0;
-		const art = first(body);
-		const rows = await this.#out.painter.emptyTop(art).catch((error) => {
-			if (error instanceof InputError) return 0;
-			throw error;
-		});
-		return (rows / art.height) * bodyHeight * this.#unit;
 	}
 
 	#receptor(receptors: string[], lights: string[], sides: string[]): void {

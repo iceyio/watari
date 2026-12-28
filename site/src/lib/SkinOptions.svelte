@@ -89,6 +89,12 @@
 	/** In Quaver the player chooses the direction. */
 	const directed = $derived(target === 'osu' || (target === 'malody' && !flat));
 	const audible = $derived(target !== 'etterna' && !flat);
+	/** Quaver and Malody V have no way for a skin to let holds end early. */
+	const shortens = $derived(target !== 'quaver' && !flat);
+	/** What Malody makes of a long body is not known well enough to tell the two versions of osu! apart. */
+	const versions = $derived(target !== 'malody');
+	const percy = $derived(!versions && edit.percy === 'stable' ? 'lazer' : edit.percy);
+	const holds = $derived(shortens ? percy : 'tail');
 	const seen = $derived.by(() => {
 		if (!own || !shown || !tunable) return own;
 		if (!flat) return shown.tuning;
@@ -107,6 +113,15 @@
 		{ value: 'down', label: 'Down' },
 		{ value: 'up', label: 'Up' }
 	] as const;
+	const percyOptions = $derived<readonly { value: SkinEdit['percy']; label: string }[]>([
+		...(versions
+			? ([
+					{ value: 'lazer', label: 'osu!lazer' },
+					{ value: 'stable', label: 'osu!stable' }
+				] as const)
+			: ([{ value: 'lazer', label: 'Keep' }] as const)),
+		{ value: 'full', label: 'Full length' }
+	]);
 	const COLOURS = RHYTHMS.map((rhythm, value) => ({ value, label: `${rhythm} notes` }));
 	const soundOptions = $derived<readonly { value: SkinEdit['hitSounds']; label: string }[]>([
 		...(skin.soundSets.length > 1
@@ -155,7 +170,7 @@
 		let dismiss = () => {};
 		failed = false;
 		reading = true;
-		client.look(skin.id, shown.keys, rhythm).then(
+		client.look(skin.id, shown.keys, rhythm, holds).then(
 			(result) => {
 				if (!current) {
 					closeLook(result);
@@ -321,6 +336,14 @@
 					</label>
 					{#if skin.byRhythm && oneColour}
 						<Select label="Note colour" options={COLOURS} bind:value={edit.rhythm} {onchange} />
+					{/if}
+					{#if look?.percy && target && shortens}
+						<Select
+							label="Percy"
+							options={percyOptions}
+							bind:value={() => percy, (value) => (edit.percy = value)}
+							{onchange}
+						/>
 					{/if}
 					{#if audible}
 						<Select

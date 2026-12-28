@@ -14,6 +14,7 @@ import { Names, extensionOf, folderOf, nameOf, safeName, safePath } from './path
 import { playable } from './silence.ts';
 import { noteskinName } from './skin/etterna-write.ts';
 import { CanvasPainter, checkSize, imageSize, type Painter } from './skin/image.ts';
+import type { Holds } from './skin/holds.ts';
 import { Skins } from './skin/index.ts';
 import {
 	InputError,
@@ -153,8 +154,8 @@ export class Session {
 		return this.#converter.notes(chart);
 	}
 
-	look(skin: number, keys: number, rhythm: number): Promise<Look> {
-		return this.#skins.look(skin, keys, rhythm);
+	look(skin: number, keys: number, rhythm: number, holds?: Holds): Promise<Look> {
+		return this.#skins.look(skin, keys, rhythm, holds);
 	}
 
 	/** The file of a picture if it can be shown. Null if it is there and only cannot be shown. */

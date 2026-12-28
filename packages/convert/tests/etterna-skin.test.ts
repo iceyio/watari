@@ -453,6 +453,105 @@ describe('a very long hold body of osu!', () => {
 		expect(shorter).toBe(Math.round((820 * 64) / 83.2));
 	});
 
+	/** Below the empty rows is a red end of 5, which are 41 high. */
+	const capped = {
+		'mania-note2L.png': png(16, 4000, (_, y) => (y < 100 ? CLEAR : y < 105 ? RED : GREEN)),
+		'mania-note2T.png': png(80, 40, CLEAR)
+	};
+	/** Units of the skin in Etterna, and what an end of 40 on a note of 20 does to the body. */
+	const unit = 64 / 83.2;
+	const early = (20 - 40) / 2;
+
+	it('has the end that is drawn on it as a cap, where osu! has it', async () => {
+		const { out, picture, text, result } = await convert({ ...osuSkin, ...capped }, 'etterna');
+		const file = (part: string) =>
+			picture([...out.keys()].find((path) => path.includes(`/Down Hold ${part}`)) ?? part);
+		const cap = file('Bottomcap');
+		for (const y of [0, cap.height - 1]) expect(pixel(cap, cap.width / 2, y)).toEqual([...RED]);
+		expect([...out.keys()].join()).toMatch(/Down Hold Bottomcap \(res 64x32, 32bpp\)/);
+		expect(file('Tail').data.every((value) => value === 0)).toBe(true);
+		const [, down = ''] = text(metrics).split('[Down]');
+		const stop = Math.round(-(early + 820 + 41) * unit);
+		expect(down).toContain(`StopDrawingHoldBodyOffsetFromTail=${stop}`);
+		const code = text('NoteSkins/dance/Sample_skin/NoteSkin.lua');
+		expect(code).toContain('ret.Blank[kind .. " Bottomcap " .. state] = false');
+		// The other columns have none, so they get an empty one.
+		expect(file('Bottomcap').width).toBeGreaterThan(0);
+		const left = [...out.keys()].find((path) => path.includes('/Left Hold Bottomcap')) ?? '';
+		expect(picture(left).data.every((value) => value === 0)).toBe(true);
+		// Falling notes get one that is empty where Etterna draws it over the body.
+		const [reverse] = [...out.keys()].filter((path) => path.includes('/Down Reverse Bottomcap'));
+		const falling = picture(reverse!);
+		expect(pixel(falling, falling.width / 2, 0)[3]).toBe(0);
+		for (const y of [Math.ceil(falling.height / 16), falling.height - 1])
+			expect(pixel(falling, falling.width / 2, y)).toEqual([...RED]);
+		// It begins less than two rows inside the body, and the rows are fine: a gap would be a dark line.
+		const units = Number(/ \(res \d+x(\d+)/.exec(reverse!)![1]);
+		const edge = falling.height / (units > 16 ? units : units + 1);
+		const empty = Array.from({ length: falling.height }, (_, y) => y).findIndex(
+			(y) => pixel(falling, falling.width / 2, y)[3] !== 0
+		);
+		expect(edge).toBeGreaterThan(8);
+		expect(edge - empty).toBeGreaterThanOrEqual(0.5);
+		expect(edge - empty).toBeLessThan(2);
+		// Watari can read its own noteskin.
+		const again = new Session(new Converter(), new NodePainter());
+		const { skins } = await again.open([{ path: 'a.zip', file: result.file }]);
+		const look = await again.look(skins[0]!.id, 4, 0);
+		expect(look.columns[1]!.tail!.height).toBeGreaterThan(20);
+	});
+
+	it('ends holds as osu!stable does if that is chosen', async () => {
+		const { text } = await convert({ ...osuSkin, ...capped }, 'etterna', { percy: 'stable' });
+		const [, down = ''] = text(metrics).split('[Down]');
+		const stop = Math.round(-(early + (20 - 10) + 100 + 5) * unit);
+		expect(down).toContain(`StopDrawingHoldBodyOffsetFromTail=${stop}`);
+	});
+
+	it('stops holds where an end in the colour of the lane would hide them', async () => {
+		// Etterna has no lanes, so there the end itself would be seen.
+		const lane = (height: number) => png(80, height, [10, 20, 30, 255]);
+		const cases: [Files, number][] = [
+			// What it hides is empty anyway.
+			[{ ...capped, 'mania-note2T.png': lane(40) }, 820 + 41],
+			// All of the drawn end is behind it.
+			[{ ...capped, 'mania-note2T.png': lane(2000) }, 2000 / 2],
+			// A body of the usual height.
+			[{ 'mania-note2T.png': lane(40) }, 40 / 2]
+		];
+		for (const [files, drop] of cases) {
+			const { out, picture, text } = await convert({ ...osuSkin, ...files }, 'etterna');
+			const tail = [...out.keys()].find((path) => path.includes('/Down Hold Tail')) ?? '';
+			expect(picture(tail).data.every((value) => value === 0)).toBe(true);
+			const [, down = ''] = text(metrics).split('[Down]');
+			const height = drop === 1000 ? 2000 : 40;
+			const stop = Math.round(-((20 - height) / 2 + drop) * unit);
+			expect(down).toContain(`StopDrawingHoldBodyOffsetFromTail=${stop}`);
+		}
+	});
+
+	it('gives holds their full length if that is chosen', async () => {
+		const { out, picture, text } = await convert({ ...osuSkin, ...capped }, 'etterna', {
+			percy: 'full'
+		});
+		const path = [...out.keys()].find((path) => path.includes('/Down Hold Tail')) ?? '';
+		const end = picture(path);
+		const at = (y: number) => pixel(end, end.width / 2, Math.floor(end.height * y));
+		expect(at(0.45)).toEqual([...RED]);
+		expect([at(0.1)[3], at(0.55)[3]]).toEqual([0, 0]);
+		// An end of 30 on a note of 20, and nothing more.
+		const [, down = ''] = text(metrics).split('[Down]');
+		const stop = Math.round((-(20 - 30) / 2) * unit);
+		expect(down).toContain(`StopDrawingHoldBodyOffsetFromTail=${stop}`);
+		expect([...out.keys()].join()).not.toContain('Bottomcap');
+	});
+
+	it('gives holds their full length without an end of its own too', async () => {
+		const files = { ...osuSkin, 'mania-note2L.png': long };
+		const { text } = await convert(files, 'etterna', { percy: 'full' });
+		expect(text(metrics)).not.toContain(offset);
+	});
+
 	it('puts the lower edge of an end on the beat, where Etterna has its middle', async () => {
 		// The note is 20 high and its end 60, in a column of 83.2 that is 64 in Etterna.
 		const { text } = await convert({ ...osuSkin, 'mania-note2T.png': png(80, 60, RED) }, 'etterna');

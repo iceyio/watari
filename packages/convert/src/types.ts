@@ -114,6 +114,11 @@ export interface SkinRequest {
 	customHitSounds?: CustomHitSounds;
 	/** For Malody only, 4.3.7 if it is left out. */
 	malody?: MalodyVersion;
+	/**
+	 * How holds that end early in the skin do so in Etterna: as in osu!lazer, which it is if left out,
+	 * as in osu!stable, or not at all. Malody 4.3.7 gets the same for the first two.
+	 */
+	percy?: 'lazer' | 'stable' | 'full';
 }
 
 type Picture = ImageBitmap | null;
@@ -131,6 +136,8 @@ interface Piece {
 export interface Look {
 	keys: number;
 	tuning: Tuning;
+	/** Whether holds end early in any key count of the skin. */
+	percy: boolean;
 	width: number;
 	padding: number;
 	/** Whether pictures are turned over when notes go up. */
@@ -143,6 +150,9 @@ export interface Look {
 		head: Piece;
 		body: Picture;
 		tail: Piece | null;
+		/** How far below the middle of the end the body stops, and what is drawn on it there. */
+		drop: number;
+		cap: Piece | null;
 		receptor: Box;
 		pressed: Box;
 		background: Colour | null;
