@@ -165,6 +165,11 @@
 		}
 	}
 
+	/** Firefox also reports a computer without a sound device, and plays on in silence. */
+	function failed() {
+		if (!audio?.error?.message.includes('OnMediaSinkAudioError')) broken();
+	}
+
 	/** What this browser cannot play only has its name. */
 	function broken() {
 		if (!url) return;
@@ -222,7 +227,7 @@
 				src={url}
 				preload="metadata"
 				onended={toStart}
-				onerror={broken}
+				onerror={failed}
 			></audio>
 			{#if bars.length > 0}
 				<div class="waveform pointer-events-none" aria-hidden="true">

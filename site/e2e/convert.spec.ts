@@ -982,7 +982,7 @@ test('audio box click plays preview with icon replace button, and convert button
 	await page.goto('/osu-mania-to-quaver-map-converter/');
 
 	const rate = 8000;
-	const samples = Math.floor(rate * 0.6);
+	const samples = Math.floor(rate * 10);
 	const dataBytes = samples * 2;
 	const wav = Buffer.alloc(44 + dataBytes);
 	wav.write('RIFF', 0);
@@ -1268,7 +1268,7 @@ test('media error toasts dismiss on unmount and audio cancel clears busy state',
 		};
 	});
 	const rate = 8000;
-	const samples = Math.floor(rate * 0.4);
+	const samples = Math.floor(rate * 10);
 	const dataBytes = samples * 2;
 	const wav = Buffer.alloc(44 + dataBytes);
 	wav.write('RIFF', 0);
