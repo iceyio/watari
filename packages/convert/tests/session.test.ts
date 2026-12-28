@@ -139,6 +139,33 @@ test('a .ssc is used instead of the .sm next to it', async () => {
 	]);
 });
 
+test('finds the background of a song as Etterna does when its file does not', async () => {
+	const song = 'Pack/Song/a.ssc';
+	const rest = { ...sets.etterna };
+	delete rest['Pack/Song/bg.jpg'];
+	const found = async (named: string, files: string[]) => {
+		const text = String(sets.etterna[song]).replace('#BACKGROUND:bg.jpg', `#BACKGROUND:${named}`);
+		const pictures = Object.fromEntries(files.map((name) => [`Pack/Song/${name}`, image]));
+		const [from, { songs }] = await open({ ...rest, ...pictures, [song]: text });
+		const written = await unzip((await from.convert(request(songs[0]!, 'osu'))).file);
+		const [map] = [...written].filter(([path]) => path.endsWith('.osu')).map(([, text]) => text);
+		const { background } = songs[0]!.charts[0]!;
+		return { background, used: /^0,0,"(.*)"/m.exec(map!)?.[1], files: [...written.keys()] };
+	};
+	for (const [named, name] of [
+		['', 'song-bg.jpg'],
+		['gone.png', 'Song-BG.jpg'],
+		['', 'My Background 2.png']
+	] as const) {
+		const { background, used, files } = await found(named, ['bn.jpg', 'bgm.jpg', name]);
+		expect([background, used]).toEqual([name, name]);
+		expect(files).toContain(name);
+	}
+	// What is there and named goes first, and other pictures are no background.
+	expect((await found('own.jpg', ['a-bg.jpg', 'own.jpg'])).used).toBe('own.jpg');
+	expect((await found('', ['bn.jpg', 'bgm.jpg'])).used).toBeUndefined();
+});
+
 test('other modes and key counts are listed with a reason', async () => {
 	const [, { songs, skipped }] = await open({
 		'a.osu': sample('osu/taiko.osu'),

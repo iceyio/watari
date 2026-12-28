@@ -73,6 +73,7 @@ const NAMES: Record<Game, string> = {
 /** The games whose maps can have a banner. */
 const BANNERS: readonly Game[] = ['quaver', 'etterna'];
 const AUDIO = ['mp3', 'ogg', 'oga', 'wav'];
+const PICTURES = ['png', 'jpg', 'jpeg', 'gif', 'bmp'];
 
 /** An opened input: what is in it, and the conversion of its songs and skins. */
 export class Session {
@@ -239,7 +240,10 @@ export class Session {
 			const game = key.slice(key.indexOf('\0') + 1) as Game;
 			charts.sort((a, b) => a.keys - b.keys || density(a) - density(b));
 			const song: Song = { id: this.#songs.length, game, folder, charts, bytes: 0 };
-			song.bytes = new Media(song, group).bytes();
+			const media = new Media(song, group);
+			if (game === 'etterna')
+				for (const chart of charts) chart.background = media.background(chart.background);
+			song.bytes = media.bytes();
 			this.#songs.push({ song, group });
 		}
 		return folders;
@@ -621,13 +625,13 @@ class Media {
 		return [...used].reduce((sum, source) => sum + (source?.size ?? 0), 0);
 	}
 
-	/** Audio files right in the song's folder, by name. */
-	#audioFiles(): Source[] {
+	/** Files of these kinds right in the song's folder, by name. */
+	#filesOf(extensions: string[]): Source[] {
 		return this.#group.sources
 			.filter(
 				({ path }) =>
 					folderOf(path).toLowerCase() === this.#folder.slice(0, -1).toLowerCase() &&
-					AUDIO.includes(extensionOf(path))
+					extensions.includes(extensionOf(path))
 			)
 			.sort((a, b) => (a.path.toLowerCase() < b.path.toLowerCase() ? -1 : 1));
 	}
@@ -651,7 +655,7 @@ class Media {
 	#findAudio(chart: Chart): Source | undefined {
 		let source = this.#find(chart.audio);
 		if (!source) {
-			const files = this.#audioFiles();
+			const files = this.#filesOf(AUDIO);
 			// Etterna plays the first audio file of the folder. Elsewhere only a single one is sure.
 			if (this.#game === 'etterna' || files.length === 1) source = files[0];
 		}
@@ -666,6 +670,13 @@ class Media {
 	async audioBlob(chart: Chart): Promise<Blob | null> {
 		const source = this.#findAudio(chart);
 		return source ? source.read() : null;
+	}
+
+	/** Without the file that a chart names, Etterna looks for a picture that is called like one. */
+	background(reference: string | null): string | null {
+		if (reference && this.#find(reference)) return reference;
+		const names = this.#filesOf(PICTURES).map(({ path }) => nameOf(path));
+		return names.find((name) => /background.*\.|bg\.[^.]*$/i.test(name)) ?? reference;
 	}
 
 	async image(reference: string | null): Promise<string | null> {
