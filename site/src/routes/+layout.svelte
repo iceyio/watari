@@ -83,10 +83,10 @@
 		<nav class="grid grid-cols-2 gap-x-6 gap-y-8 sm:grid-cols-4" aria-label="All converters">
 			{#each sources as source (source)}
 				<div>
-					<h2 class="text-md">
+					<p class="text-md leading-[1.2] font-extrabold text-balance">
 						From <GameIcon game={source} />
 						<span style:color="var(--color-{source})">{games[source].name}</span>
-					</h2>
+					</p>
 					<ul class="mt-2">
 						{#each pairs.filter(({ from }) => from === source) as { slug, kind, to } (slug)}
 							<li>

@@ -3,7 +3,10 @@
 	const text = $derived(page.status === 404 ? 'There is no such page' : 'Something went wrong');
 </script>
 
-<svelte:head><title>{text} | Watari</title></svelte:head>
+<svelte:head>
+	<title>{text} | Watari</title>
+	<meta name="robots" content="noindex" />
+</svelte:head>
 
 <main class="grid justify-items-center gap-4 px-5 py-16">
 	<h1>{text}</h1>

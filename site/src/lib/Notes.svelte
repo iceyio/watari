@@ -9,6 +9,7 @@
 	}
 
 	let { over = false, sides = false }: Props = $props();
+	const arrowId = $props.id();
 
 	/** An arrow to the top right. */
 	const ARROW =
@@ -43,9 +44,12 @@
 	draws the notes once. Without motion they stand still.
 -->
 <div class="absolute inset-0 -z-1 overflow-hidden" aria-hidden="true">
+	<svg class="pointer-events-none absolute size-0" aria-hidden="true">
+		<defs><path id={arrowId} d={ARROW} /></defs>
+	</svg>
 	<div
 		class={[
-			'absolute inset-x-0 top-0 grid h-[200%] grid-cols-4 max-md:*:nth-[n+9]:hidden max-sm:*:nth-[n+5]:hidden sm:grid-cols-8 md:grid-cols-12',
+			'absolute inset-x-0 top-0 grid h-[200%] grid-cols-4 max-md:*:nth-[n+9]:hidden max-sm:*:nth-[n+5]:hidden sm:grid-cols-8 md:grid-cols-12 [&_svg]:absolute [&_svg]:left-1/2 [&_svg]:size-10 [&_svg]:-translate-x-1/2 [&_svg]:fill-current/18 [&_svg]:stroke-current [&_svg]:stroke-[1.3] [&_svg]:[stroke-linejoin:round] md:[&_svg]:size-13.5',
 			!sides && 'motion-safe:animate-fall'
 		]}
 	>
@@ -59,14 +63,12 @@
 			>
 				{#each [...notes, ...notes.map(([top, game]) => [top + 50, game] as const)] as [top, game] (top)}
 					<svg
-						class="absolute left-1/2 size-10 -translate-x-1/2 fill-current/18 stroke-current stroke-[1.3] md:size-13.5"
+						viewBox="1 1 22 22"
 						style:color={game ? `var(--color-${game})` : 'var(--color-edge)'}
 						style:top="{top}%"
 						style:rotate="{TURNS[i % 4]}deg"
-						viewBox="1 1 22 22"
-						stroke-linejoin="round"
 					>
-						<path d={ARROW} />
+						<use href="#{arrowId}" />
 					</svg>
 				{/each}
 			</div>

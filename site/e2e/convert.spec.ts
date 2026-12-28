@@ -8,7 +8,7 @@ import {
 	ZipReader,
 	ZipWriter
 } from '@zip.js/zip.js';
-import { pairs } from '../src/lib/games.ts';
+import { games, pairs } from '../src/lib/games.ts';
 
 const sample = (path: string) =>
 	readFileSync(
@@ -345,21 +345,58 @@ test('everything works from the keyboard', async ({ page, browserName }) => {
 });
 
 test('every conversion has its own page', async ({ page }) => {
-	// It opens 24 pages, which takes WebKit a while.
+	// It opens 26 pages, which takes WebKit a while.
 	test.slow();
 	const sitemap = await (await page.request.get('/sitemap.xml')).text();
-	for (const { slug } of pairs) {
+
+	await page.goto('/');
+	const homeTitle = await page.title();
+	const homeDescription = (await page.locator('meta[name=description]').getAttribute('content'))!;
+	expect(homeTitle.length).toBeLessThanOrEqual(60);
+	expect(homeDescription.length).toBeLessThanOrEqual(155);
+	const homeLd = JSON.parse(
+		(await page.locator('script[type="application/ld+json"]').textContent())!
+	);
+	expect(homeLd['@graph'].map((node: { '@type': string }) => node['@type'])).toEqual([
+		'WebSite',
+		'WebApplication'
+	]);
+
+	await page.goto('/help/');
+	const helpTitle = await page.title();
+	const helpDescription = (await page.locator('meta[name=description]').getAttribute('content'))!;
+	expect(helpTitle.length).toBeLessThanOrEqual(60);
+	expect(helpDescription.length).toBeLessThanOrEqual(155);
+	const helpLd = JSON.parse(
+		(await page.locator('script[type="application/ld+json"]').textContent())!
+	);
+	expect(helpLd['@type']).toBe('FAQPage');
+
+	for (const { slug, from, to, kind } of pairs) {
 		const response = await page.goto(`/${slug}/`);
 		expect(response?.ok()).toBe(true);
 		const address = await page.locator('link[rel=canonical]').getAttribute('href');
 		expect(sitemap).toContain(`<loc>${address}</loc>`);
 		const data = await page.locator('script[type="application/ld+json"]').textContent();
 		expect(JSON.parse(data!)['@graph'][0].url).toBe(address);
-		for (const game of ['osu!mania', 'Quaver', 'Etterna'])
-			expect(
-				(await page.title()) +
-					(await page.locator('meta[name=description]').getAttribute('content'))
-			).toContain(game);
+		const title = await page.title();
+		const description = (await page.locator('meta[name=description]').getAttribute('content'))!;
+		expect(title.length, slug).toBeLessThanOrEqual(60);
+		expect(description.length, slug).toBeLessThanOrEqual(155);
+		for (const game of [games[from].name, games[to].name]) {
+			expect(title, `${slug} title`).toContain(game);
+			expect(description, `${slug} description`).toContain(game);
+		}
+		if (kind === 'skin') {
+			expect(description, `${slug} description`).toMatch(/skin/i);
+			expect(description, `${slug} description`).not.toContain('also converts maps');
+		}
+		const related = page.getByRole('navigation', { name: 'Related converters' }).locator('a');
+		expect(await related.count(), `${slug} related`).toBe(2);
+		for (const href of await related.evaluateAll((els) =>
+			els.map((el) => el.getAttribute('href')!)
+		))
+			expect((await page.request.get(href)).ok(), `${slug} -> ${href}`).toBe(true);
 		await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
 	}
 });

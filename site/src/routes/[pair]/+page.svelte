@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Page from '#lib/Page.svelte';
-	import { games } from '#lib/games.ts';
+	import { games, pairs } from '#lib/games.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -8,27 +8,20 @@
 	const from = $derived(games[pair.from]);
 	const to = $derived(games[pair.to]);
 	const output = $derived((pair.kind === 'skin' && to.skin) || to);
-	const keys = $derived(
-		![pair.from, pair.to].includes('etterna')
-			? 'from 1K to 10K'
-			: pair.kind === 'skin'
-				? 'in 4K and 7K'
-				: 'from 4K to 8K'
+	const reverse = $derived(
+		pairs.find((item) => item.kind === pair.kind && item.from === pair.to && item.to === pair.from)
 	);
-	const others = $derived(
-		Object.values(games)
-			.filter((game) => game !== from && game !== to)
-			.map(({ name }) => name)
-			.join(' and ')
+	const sibling = $derived(
+		pairs.find((item) => item.kind !== pair.kind && item.from === pair.from && item.to === pair.to)
 	);
 </script>
 
 <Page
-	title="{from.name} to {to.name} {pair.kind} converter | Watari"
-	description="Convert {from.name} {pair.kind}s {keys} to {to.name} in your browser, one or many at once, without uploading them. Watari also converts maps to and from {others}."
+	title={pair.title}
+	description={pair.description}
 	path="/{pair.slug}/"
-	heading="{from.name} to {to.name}{pair.kind === 'skin' ? ' skins' : ''}"
-	intro="Convert {from.name} {pair.kind}s {keys} into {output.output} files for {to.name}."
+	heading="{from.name} to {to.name} {pair.kind}s"
+	intro={pair.intro}
 	{pair}
 >
 	<div class="grid cols-fit-76 gap-10">
@@ -57,4 +50,21 @@
 			</section>
 		{/each}
 	</div>
+	<nav
+		aria-label="Related converters"
+		class="mt-8 flex flex-wrap items-center gap-x-6 gap-y-2 text-soft"
+	>
+		{#if reverse}
+			<a href="/{reverse.slug}/">
+				{games[reverse.from].name} to {games[reverse.to].name}
+				{reverse.kind} converter
+			</a>
+		{/if}
+		{#if sibling}
+			<a href="/{sibling.slug}/">
+				{games[sibling.from].name} to {games[sibling.to].name}
+				{sibling.kind} converter
+			</a>
+		{/if}
+	</nav>
 </Page>

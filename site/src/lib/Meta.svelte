@@ -14,6 +14,7 @@
 	<meta property="og:site_name" content="Watari" />
 	<meta property="og:type" content="website" />
 	<meta property="og:image" content="{origin}/social.png" />
+	<meta property="og:image:type" content="image/png" />
 	<meta property="og:image:width" content="1280" />
 	<meta property="og:image:height" content="640" />
 	<meta

@@ -34,13 +34,6 @@
 		{ game: 'etterna', files: '.ssc .sm .zip' },
 		{ game: 'malody', files: '.mcz .mc .msz .msp' }
 	];
-	/** The heading in parts, so that each game in it gets its logo. */
-	const parts = $derived(
-		heading.split(/(osu!mania|Quaver|Etterna|Malody)/).map((text) => ({
-			text,
-			game: formats.find(({ game }) => games[game].name === text)?.game
-		}))
-	);
 </script>
 
 <section
@@ -49,13 +42,7 @@
 >
 	<Notes {over} />
 	<div>
-		<h1 id="heading" class="mb-2 text-title font-black">
-			{#each parts as { text, game }, i (i)}
-				{#if game}
-					<span class="whitespace-nowrap"><GameIcon {game} /> {text}</span>
-				{:else}{text}{/if}
-			{/each}
-		</h1>
+		<h1 id="heading" class="mb-2 text-title font-black">{heading}</h1>
 		{#if intro}<p>{intro}</p>{/if}
 	</div>
 	<!-- All of it opens the files: the button reaches to its edges. -->

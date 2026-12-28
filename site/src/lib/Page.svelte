@@ -18,23 +18,54 @@
 
 	let { title, description, path, heading, intro, pair, children }: Props = $props();
 
+	const repo = 'https://github.com/iceyio/watari';
+
 	/** What search engines read about the page. */
 	const data = $derived({
 		'@context': 'https://schema.org',
-		'@graph': [
-			// Gives the name that is shown above the address in the results.
-			...(path === '/' ? [{ '@type': 'WebSite', name: 'Watari', url: `${origin}/` }] : []),
-			{
-				'@type': 'WebApplication',
-				name: pair ? title.replace(' | Watari', '') : 'Watari',
-				description,
-				url: origin + path,
-				image: `${origin}/social.png`,
-				applicationCategory: 'UtilitiesApplication',
-				operatingSystem: 'Any',
-				offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }
-			}
-		]
+		'@graph':
+			path === '/'
+				? [
+						{
+							'@type': 'WebSite',
+							'@id': `${origin}/#website`,
+							name: 'Watari',
+							url: `${origin}/`,
+							sameAs: [repo]
+						},
+						{
+							'@type': 'WebApplication',
+							'@id': `${origin}/#app`,
+							name: 'Watari',
+							description,
+							url: `${origin}/`,
+							image: `${origin}/social.png`,
+							applicationCategory: 'UtilitiesApplication',
+							operatingSystem: 'Any',
+							browserRequirements: 'Requires JavaScript and WebAssembly',
+							isAccessibleForFree: true,
+							softwareHelp: `${origin}/help/`,
+							sameAs: [repo],
+							isPartOf: { '@id': `${origin}/#website` },
+							offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }
+						}
+					]
+				: [
+						{
+							'@type': 'WebApplication',
+							name: pair ? pair.title.replace(' | Watari', '') : title.replace(' | Watari', ''),
+							description,
+							url: origin + path,
+							image: `${origin}/social.png`,
+							applicationCategory: 'UtilitiesApplication',
+							operatingSystem: 'Any',
+							browserRequirements: 'Requires JavaScript and WebAssembly',
+							isAccessibleForFree: true,
+							softwareHelp: `${origin}/help/`,
+							isPartOf: { '@id': `${origin}/#website` },
+							offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' }
+						}
+					]
 	});
 </script>
 
