@@ -960,6 +960,19 @@ describe('the preview of short holds', () => {
 });
 
 describe('missing and damaged files', () => {
+	it('takes a skin without a skin.ini for one of the latest version, as osu! does', async () => {
+		const files: Files = { ...osuSkin, 'mania-note2L.png': capped };
+		delete files['skin.ini'];
+		const height = async (more: Files) => {
+			const { out } = await convert({ ...files, ...more }, 'quaver');
+			return picture(out, '4k/HitObjects/note-holdbody-2.png').height;
+		};
+		// A piece of the long body, since it repeats from version 2.5 on.
+		expect(await height({})).toBe(16);
+		// Without a version in it, the file is one of version 1.
+		expect(await height({ 'skin.ini': '[General]\nName: x\n' })).toBe(4000);
+	});
+
 	it('draws plain pictures instead of copying those of the game', async () => {
 		for (const [files, target] of [
 			[{ 'skin.ini': osuIni('[Mania]\nKeys: 4') }, 'quaver'],

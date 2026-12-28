@@ -76,10 +76,11 @@ function columnStyle(column: number, keys: number): Style {
 	return Math.min(column, keys - 1 - column) % 2 === 0 ? '1' : '2';
 }
 
-/** The skin.ini, empty if the skin has none. */
+/** The skin.ini, or what stands for it if the skin has none. */
 export async function osuIni(folder: Folder): Promise<OsuIni> {
 	const text = await folder.text('skin.ini', 4 * 1024 * 1024);
-	return parseOsuIni(text ?? '');
+	// osu! takes a skin without the file for one of the latest version.
+	return parseOsuIni(text ?? 'Version: latest');
 }
 
 export async function readOsu(folder: Folder, ini: OsuIni, keyCounts: Some<number>): Promise<Skin> {
