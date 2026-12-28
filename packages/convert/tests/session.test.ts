@@ -418,6 +418,28 @@ test('Etterna skips unpacking later differing backgrounds and banners', async ()
 	expect(written).not.toContain('bn2.jpg');
 });
 
+test('a banner of any difficulty comes before the background in Etterna', async () => {
+	const base = sample('quaver/4K.qua').replace(/BackgroundFile:.*/, 'BackgroundFile: bg.jpg');
+	const [from, { songs }] = await open({
+		'0.qua': base,
+		'1.qua': `${base}\nBannerFile: bn.jpg\n`,
+		'bg.jpg': image,
+		'bn.jpg': image
+	});
+	const { file } = await from.convert(request(songs[0]!, 'etterna'));
+	const files = await unzip(file);
+	const [, chart] = [...files].find(([path]) => path.endsWith('.ssc'))!;
+	expect(chart).toContain('#BANNER:bn.jpg;');
+});
+
+test('a banner that is missing gives way to the background, and is still named without one', async () => {
+	const map = `${sample('quaver/4K.qua').replace(/BackgroundFile:.*/, 'BackgroundFile: bg.jpg')}\nBannerFile: gone.jpg\n`;
+	const [, both] = await open({ '0.qua': map, 'bg.jpg': image });
+	expect(both.songs[0]!.charts[0]!.banner).toBeNull();
+	const [, neither] = await open({ '0.qua': map });
+	expect(neither.songs[0]!.charts[0]!.banner).toBe('gone.jpg');
+});
+
 describe('what stops a batch', () => {
 	afterEach(() => vi.unstubAllGlobals());
 

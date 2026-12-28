@@ -573,7 +573,9 @@ test('the background and the banner can be chosen and removed', async ({ page })
 	const backdrop = page.locator('canvas.sticky');
 	await expect(backdrop).toBeVisible();
 	await expect(background).toContainText('bg.jpg');
-	await expect(banner).toContainText('None');
+	// Without a banner it is the background.
+	await expect(banner).toContainText('bg.jpg');
+	await expect(banner.locator('canvas')).toBeVisible();
 
 	const file = (name: string, buffer: Buffer) => ({ name, mimeType: 'image/png', buffer });
 	await page.getByLabel('Banner file').setInputFiles(file('text.png', Buffer.from('text')));

@@ -95,6 +95,13 @@ describe.each(directions(games))('a map from %s to %s', (from, to) => {
 		// The one of the map is not needed any more.
 		expect(names).not.toContain('bg.jpg');
 
+		// A map without a banner gets its background, whichever that is.
+		const [own] = (await convert()).charts;
+		expect(own).toMatchObject({ background: 'bg.jpg', banner: banners ? 'bg.jpg' : null });
+		const both = await convert({ background: { path: 'one.png', file } });
+		expect(both.charts[0]!.banner).toBe(banners ? 'one.png' : null);
+		expect((await convert({ banner: null })).charts[0]!.banner).toBeNull();
+
 		const removed = await convert({ background: null, banner: null });
 		for (const chart of removed.charts)
 			expect(chart).toMatchObject({ background: null, banner: null });

@@ -243,6 +243,15 @@ export class Session {
 			const media = new Media(song, group);
 			if (game === 'etterna')
 				for (const chart of charts) chart.background = media.background(chart.background);
+			// The background is the banner then.
+			for (const chart of charts)
+				if (
+					chart.banner &&
+					chart.background &&
+					!media.has(chart.banner) &&
+					media.has(chart.background)
+				)
+					chart.banner = null;
 			song.bytes = media.bytes();
 			this.#songs.push({ song, group });
 		}
@@ -474,6 +483,10 @@ export class Session {
 				...(!shared && chartReq.previewMs !== undefined && { previewMs: chartReq.previewMs })
 			});
 		}
+		// Etterna shows no picture in the list of songs otherwise. Quaver takes the background by itself.
+		if (songBanner !== null)
+			for (const chart of charts)
+				chart.banner ??= shared ? (firstBanner ?? firstBg) : chart.background;
 		if (charts.length === 0 && request.charts.length > 0)
 			throw new InputError(`No difficulty is left. ${[...unsupported].join(' ')}`);
 		const {
@@ -670,6 +683,10 @@ class Media {
 	async audioBlob(chart: Chart): Promise<Blob | null> {
 		const source = this.#findAudio(chart);
 		return source ? source.read() : null;
+	}
+
+	has(reference: string): boolean {
+		return this.#find(reference) !== undefined;
 	}
 
 	/** Without the file that a chart names, Etterna looks for a picture that is called like one. */

@@ -107,7 +107,8 @@
 		}
 		const choice = edit.pictures[kind];
 		if (choice === null) return 'None';
-		if (choice === 'keep') return chart[kind] || 'None';
+		if (choice === 'keep')
+			return chart[kind] || (kind === 'banner' ? songMediaName(chart, 'background') : 'None');
 		return choice.path;
 	}
 
@@ -480,6 +481,7 @@
 						() => edit.pictures[kind],
 						(choice) => (edit.pictures = { ...edit.pictures, [kind]: choice })
 					}
+					instead={kind === 'banner' ? edit.pictures.background : null}
 					{onchange}
 				/>
 			{/if}

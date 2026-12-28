@@ -21,10 +21,21 @@
 		single: boolean;
 		client: Client;
 		choice: PictureChoice;
+		/** What a difficulty without a picture gets: the choice for the background, for banners. */
+		instead?: PictureChoice;
 		onchange: () => void;
 	}
 
-	let { label, kind, charts, single, client, choice = $bindable(), onchange }: Props = $props();
+	let {
+		label,
+		kind,
+		charts,
+		single,
+		client,
+		choice = $bindable(),
+		instead = null,
+		onchange
+	}: Props = $props();
 
 	let picker = $state<HTMLInputElement>();
 	let chooser = $state<HTMLButtonElement>();
@@ -60,19 +71,28 @@
 		shownImage = null;
 	});
 
-	const own = $derived(charts.find((chart) => chart[kind]));
-	const several = $derived(!single && new Set(charts.map((chart) => chart[kind])).size > 1);
+	function nameIn(chart: Chart): string | null {
+		if (chart[kind] || instead === null) return chart[kind];
+		return instead === 'keep' ? chart.background : instead.path;
+	}
+	const own = $derived(charts.find((chart) => chart[kind]) ?? charts.find(nameIn));
+	const several = $derived(!single && new Set(charts.map(nameIn)).size > 1);
 	const name = $derived(
-		choice === null ? '' : choice === 'keep' ? (own?.[kind] ?? '') : choice.path
+		choice === null ? '' : choice === 'keep' ? ((own && nameIn(own)) ?? '') : choice.path
 	);
 	/** What to show. A number stays the same when another difficulty is renamed or left out. */
-	const shown = $derived(choice === 'keep' ? (several ? undefined : own?.id) : choice);
+	const shown = $derived.by(() => {
+		if (choice !== 'keep') return choice;
+		if (several || !own) return undefined;
+		return own[kind] || !instead || instead === 'keep' ? own.id : instead;
+	});
+	const shownKind = $derived(own?.[kind] ? kind : 'background');
 	const text = $derived(
 		choice === 'keep' && several ? 'Each difficulty keeps its own' : missing || name || 'None'
 	);
 
 	$effect(() => {
-		const source = typeof shown === 'number' ? { chart: shown, kind } : shown;
+		const source = typeof shown === 'number' ? { chart: shown, kind: shownKind } : shown;
 		missing = '';
 		if (ready && source && 'file' in source && source.file === ready.file) {
 			const found = ready.image;
@@ -91,7 +111,8 @@
 			},
 			(error: unknown) => {
 				if (current && error instanceof InputError && !(error instanceof Cancelled))
-					missing = error.message;
+					// The box of the background says what is wrong with it.
+					missing = 'file' in source || source.kind === kind ? error.message : 'None';
 			}
 		);
 		return () => {
