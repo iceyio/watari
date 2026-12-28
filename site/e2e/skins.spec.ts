@@ -625,7 +625,7 @@ test('dropdowns are styled, work from the keyboard and fit at 320 wide', async (
 		'true'
 	);
 
-	await page.getByText('Layout in 4K').click();
+	await page.getByText('Layout', { exact: true }).click();
 	await expect(scroll).toHaveAttribute('aria-expanded', 'false');
 	await expect(scrollList).toHaveCount(0);
 
@@ -725,13 +725,16 @@ test('key-count pills select preview independently of checkboxes and work from k
 	const fourPill = page.locator('.key-pill').filter({ hasText: '4K' });
 	const sevenPill = page.locator('.key-pill').filter({ hasText: '7K' });
 	await expect(fourPill).toHaveAttribute('aria-current', 'true');
-	await expect(page.getByRole('heading', { name: '4K, to scale' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Preview', exact: true })).toBeVisible();
+	const canvas = page.locator('canvas');
+	const picture = () => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
+	const four = await picture();
 
 	// Clicking the 7K pill switches the preview.
 	await sevenPill.getByRole('button', { name: 'Preview 7K' }).click();
 	await expect(sevenPill).toHaveAttribute('aria-current', 'true');
 	await expect(fourPill).not.toHaveAttribute('aria-current', 'true');
-	await expect(page.getByRole('heading', { name: '7K, to scale' })).toBeVisible();
+	await expect.poll(picture).not.toBe(four);
 
 	// Unchecking 4K checkbox does not switch the preview back.
 	await fourPill.getByRole('checkbox', { name: '4K' }).uncheck();
@@ -741,7 +744,7 @@ test('key-count pills select preview independently of checkboxes and work from k
 	await fourPill.getByRole('button', { name: 'Preview 4K' }).focus();
 	await page.keyboard.press('Enter');
 	await expect(fourPill).toHaveAttribute('aria-current', 'true');
-	await expect(page.getByRole('heading', { name: '4K, to scale' })).toBeVisible();
+	await expect.poll(picture).toBe(four);
 });
 
 test('custom skin hit sounds support drop auto-match, validation, Web Audio preview, clear and export', async ({
@@ -939,7 +942,7 @@ test('batch skin conversion unwraps custom hit sound files safely over postMessa
 	await page.getByRole('radio', { name: /Quaver/ }).check();
 	await page.getByRole('button', { name: 'Edit Skin: Sample skin' }).click();
 	// This box comes with the preview and moves the ones below it.
-	await expect(page.getByRole('group', { name: 'All key counts' })).toBeVisible();
+	await expect(page.getByRole('group', { name: 'Layout' })).toBeVisible();
 	await pick(page, 'Hit sounds', 'Custom files');
 	const group = page.getByRole('group', { name: 'Custom hit sounds' });
 	await group.getByLabel('Normal hit sound file').setInputFiles({

@@ -252,7 +252,7 @@
 	{#if shown && own}
 		<div class="grid grid-cols-1 items-start gap-6 md:grid-cols-[24rem_minmax(0,1fr)]">
 			<section class="grid gap-3" aria-label="Preview">
-				<h2 class="md:leading-11">{shown.keys}K, to scale</h2>
+				<h2 class="md:leading-11">Preview</h2>
 				{#if look && look.keys === shown.keys}
 					<SkinPreview
 						{look}
@@ -273,7 +273,7 @@
 						class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3"
 						oninput={onchange}
 					>
-						<legend class="mb-0">Layout in {shown.keys}K</legend>
+						<legend class="mb-0">Layout</legend>
 						<button
 							type="button"
 							class="btn"
@@ -307,11 +307,6 @@
 									(value) => (shown.tuning[key] = value)
 								)}
 							{/each}
-						</div>
-					</fieldset>
-					{#if sizes.length > 0}
-						<fieldset class="grid cols-fit-48 gap-x-4 gap-y-3" oninput={onchange}>
-							<legend class="col-span-full mb-0">All key counts</legend>
 							{#each sizes as { key, label } (key)}
 								{@render slider(
 									{ key, label },
@@ -321,8 +316,8 @@
 									(value) => (edit.sizes[key] = value)
 								)}
 							{/each}
-						</fieldset>
-					{/if}
+						</div>
+					</fieldset>
 				{/if}
 				<fieldset class="fl-grid grid cols-fit-48 gap-4" oninput={onchange}>
 					<legend class={['col-span-full mb-0', !tunable && 'md:leading-11']}>Details</legend>

@@ -7,7 +7,7 @@
 	description="Convert osu!mania, Quaver, Etterna / StepMania and Malody maps and skins for 4K, 7K (1K to 10K) with SV, BPM, hitsounds and keysounds."
 	path="/"
 	heading="Convert maps and skins"
-	intro="For osu!mania, Quaver, Etterna / StepMania and Malody."
+	intro="For osu!mania, Quaver, Etterna / StepMania and Malody"
 >
 	<div>
 		<h2>What is converted, and what is not</h2>

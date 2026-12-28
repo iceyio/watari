@@ -109,7 +109,7 @@ export const pairs: Pair[] = [
 		title: 'osu!mania to Quaver map converter (.osz to .qp) | Watari',
 		description:
 			'Convert osu!mania .osz and .osu beatmaps (1K to 10K) into Quaver .qp files in your browser, keeping SV, BPM and keysounds. Nothing is uploaded.',
-		intro: 'Convert osu!mania .osz and .osu beatmaps from 1K to 10K into .qp files for Quaver.',
+		intro: 'Convert osu!mania .osz and .osu beatmaps from 1K to 10K into .qp files for Quaver',
 		kept: [
 			both,
 			'Every note and hold, to the millisecond.',
@@ -140,7 +140,7 @@ export const pairs: Pair[] = [
 		title: 'Quaver to osu!mania map converter (.qp to .osz) | Watari',
 		description:
 			'Convert Quaver .qp and .qua maps (1K to 10K) into osu!mania .osz beatmaps in your browser, keeping SV, BPM, keysounds and hitsounds. Nothing uploaded.',
-		intro: 'Convert Quaver .qp and .qua maps from 1K to 10K into .osz beatmaps for osu!mania.',
+		intro: 'Convert Quaver .qp and .qua maps from 1K to 10K into .osz beatmaps for osu!mania',
 		kept: [
 			both,
 			'Every note and hold, to the millisecond.',
@@ -171,7 +171,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert osu!mania .osz and .osu beatmaps (4K to 8K) into Etterna and StepMania .ssc simfiles in your browser, with SV and timing per difficulty.',
 		intro:
-			'Convert osu!mania .osz and .osu beatmaps from 4K to 8K into .ssc simfiles (.zip) for Etterna and StepMania.',
+			'Convert osu!mania .osz and .osu beatmaps from 4K to 8K into .ssc simfiles (.zip) for Etterna and StepMania',
 		kept: [
 			'The whole set in one song folder, every difficulty with its own name.',
 			'Title and artist in both scripts.',
@@ -208,7 +208,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert Etterna and StepMania .sm and .ssc simfiles (4K to 8K) into osu!mania .osz beatmaps in your browser, with stops, warps and SV worked out.',
 		intro:
-			'Convert Etterna and StepMania .sm and .ssc simfiles from 4K to 8K into .osz beatmaps for osu!mania.',
+			'Convert Etterna and StepMania .sm and .ssc simfiles from 4K to 8K into .osz beatmaps for osu!mania',
 		kept: [
 			both,
 			'Times, to the nearest millisecond, with stops, delays and warps worked out.',
@@ -239,7 +239,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert Quaver .qp and .qua maps (4K to 8K) into Etterna and StepMania .ssc simfiles in your browser, keeping mines, SV and timing per difficulty.',
 		intro:
-			'Convert Quaver .qp and .qua maps from 4K to 8K into .ssc simfiles (.zip) for Etterna and StepMania.',
+			'Convert Quaver .qp and .qua maps from 4K to 8K into .ssc simfiles (.zip) for Etterna and StepMania',
 		kept: [
 			'Mines. Etterna has them too, unlike osu!mania.',
 			'Scroll velocity, also in maps that Quaver has normalised. It does not show with CMod.',
@@ -276,7 +276,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert Etterna and StepMania .sm and .ssc simfiles (4K to 8K) into Quaver .qp files in your browser, keeping mines, SV, stops and warps.',
 		intro:
-			'Convert Etterna and StepMania .sm and .ssc simfiles from 4K to 8K into .qp files for Quaver.',
+			'Convert Etterna and StepMania .sm and .ssc simfiles from 4K to 8K into .qp files for Quaver',
 		kept: [
 			both,
 			'Mines, and scroll velocity from #SCROLLS.',
@@ -306,8 +306,7 @@ export const pairs: Pair[] = [
 		title: 'Malody to osu!mania map converter (.mcz to .osz) | Watari',
 		description:
 			'Convert Malody .mcz and .mc Key mode charts (1K to 10K) into osu!mania .osz beatmaps in your browser, keeping SV, BPM and keysounds. Nothing uploaded.',
-		intro:
-			'Convert Malody .mcz and .mc Key mode charts from 1K to 10K into .osz beatmaps for osu!mania.',
+		intro: 'Convert Malody .mcz and .mc charts from 1K to 10K into .osz beatmaps for osu!mania',
 		kept: [
 			both,
 			'Every note and hold, worked out from the beats of the chart and rounded once, to the millisecond.',
@@ -333,7 +332,7 @@ export const pairs: Pair[] = [
 		title: 'Malody to Quaver map converter (.mcz to .qp) | Watari',
 		description:
 			'Convert Malody .mcz and .mc Key mode charts (1K to 10K) into Quaver .qp files in your browser, keeping SV, BPM and keysounds without drift.',
-		intro: 'Convert Malody .mcz and .mc Key mode charts from 1K to 10K into .qp files for Quaver.',
+		intro: 'Convert Malody .mcz and .mc charts from 1K to 10K into .qp files for Quaver',
 		kept: [
 			both,
 			'Notes, holds and BPM changes from 1K to 10K.',
@@ -360,7 +359,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert Malody .mcz and .mc Key mode charts (4K to 8K) into Etterna and StepMania .ssc simfiles in your browser, keeping beat snaps and SV.',
 		intro:
-			'Convert Malody .mcz and .mc Key mode charts from 4K to 8K into .ssc simfiles (.zip) for Etterna and StepMania.',
+			'Convert Malody .mcz and .mc charts from 4K to 8K into .ssc simfiles (.zip) for Etterna and StepMania',
 		kept: [
 			'Charts with 4 to 8 keys, all in one song folder and each with its own name.',
 			'The snap of the notes. Malody and Etterna both count in beats, so usual snaps stay exactly on the grid.',
@@ -387,8 +386,7 @@ export const pairs: Pair[] = [
 		title: 'osu!mania to Malody map converter (.osz to .mcz) | Watari',
 		description:
 			'Convert osu!mania .osz and .osu beatmaps (1K to 10K) into Malody .mcz Key mode charts in your browser, keeping SV, BPM and keysounds. Nothing uploaded.',
-		intro:
-			'Convert osu!mania .osz and .osu beatmaps from 1K to 10K into .mcz Key mode charts for Malody.',
+		intro: 'Convert osu!mania .osz and .osu beatmaps from 1K to 10K into .mcz charts for Malody',
 		kept: [
 			'The whole set in one .mcz file, with audio, background, preview point and both titles.',
 			'Every note and hold, placed on the beats that Malody counts in.',
@@ -414,7 +412,7 @@ export const pairs: Pair[] = [
 		title: 'Quaver to Malody map converter (.qp to .mcz) | Watari',
 		description:
 			'Convert Quaver .qp and .qua maps (1K to 10K) into Malody .mcz Key mode charts in your browser, keeping SV, BPM and keysounds. Nothing is uploaded.',
-		intro: 'Convert Quaver .qp and .qua maps from 1K to 10K into .mcz Key mode charts for Malody.',
+		intro: 'Convert Quaver .qp and .qua maps from 1K to 10K into .mcz charts for Malody',
 		kept: [
 			'All difficulties from 1K to 10K, with audio, background and preview point.',
 			'Scroll velocity, also in maps that Quaver has normalised.',
@@ -441,7 +439,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert Etterna and StepMania .sm and .ssc simfiles (4K to 8K) into Malody .mcz Key mode charts in your browser, keeping beat snaps and SV.',
 		intro:
-			'Convert Etterna and StepMania .sm and .ssc simfiles from 4K to 8K into .mcz Key mode charts for Malody.',
+			'Convert Etterna and StepMania .sm and .ssc simfiles from 4K to 8K into .mcz charts for Malody',
 		kept: [
 			'Snaps. Both games count in beats, so 4ths to 192nds stay what they are.',
 			'Scroll velocity from #SCROLLS, and stops, delays and warps worked out into times.',
@@ -470,7 +468,7 @@ export const pairs: Pair[] = [
 		title: 'osu!mania to Quaver skin converter (.osk to .qs) | Watari',
 		description:
 			'Convert osu!mania .osk skins (1K to 10K) into Quaver .qs skins in your browser, with a preview to adjust hit position, column width and hitsounds.',
-		intro: 'Convert osu!mania .osk skins from 1K to 10K into .qs skin files for Quaver.',
+		intro: 'Convert osu!mania .osk skins from 1K to 10K into .qs skin files for Quaver',
 		kept: [
 			'Notes, holds, receptors, column lights, hit lighting, judgements and digits for 1K to 10K.',
 			'Hit position, column width, judgement and combo position, worked out from what osu! shows.',
@@ -503,7 +501,7 @@ export const pairs: Pair[] = [
 		title: 'Quaver to osu!mania skin converter (.qs to .osk) | Watari',
 		description:
 			'Convert Quaver .qs skins (1K to 10K) into osu!mania .osk skins in your browser, with a preview to choose note colour, scroll direction and layout.',
-		intro: 'Convert Quaver .qs skins from 1K to 10K into .osk skin files for osu!mania.',
+		intro: 'Convert Quaver .qs skins from 1K to 10K into .osk skin files for osu!mania',
 		kept: [
 			'Notes, holds, receptors, column lights, hit lighting, judgements and digits for 1K to 10K.',
 			'Arrows turned by column, note sheets and images shared between key counts.',
@@ -536,7 +534,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert osu!mania .osk skins (4K and 7K) into Etterna and StepMania noteskins in your browser, keeping notes, holds, receptors and hit lighting.',
 		intro:
-			'Convert osu!mania .osk skins in 4K and 7K into noteskins (.zip) for Etterna and StepMania.',
+			'Convert osu!mania .osk skins in 4K and 7K into noteskins (.zip) for Etterna and StepMania',
 		kept: [
 			'Notes, holds and keys, which Etterna calls receptors, for 4K and 7K.',
 			'The light of the stage, hit lighting and hold lighting.',
@@ -568,7 +566,7 @@ export const pairs: Pair[] = [
 		title: 'Quaver to Etterna noteskin converter (.qs) | Watari',
 		description:
 			'Convert Quaver .qs skins (4K and 7K) into Etterna and StepMania noteskins in your browser, keeping rhythm colours, holds, receptors and lighting.',
-		intro: 'Convert Quaver .qs skins in 4K and 7K into noteskins (.zip) for Etterna and StepMania.',
+		intro: 'Convert Quaver .qs skins in 4K and 7K into noteskins (.zip) for Etterna and StepMania',
 		kept: [
 			'A colour for each rhythm, from 4th to 64th notes.',
 			'Arrows that Quaver turns by column, and pictures shared between key counts.',
@@ -602,7 +600,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert Etterna and StepMania noteskins (4K and 7K) into Quaver .qs skins in your browser, keeping rhythm colours with a preview. Scripts never run.',
 		intro:
-			'Convert Etterna and StepMania noteskins (.zip) in 4K and 7K into .qs skin files for Quaver.',
+			'Convert Etterna and StepMania noteskins (.zip) in 4K and 7K into .qs skin files for Quaver',
 		kept: [
 			'Notes, holds and receptors of noteskins for 4K (dance) and 7K (kb7).',
 			'Colours by rhythm.',
@@ -635,7 +633,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert Etterna and StepMania noteskins (4K and 7K) into osu!mania .osk skins in your browser, picking note colour and layout. Scripts never run.',
 		intro:
-			'Convert Etterna and StepMania noteskins (.zip) in 4K and 7K into .osk skin files for osu!mania.',
+			'Convert Etterna and StepMania noteskins (.zip) in 4K and 7K into .osk skin files for osu!mania',
 		kept: [
 			'Notes, holds and receptors of noteskins for 4K (dance) and 7K (kb7).',
 			'Hit lighting, and hold lighting if all columns share one picture.',
@@ -666,7 +664,7 @@ export const pairs: Pair[] = [
 		title: 'Malody to osu!mania skin converter (.msz/.msp) | Watari',
 		description:
 			'Convert Malody .msz and .msp skins (1K to 10K) into osu!mania .osk skins in your browser, with a preview to adjust layout, judgements and hitsounds.',
-		intro: 'Convert Malody .msz and .msp skins from 1K to 10K into .osk skin files for osu!mania.',
+		intro: 'Convert Malody .msz and .msp skins from 1K to 10K into .osk skin files for osu!mania',
 		kept: [
 			'Notes, holds, keys, column lights, hit lighting, judgements and digits of the Key mode, 1K to 10K.',
 			'Hit position, column widths and spacing, judgement and combo position, worked out from the layout.',
@@ -694,7 +692,7 @@ export const pairs: Pair[] = [
 		title: 'Malody to Quaver skin converter (.msz/.msp) | Watari',
 		description:
 			'Convert Malody .msz and .msp skins (1K to 10K) into Quaver .qs skins in your browser, with a preview for the stage, hit lighting and hitsounds.',
-		intro: 'Convert Malody .msz and .msp skins from 1K to 10K into .qs skin files for Quaver.',
+		intro: 'Convert Malody .msz and .msp skins from 1K to 10K into .qs skin files for Quaver',
 		kept: [
 			'Notes, holds, keys, column lights, hit lighting, judgements and digits, 1K to 10K.',
 			'The pictures behind and beside the notes, joined into the stage of Quaver.',
@@ -723,7 +721,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert Malody .msz and .msp skins (4K and 7K) into Etterna and StepMania noteskins in your browser, keeping notes, holds, receptors and lighting.',
 		intro:
-			'Convert Malody .msz and .msp skins in 4K and 7K into noteskins (.zip) for Etterna and StepMania.',
+			'Convert Malody .msz and .msp skins in 4K and 7K into noteskins (.zip) for Etterna and StepMania',
 		kept: [
 			'Notes, holds and keys, which Etterna calls receptors, for 4K and 7K.',
 			'Column lights, and the lighting of hits and holds.',
@@ -755,7 +753,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert osu!mania .osk skins into Malody 4.3.7 (.msz, 1K to 10K) or Malody V (.msp, 4K to 10K) in your browser, with a preview to adjust layout.',
 		intro:
-			'Convert osu!mania .osk skins into .msz (4.3.7, 1K to 10K) or .msp (V, 4K to 10K) files for Malody.',
+			'Convert osu!mania .osk skins into .msz (4.3.7, 1K to 10K) or .msp (V, 4K to 10K) files for Malody',
 		kept: [
 			'Notes, holds, keys, stage, column lights, hit lighting and digits for 1K to 10K, in Malody V from 4K.',
 			'Hit position, column width, judgement and combo position, worked out from what osu! shows.',
@@ -788,7 +786,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert Quaver .qs skins into Malody 4.3.7 (.msz, 1K to 10K) or Malody V (.msp, 4K to 10K) in your browser, picking note colour and layout.',
 		intro:
-			'Convert Quaver .qs skins into .msz (4.3.7, 1K to 10K) or .msp (V, 4K to 10K) files for Malody.',
+			'Convert Quaver .qs skins into .msz (4.3.7, 1K to 10K) or .msp (V, 4K to 10K) files for Malody',
 		kept: [
 			'Notes, holds, receptors, stage, hit lighting, judgements and digits for 1K to 10K, in Malody V from 4K.',
 			'The colours of the column lights, painted into their pictures.',
@@ -821,7 +819,7 @@ export const pairs: Pair[] = [
 		description:
 			'Convert Etterna and StepMania noteskins (4K and 7K) into Malody .msz or .msp skins in your browser, keeping notes, holds, receptors and lighting.',
 		intro:
-			'Convert Etterna and StepMania noteskins (.zip) in 4K and 7K into .msz (4.3.7) or .msp (V) skins for Malody.',
+			'Convert Etterna and StepMania noteskins (.zip) in 4K and 7K into .msz (4.3.7) or .msp (V) skins for Malody',
 		kept: [
 			'Notes, holds and receptors of noteskins for 4K (dance) and 7K (kb7).',
 			'Hit lighting, and hold lighting if all columns share one picture.',
