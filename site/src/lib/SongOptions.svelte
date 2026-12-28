@@ -15,7 +15,13 @@
 	import PictureField from './PictureField.svelte';
 	import Preview from './Preview.svelte';
 	import Select from './Select.svelte';
-	import { previewProblem, twoScripts, type RowEdit, type SongEdit } from './edits.svelte.ts';
+	import {
+		parsePreviewTime,
+		previewProblem,
+		twoScripts,
+		type RowEdit,
+		type SongEdit
+	} from './edits.svelte.ts';
 
 	interface Props {
 		song: Song;
@@ -468,7 +474,15 @@
 
 	<fieldset class="grid cols-fit-56 gap-4">
 		<legend class="col-span-full mb-0">Media</legend>
-		<AudioField charts={picked} {client} bind:choice={edit.audio} {onchange} />
+		<AudioField
+			charts={picked}
+			{client}
+			start={parsePreviewTime(edit.preview) ??
+				(edit.previewEdited ? null : picked[0]?.previewMs) ??
+				0}
+			bind:choice={edit.audio}
+			{onchange}
+		/>
 		{#each [{ kind: 'background', label: 'Background' }, { kind: 'banner', label: 'Banner' }] as const as { kind, label } (kind)}
 			{#if kind === 'background' || (target !== 'osu' && target !== 'malody')}
 				<PictureField

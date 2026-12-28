@@ -1015,7 +1015,7 @@ test('audio box click plays preview with icon replace button, and convert button
 	const playBtn = audioGroup.getByRole('button', { name: 'Play audio preview' });
 	await expect(playBtn).toBeVisible();
 	await expect(playBtn).toHaveText('');
-	await expect(audioGroup).toContainText('audio.mp3 · 0:00');
+	await expect(audioGroup).toContainText('audio.mp3');
 	await expect(audioGroup.getByRole('button', { name: 'Choose audio' })).toBeVisible();
 	expect(
 		await audioGroup.locator('.media-box').evaluate((el) => getComputedStyle(el).borderTopStyle)
@@ -1122,7 +1122,7 @@ test('times that cannot be used are refused or kept in range', async ({ page }) 
 	expect(text).toMatch(/^SongPreviewTime: 10500$/m);
 });
 
-test('audio is only decoded in full to be played, and a large file not at all before', async ({
+test('audio plays from the preview time without being decoded in full, and shows where it is', async ({
 	page
 }) => {
 	await page.addInitScript(() => {
@@ -1152,23 +1152,81 @@ test('audio is only decoded in full to be played, and a large file not at all be
 	const audio = page.getByRole('group', { name: 'Audio' });
 	const play = audio.getByRole('button', { name: 'Play audio preview' });
 	const pause = audio.getByRole('button', { name: 'Pause audio preview' });
-	const map = sample('osu/mania_4k.osu');
+	const position = audio.getByRole('slider', { name: 'Position in the song' });
+	const at = () => position.evaluate((input: HTMLInputElement) => input.valueAsNumber);
+	const map = sample('osu/mania_4k.osu').replace(/^PreviewTime:.*$/m, 'PreviewTime: 20000');
 	await page.goto('/osu-mania-to-quaver-map-converter/');
 	await choose(page, 'large.osz', await zip({ '4.osu': map, 'audio.mp3': wav(10_600_000) }));
-	await expect(play).toBeVisible();
-	expect(await rates()).toBeUndefined();
+	await expect(position).toHaveAttribute('aria-valuetext', '0:20 of 0:55');
 	await play.click();
 	await expect(pause).toBeVisible();
-	await expect(audio).toContainText('audio.mp3 · 0:55');
+	await expect.poll(at).toBeGreaterThan(20.2);
+	await position.fill('40');
+	await expect.poll(at).toBeGreaterThan(40.1);
+	await pause.click();
+	await expect(play).toBeVisible();
+	const stopped = await at();
+	expect(stopped).toBeLessThan(50);
+	// It goes on from there.
+	await play.click();
+	await expect.poll(at).toBeGreaterThan(stopped);
+	await pause.click();
+	await page.getByRole('textbox', { name: 'Preview time' }).fill('0:05');
+	await expect(position).toHaveAttribute('aria-valuetext', '0:05 of 0:55');
+	expect(await rates()).toBeUndefined();
 
 	await page.reload();
+	// The preview time is after the end.
 	await choose(page, 'small.osz', await zip({ '4.osu': map, 'audio.mp3': wav(960_000) }));
-	await expect(audio).toContainText('audio.mp3 · 0:05');
+	await expect(position).toHaveAttribute('aria-valuetext', '0:00 of 0:05');
 	await expect(audio.locator('.waveform')).toBeVisible();
-	expect(await rates()).toBe('8000 ');
 	await play.click();
 	await expect(pause).toBeVisible();
-	expect(await rates()).toMatch(/^8000 (44100|48000) $/);
+	expect(await rates()).toBe('8000 ');
+});
+
+test('audio pressed at once starts at the preview time, and another file waits for its own press', async ({
+	page
+}) => {
+	await page.addInitScript(() => {
+		new MutationObserver((_, observer) => {
+			const play = document.querySelector<HTMLElement>('[aria-label="Play audio preview"]');
+			if (!play) return;
+			observer.disconnect();
+			play.click();
+		}).observe(document, { childList: true, subtree: true });
+	});
+	const wav = Buffer.alloc(44 + 16_000 * 30);
+	wav.write('RIFF', 0);
+	wav.writeUInt32LE(wav.length - 8, 4);
+	wav.write('WAVEfmt ', 8);
+	wav.writeUInt32LE(16, 16);
+	wav.writeUInt16LE(1, 20);
+	wav.writeUInt16LE(1, 22);
+	wav.writeUInt32LE(8000, 24);
+	wav.writeUInt32LE(16_000, 28);
+	wav.writeUInt16LE(2, 32);
+	wav.writeUInt16LE(16, 34);
+	wav.write('data', 36);
+	wav.writeUInt32LE(wav.length - 44, 40);
+	const map = sample('osu/mania_4k.osu').replace(/^PreviewTime:.*$/m, 'PreviewTime: 10000');
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(page, 'set.osz', await zip({ '4.osu': map, 'audio.mp3': wav }));
+	const audio = page.getByRole('group', { name: 'Audio' });
+	const position = audio.getByRole('slider', { name: 'Position in the song' });
+	const at = () => position.evaluate((input: HTMLInputElement) => input.valueAsNumber);
+	await expect(audio.getByRole('button', { name: 'Pause audio preview' })).toBeVisible();
+	await expect.poll(at).toBeGreaterThan(10.1);
+
+	await page
+		.getByLabel('Audio file', { exact: true })
+		.setInputFiles({ name: 'other.wav', mimeType: 'audio/wav', buffer: wav });
+	await expect(audio).toContainText('other.wav');
+	await expect(position).toHaveAttribute('aria-valuetext', '0:10 of 0:30');
+	// Long enough for it to begin.
+	await page.waitForTimeout(500);
+	await expect(audio.getByRole('button', { name: 'Play audio preview' })).toBeVisible();
+	expect(await at()).toBe(10);
 });
 
 test('leaving mid-load does not show a cancelled toast', async ({ page }) => {
@@ -1200,16 +1258,13 @@ test('media error toasts dismiss on unmount and audio cancel clears busy state',
 	page
 }) => {
 	await page.addInitScript(() => {
-		const win = window as Window & { __releaseDecode?: () => void };
+		const win = window as Window & { __releasePlay?: () => void };
 		const gate = new Promise<void>((resolve) => {
-			win.__releaseDecode = resolve;
+			win.__releasePlay = resolve;
 		});
-		const decode = BaseAudioContext.prototype.decodeAudioData;
-		BaseAudioContext.prototype.decodeAudioData = function (data, success, error) {
-			if (this instanceof AudioContext) {
-				return gate.then(() => decode.call(this, data, success, error));
-			}
-			return decode.call(this, data, success, error);
+		const { play } = HTMLMediaElement.prototype;
+		HTMLMediaElement.prototype.play = function () {
+			return gate.then(() => play.call(this));
 		};
 	});
 	const rate = 8000;
@@ -1264,9 +1319,7 @@ test('media error toasts dismiss on unmount and audio cancel clears busy state',
 	await expect(play).toHaveAttribute('aria-busy', 'false');
 	await play.click();
 	await expect(play).toHaveAttribute('aria-busy', 'true');
-	await page.evaluate(() =>
-		(window as Window & { __releaseDecode?: () => void }).__releaseDecode?.()
-	);
+	await page.evaluate(() => (window as Window & { __releasePlay?: () => void }).__releasePlay?.());
 	await expect(pause).toBeVisible();
 	await expect(pause).toHaveAttribute('aria-busy', 'false');
 });

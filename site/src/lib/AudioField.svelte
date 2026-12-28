@@ -10,42 +10,48 @@
 	import MediaIcon from './MediaIcon.svelte';
 	import { DropZone } from './dropzone.svelte.ts';
 	import { formatPreviewTime } from './edits.svelte.ts';
-	import { Player } from './player.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
 		/** The difficulties that are converted. */
 		charts: Chart[];
 		client: Client;
+		/** Where the song is played from, in milliseconds: the preview time. */
+		start: number;
 		choice: MediaChoice;
 		onchange: () => void;
 	}
 
-	let { charts, client, choice = $bindable(), onchange }: Props = $props();
+	let { charts, client, start, choice = $bindable(), onchange }: Props = $props();
 
 	const BAR_COUNT = 35;
-	/** While it is decoded, a song takes up to 50 MB per minute. A file above this size is only read to be played. */
+	/** The waveform needs the whole song decoded, 2 MB per minute. A file above this size has none. */
 	const LARGE = 10_000_000;
 
 	let picker = $state<HTMLInputElement>();
 	let chooser = $state<HTMLButtonElement>();
-	/** What can be played, null until it is known. */
-	let file = $state.raw<Blob | null>(null);
+	let audio = $state<HTMLAudioElement>();
+	/** The address of what can be played, empty until it is known. */
+	let url = $state('');
 	let bars = $state.raw<number[]>([]);
-	let duration = $state<number | null>(null);
-	let reading = $state(false);
+	let duration = $state(NaN);
+	let time = $state(0);
+	let paused = $state(true);
+	/** It was told to play and has not begun. */
+	let waiting = $state(false);
+	/** It was moved to the preview time, which has to wait for the duration. */
+	let placed = false;
 	/** Takes away what was wrong with the last file. */
 	let dismiss = () => {};
 	let gone = false;
-	let pausedAt = 0;
-	let playRun = 0;
 
 	function warn(text: string) {
 		dismiss();
 		if (!gone) dismiss = toast(text);
 	}
-	const player = new Player<'audio'>();
-	const playing = $derived(player.playing !== null);
+	const playing = $derived(!paused && !waiting);
+	const known = $derived(Number.isFinite(duration) && duration > 0);
+	const progress = $derived(known ? Math.min(1, time / duration) : 0);
 	const zone = new DropZone(([file]) => void pick(file));
 
 	const own = $derived(charts.find((chart) => chart.audio));
@@ -79,84 +85,96 @@
 		return peaks.map((peak) => Math.max(10, Math.round((peak / maxPeak) * 48)));
 	}
 
-	/** At this low rate a decoded song is a sixth as large, and it is not kept. To be played it is decoded again. */
+	/** At this low rate a decoded song is a sixth as large, and it is not kept. */
 	async function measure(blob: Blob): Promise<AudioBuffer> {
 		return new OfflineAudioContext(1, 1, 8000).decodeAudioData(await blob.arrayBuffer());
 	}
 
-	function show(decoded: AudioBuffer) {
-		duration = decoded.duration;
-		bars = buildWaveform(decoded);
-	}
-
-	function stop() {
-		playRun++;
-		reading = false;
-		player.stop();
-		pausedAt = 0;
+	function toStart() {
+		const from = start / 1000;
+		if (known) time = from < duration ? from : 0;
 	}
 
 	onDestroy(() => {
 		gone = true;
-		playRun++;
+		audio?.pause();
 		dismiss();
-		player.close();
 	});
 
 	$effect(() => {
 		const source = typeof shown === 'number' ? { chart: shown } : shown;
-		untrack(stop);
-		file = null;
+		untrack(() => audio?.pause());
+		// Its event is lost with the element, and the next one would play.
+		paused = true;
+		placed = false;
+		url = '';
 		bars = [];
-		duration = null;
+		duration = NaN;
+		time = 0;
+		waiting = false;
 		if (!source) return;
 		let current = true;
+		let made = '';
 		client
 			.audio(source)
 			.then(async (blob) => {
 				if (!current || !blob) return;
-				if (blob.size <= LARGE) {
-					const decoded = await measure(blob);
-					if (!current) return;
-					show(decoded);
-				}
-				file = blob;
+				url = made = URL.createObjectURL(blob);
+				if (blob.size > LARGE) return;
+				const decoded = await measure(blob);
+				if (current) bars = buildWaveform(decoded);
 			})
 			.catch(() => {
-				// What this browser cannot decode only has its name.
+				// What this browser cannot decode has no waveform.
 			});
 		return () => {
 			current = false;
+			if (made) URL.revokeObjectURL(made);
 		};
 	});
 
+	// Another preview time is heard with the next press on play.
+	$effect(() => {
+		void [start, known];
+		untrack(() => {
+			if (paused || !placed) toStart();
+			placed = known;
+		});
+	});
+
 	async function togglePlay() {
-		if (playing || reading) {
-			playRun++;
-			reading = false;
-			pausedAt = player.stop();
+		if (!audio) return;
+		if (!paused || waiting) {
+			audio.pause();
+			// The event for it comes later.
+			paused = true;
+			waiting = false;
 			return;
 		}
-		const blob = file;
-		if (!blob) return;
-		const from = pausedAt;
-		pausedAt = 0;
-		const mine = ++playRun;
-		reading = true;
+		const mine = url;
+		waiting = true;
 		try {
-			await player.play('audio', blob, from);
-			if (mine === playRun && file === blob && duration === null) {
-				const decoded = await player.decode(blob);
-				if (mine === playRun && file === blob && duration === null) show(decoded);
-			}
-		} catch {
-			if (gone || mine !== playRun || file !== blob) return;
-			file = null;
+			await audio.play();
+		} catch (error) {
+			// Paused, or another file was chosen.
+			if (gone || mine !== url || (error instanceof DOMException && error.name === 'AbortError'))
+				return;
+			broken();
+		} finally {
+			if (mine === url) waiting = false;
+		}
+	}
+
+	/** What this browser cannot play only has its name. */
+	function broken() {
+		if (!url) return;
+		if (waiting || !paused) {
 			warn(`This browser cannot play ${name}.`);
 			chooser?.focus();
-		} finally {
-			if (mine === playRun) reading = false;
 		}
+		waiting = false;
+		paused = true;
+		url = '';
 	}
 
 	async function pick(file: File | undefined) {
@@ -175,7 +193,6 @@
 
 	function set(next: MediaChoice) {
 		dismiss();
-		stop();
 		choice = next;
 		onchange();
 		chooser?.focus();
@@ -189,33 +206,44 @@
 			'media-box',
 			!name && 'is-empty',
 			name && 'is-audio',
-			name && !file && 'is-static',
+			name && !url && 'is-static',
 			zone.over && 'is-over'
 		]}
 		data-dropzone
 		role="presentation"
 		{...zone.handlers}
 	>
-		{#if name && file}
+		{#if name && url}
+			<audio
+				bind:this={audio}
+				bind:duration
+				bind:currentTime={time}
+				bind:paused
+				src={url}
+				preload="metadata"
+				onended={toStart}
+				onerror={broken}
+			></audio>
 			{#if bars.length > 0}
 				<div class="waveform pointer-events-none" aria-hidden="true">
 					{#each bars as height, index (index)}
-						<span style:height="{height}px"></span>
+						<span class={[index < progress * bars.length && 'is-played']} style:height="{height}px"
+						></span>
 					{/each}
 				</div>
 			{/if}
 			<button
 				type="button"
-				class="group/audio absolute inset-0 grid w-full cursor-pointer place-items-center rounded-[calc(var(--radius-control)-2px)]"
+				class="group/audio absolute inset-x-0 top-0 bottom-9 grid w-full cursor-pointer place-items-center rounded-[calc(var(--radius-control)-2px)]"
 				aria-label={playing ? 'Pause audio preview' : 'Play audio preview'}
 				aria-pressed={playing}
-				aria-busy={reading}
+				aria-busy={waiting}
 				onclick={togglePlay}
 			>
 				<svg
 					class={[
 						'size-12 rounded-full p-3 transition-colors',
-						reading && 'animate-pulse',
+						waiting && 'animate-pulse',
 						playing
 							? 'bg-accent text-page group-hover/audio:bg-accent-light'
 							: 'bg-[hsl(333_10%_30%/0.9)] text-ink group-hover/audio:bg-hover'
@@ -227,6 +255,29 @@
 					<path d={playing ? 'M6 5h4v14H6zM14 5h4v14h-4z' : 'M7 4.5v15L20 12z'} />
 				</svg>
 			</button>
+			<div class="absolute inset-x-3 bottom-0 flex items-center gap-2 text-sm tabular-nums">
+				<span aria-hidden="true">{formatPreviewTime(time * 1000)}</span>
+				<input
+					class="min-w-0 flex-1"
+					type="range"
+					min="0"
+					max={known ? duration : 1}
+					step="any"
+					disabled={!known}
+					style:--fill={progress}
+					value={time}
+					aria-label="Position in the song"
+					aria-valuetext={known
+						? `${formatPreviewTime(time * 1000)} of ${formatPreviewTime(duration * 1000)}`
+						: undefined}
+					oninput={(event) => {
+						// It changes nothing in the map.
+						event.stopPropagation();
+						time = event.currentTarget.valueAsNumber;
+					}}
+				/>
+				<span aria-hidden="true">{known ? formatPreviewTime(duration * 1000) : ''}</span>
+			</div>
 		{:else if name}
 			{#if choice === 'keep' && several}
 				<span class="pointer-events-none px-3 text-center font-semibold text-soft">{text}</span>
@@ -259,11 +310,7 @@
 	</div>
 	<div class="media-footer">
 		<span class="media-caption">
-			{name && !(choice === 'keep' && several)
-				? duration !== null
-					? `${text} · ${formatPreviewTime(duration * 1000)}`
-					: text
-				: ''}
+			{name && !(choice === 'keep' && several) ? text : ''}
 		</span>
 		<div class="media-icon-actions">
 			<button

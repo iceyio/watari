@@ -16,6 +16,18 @@ function audioExtension(bytes: Uint8Array): AudioFormat | null {
 	return frame && (second & 0x18) !== 0x08 && (second & 0x06) !== 0 ? 'mp3' : null;
 }
 
+const TYPES: Record<AudioFormat, string> = {
+	mp3: 'audio/mpeg',
+	ogg: 'audio/ogg',
+	wav: 'audio/wav'
+};
+
+/** The same file with the type of what is in it, which Safari needs to play it. */
+export async function typed(data: Blob): Promise<Blob> {
+	const format = audioExtension(new Uint8Array(await data.slice(0, 36).arrayBuffer()));
+	return format ? data.slice(0, data.size, TYPES[format]) : data;
+}
+
 /** Reads and validates an MP3, OGG or WAV file from its header bytes. */
 export async function readAudioFile(input: InputFile): Promise<{
 	data: Blob;

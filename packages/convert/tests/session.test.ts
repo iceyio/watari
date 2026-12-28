@@ -440,6 +440,14 @@ test('a banner that is missing gives way to the background, and is still named w
 	expect(neither.songs[0]!.charts[0]!.banner).toBe('gone.jpg');
 });
 
+test('audio to play says what is in it, whatever its name', async () => {
+	const wav = Buffer.from('RIFF\0\0\0\0WAVEfmt ');
+	const [from, { songs }] = await open({ 'a.osu': sample('osu/mania_4k.osu'), 'audio.mp3': wav });
+	const blob = await from.audio({ chart: songs[0]!.charts[0]!.id });
+	expect(blob!.type).toBe('audio/wav');
+	expect(blob!.size).toBe(wav.length);
+});
+
 describe('what stops a batch', () => {
 	afterEach(() => vi.unstubAllGlobals());
 

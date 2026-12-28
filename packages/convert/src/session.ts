@@ -8,7 +8,7 @@ import {
 	type OutputFile,
 	type Source
 } from './archive.ts';
-import { readAudioFile } from './audio.ts';
+import { readAudioFile, typed } from './audio.ts';
 import { BatchFile } from './batch.ts';
 import { Names, extensionOf, folderOf, nameOf, safeName, safePath } from './paths.ts';
 import { playable } from './silence.ts';
@@ -170,11 +170,12 @@ export class Session {
 
 	/** The file of an audio track to validate or preview. Null if missing. */
 	async audio(source: AudioSource): Promise<Blob | null> {
-		if ('file' in source) return (await readAudio(source)).data;
+		if ('file' in source) return typed((await readAudio(source)).data);
 		this.#budget.refill();
 		for (const { song, group } of this.#songs) {
 			const chart = song.charts.find(({ id }) => id === source.chart);
-			if (chart) return new Media(song, group).audioBlob(chart);
+			const data = chart && (await new Media(song, group).audioBlob(chart));
+			if (chart) return data ? typed(data) : null;
 		}
 		throw new InputError(GONE);
 	}

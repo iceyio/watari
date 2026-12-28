@@ -20,6 +20,8 @@ export default defineConfig({
 					'script-src': ['self', 'wasm-unsafe-eval'],
 					'style-src': ['self', 'unsafe-inline'],
 					'img-src': ['self', 'data:'],
+					// Audio of an opened map is played from the memory of the page.
+					'media-src': ['self', 'blob:'],
 					'object-src': ['none'],
 					'base-uri': ['none'],
 					'form-action': ['none']
