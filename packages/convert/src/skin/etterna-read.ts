@@ -60,6 +60,8 @@ interface Rules {
 	blank: Map<string, boolean>;
 	/** Goes before `buttons`, `elements` and `containing`. */
 	redir: Script | null;
+	/** Makes the actor of an element. Goes before all others if Watari can follow it to a picture. */
+	load: Script | null;
 }
 const noRules = (): Rules => ({
 	buttons: new Map(),
@@ -68,7 +70,8 @@ const noRules = (): Rules => ({
 	rotate: new Map(),
 	turned: new Map(),
 	blank: new Map(),
-	redir: null
+	redir: null,
+	load: null
 });
 const list = (parts: string[]) => parts.map((part) => `["${part}"] = true`).join(', ');
 const EACH = (parts: string[]) =>
@@ -293,6 +296,8 @@ function tablesOf(text: string, read: ReturnType<typeof readLua>): Rules {
 		collect(read.value.entries, 0);
 		const redir = read.value.entries.get('Redir');
 		if (redir instanceof Script) rules.redir = redir;
+		const load = read.value.entries.get('Load');
+		if (load instanceof Script) rules.load = load;
 	}
 	for (const [name, { entries }] of tables) {
 		const keys = [...entries.keys()].map((key) => String(key).toLowerCase());
@@ -322,12 +327,25 @@ const MOST_WORK = 5e6;
 const TOO_MUCH = 'The scripts of this noteskin take too much work to read.';
 
 const node = (): Node => ({ frames: null, commands: new Map(), kids: [], turn: 0 });
+const hasPicture = ({ frames, kids }: Node): boolean => frames !== null || kids.some(hasPicture);
+
+/** A path without `.` and `..`, and how many folders it goes up from where it starts. */
+function resolved(path: string): { up: number; path: string } {
+	const parts: string[] = [];
+	let up = 0;
+	for (const part of path.split('/'))
+		if (part !== '..') {
+			if (part !== '.') parts.push(part);
+		} else if (parts.pop() === undefined) up++;
+	return { up, path: parts.join('/') };
+}
 
 class Noteskin {
 	#mode: Mode;
 	/** Any column, for what is the same in all of them. */
 	#some: string;
 	#chain: Folder[];
+	#beside: (name: string) => Folder;
 	#metrics: Map<string, Section>[];
 	#rules: Rules;
 	/** The skin is for another game. */
@@ -340,10 +358,16 @@ class Noteskin {
 	models = false;
 	#work = 0;
 
-	constructor(mode: Mode, chain: Folder[], metrics: Map<string, Section>[]) {
+	constructor(
+		mode: Mode,
+		chain: Folder[],
+		metrics: Map<string, Section>[],
+		beside: (name: string) => Folder
+	) {
 		this.#mode = mode;
 		this.#some = mode.buttons[1] ?? '';
 		this.#chain = chain;
+		this.#beside = beside;
 		this.#metrics = metrics;
 		this.#rules = noRules();
 	}
@@ -424,8 +448,13 @@ class Noteskin {
 			this.#chain.map((folder) => ({ folder, start: '' }))
 		);
 		for (const { folder, start } of tries) {
-			const from = `${start}${wanted}`;
-			const paths = folder.paths();
+			const { up, path: inner } = resolved(`${start}${wanted}`);
+			if (up > 1) continue;
+			// `../Other/picture` is in the noteskin beside this one.
+			const [other = '', ...rest] = up ? inner.split('/') : [];
+			const [where, from] = up ? [this.#beside(other), rest.join('/')] : [folder, inner];
+			if (from === '') continue;
+			const paths = where.paths();
 			this.#spend(paths.length);
 			const [path] = paths
 				.filter(
@@ -435,7 +464,7 @@ class Noteskin {
 						extensions.some((extension) => path.endsWith(extension))
 				)
 				.sort((a, b) => a.length - b.length);
-			if (path !== undefined) return { folder, path };
+			if (path !== undefined) return { folder: where, path };
 		}
 		return null;
 	}
@@ -451,8 +480,15 @@ class Noteskin {
 	/** What Etterna loads for an element of a column. Null if there is no file, empty if it is blank. */
 	async element(button: string, element: string, depth = 0): Promise<Node | null> {
 		const key = element.toLowerCase();
-		const { blank, elements, containing, buttons, turned, rotate, redir } = this.#rules;
+		const { blank, elements, containing, buttons, turned, rotate, redir, load } = this.#rules;
 		if (blank.get(key)) return node();
+		const [folder] = this.#chain;
+		if (load && folder) {
+			const [actor = null] = redirected(load, [], this.#host(button, element));
+			const place = { folder, path: 'noteskin.lua' };
+			const made = await this.#build(actor, place, button, element, depth + 1);
+			if (hasPicture(made)) return made;
+		}
 		const other = containing.find(([part]) => key.includes(part));
 		const [toButton, toElement] = redir
 			? redirected(redir, [button, element], this.#host(button, element))
@@ -532,10 +568,18 @@ class Noteskin {
 			if (file && IMAGES.some((extension) => file.path.endsWith(extension)))
 				result.frames = await this.#frames(file, order(value), element);
 		} else if (actor === 'Model') this.models = true;
+		// With a list of children, Etterna leaves out the actors beside it.
+		const children = entries.get('children');
+		if (children instanceof Table) {
+			this.#spend(children.entries.size);
+			for (const child of children.entries.values())
+				result.kids.push(await this.#build(child, place, button, element, depth + 1));
+		}
 		for (const [key, entry] of entries) {
-			if (typeof key === 'number')
-				result.kids.push(await this.#build(entry, place, button, element, depth + 1));
-			else if (entry instanceof Script && key.endsWith('Command'))
+			if (typeof key === 'number') {
+				if (!(children instanceof Table))
+					result.kids.push(await this.#build(entry, place, button, element, depth + 1));
+			} else if (entry instanceof Script && key.endsWith('Command'))
 				result.commands.set(key.slice(0, -7).toLowerCase(), entry);
 			else if (key === 'BaseRotationZ' && typeof entry === 'number' && Number.isFinite(entry))
 				result.turn += entry;
@@ -883,7 +927,13 @@ async function chainOf(mode: Mode, input: Files, root: string) {
 		if (!fallback) break;
 		name = fallback;
 	}
-	return { chain, metrics, onDefault, lacking };
+	const others = new Map<string, Folder>();
+	const beside = (name: string): Folder => {
+		const folder = others.get(name) ?? new Folder(input, `${parent}${name}`);
+		others.set(name, folder);
+		return folder;
+	};
+	return { chain, metrics, onDefault, lacking, beside };
 }
 
 /**
@@ -933,11 +983,11 @@ async function namesKeys(input: Files, root: string): Promise<boolean> {
 
 async function readMode(mode: Mode, input: Files, root: string): Promise<Layout | string> {
 	const { keys, buttons } = mode;
-	const { chain, metrics, onDefault, lacking } = await chainOf(mode, input, root);
+	const { chain, metrics, onDefault, lacking, beside } = await chainOf(mode, input, root);
 	const [own] = chain;
 	const nothing = `Watari found no ${keys}K notes in this noteskin. Its script may be of a kind Watari cannot read.`;
 	if (!own) return nothing;
-	const skin = new Noteskin(mode, chain, metrics);
+	const skin = new Noteskin(mode, chain, metrics, beside);
 	await skin.rules(onDefault);
 	if (skin.other)
 		return 'This noteskin is of a kind that only StepMania 5.1 had. Etterna cannot load it either.';

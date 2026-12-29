@@ -1,8 +1,7 @@
 /**
  * Reads what a noteskin script declares: constants, tables, actors and what their commands set.
- * The file is only text here. Functions of the skin are never called and loops never run, so a
- * script cannot do anything, and reading one ends after going over its text once.
- *
+ * The file is only text here. Nothing in it is run: loops are skipped, and only the text of `Redir`,
+ * `Load` and the functions they ask is gone over once more, see `redirected`.
  */
 
 export class LuaError extends Error {}
@@ -532,9 +531,10 @@ export function callsOf(script: Script, host: Host): { method: string; args: Val
 }
 
 /**
- * The button and element that `Redir(button, element)` turns its two arguments into. Goes over the
- * text of the function once, like `callsOf`. The `Redir` of the skin below, which most of them ask
- * first, is read the same way, at most `left` times in all.
+ * What a function returns, such as the button and element that `Redir(button, element)` turns its
+ * two arguments into, or the actor of `Load()`. Goes over the text of the function once, like
+ * `callsOf`. Other functions that it asks, such as the `Redir` of the skin below, are read the same
+ * way, at most `left` times in all.
  */
 export function redirected(
 	script: Script,
@@ -780,6 +780,8 @@ export class Reader {
 		}
 		const on = this.value(of);
 		if (on === SELF) {
+			// shortcut: where an actor starts. Ask its pose once a skin moves it before it asks.
+			if (method === 'GetX' || method === 'GetY') return 0;
 			this.calls.push({ method: method.toLowerCase(), args: values });
 			return SELF;
 		}

@@ -44,7 +44,9 @@ skin.Blank = { ["Hold Tail Inactive"] = true }
 function skin.Load()
 	local sElement = Var "Element"
 	if string.find(sElement, "Head") then sElement = "Tap Note" end
-	return LoadActor(NOTESKIN:GetPath("Down", sElement))
+	local t = LoadActor(NOTESKIN:GetPath("Down", sElement))
+	if skin.PartsToRotate[Var "Element"] then t.BaseRotationZ = skin.Rotate[Var "Button"] end
+	return t
 end
 return skin`;
 
@@ -346,6 +348,123 @@ return ret`,
 		expect(middle(picture('4k/HitObjects/note-holdbody-1.png'))).toEqual(BLUE);
 		const receptor = picture('4k/Receptors/receptor-up-1.png');
 		expect(pixel(receptor, Math.floor(receptor.width / 2), 4)).toEqual(WHITE);
+	});
+
+	it('follows Load when it makes the notes itself, from pictures in folders', async () => {
+		const files: Files = {
+			// What Load makes goes before files with the usual names.
+			'dance/Folders/Fallback Tap Note.png': png(64, 64, GREY),
+			'dance/Folders/Fallback Receptor.png': png(64, 64, GREY),
+			'dance/Folders/metrics.ini':
+				'[Global]\nFallbackNoteSkin=common\n[NoteDisplay]\nFlipHoldBodyWhenReverse=0\n[Own]\nLighting=on\n',
+			'dance/Folders/Noteskin.lua': `
+local function receptor(direction)
+	local lit = NOTESKIN:GetMetric("Own", "Lighting") == "on"
+	local actor = Def.ActorFrame {
+		Def.Sprite { Texture = NOTESKIN:GetPath("Receptors/_" .. direction, "Go") },
+		Def.Sprite {
+			Texture = "Receptors/_" .. direction .. " Press",
+			InitCommand = function(self) self:visible(false) end,
+			PressCommand = function(self) if lit then self:visible(true) end end
+		}
+	}
+	if direction == "Left" then
+		actor[#actor + 1] = LoadActor(NOTESKIN:GetPath("Side/_Side", direction)) .. {
+			InitCommand = function(self) self:zoomy(2) self:x(self:GetX() - 33) end
+		}
+	end
+	return actor
+end
+local function note(direction, kind)
+	return Def.Sprite { Texture = NOTESKIN:GetPath("Notes/_" .. direction, kind) }
+end
+local skin = {}
+skin.ButtonRedir = { Up = "Up", Down = "Up", Left = "Up", Right = "Up" }
+skin.ElementRedir = { ["Hold Body Inactive"] = "Hold Body Active" }
+skin.Rotate = { Up = 0, Down = 0, Left = 180, Right = 0 }
+skin.PartsToRotate = { ["Tap Note"] = true }
+skin.Blank = { ["Hold Tail Inactive"] = true }
+function skin.Load()
+	local sButton = Var "Button"
+	local sElement = Var "Element"
+	local Button = skin.ButtonRedir[sButton] or sButton
+	local Element = skin.ElementRedir[sElement] or sElement
+	if string.find(sElement, "Head") then Element = "Hold Head" end
+	local t = nil
+	if Element == "Receptor" then
+		t = receptor(sButton)
+	elseif Element == "Tap Note" or Element == "Hold Head" then
+		t = note(sButton, Element)
+	else
+		if string.find(Element, "Hold") or string.find(Element, "Roll") then Button = "Holds/" .. Button end
+		t = LoadActor(NOTESKIN:GetPath(Button, Element))
+	end
+	if skin.Blank[sElement] then t = Def.Actor {} end
+	if skin.PartsToRotate[sElement] then t.BaseRotationZ = skin.Rotate[sButton] or nil end
+	return t
+end
+return skin`,
+			'dance/Folders/Side/_Side Left.png': png(4, 400, BLUE),
+			'dance/Folders/Holds/Up Hold Body Active (doubleres).png': png(128, 128, BLUE)
+		};
+		for (const button of ['Left', 'Down', 'Up', 'Right']) {
+			const own = `dance/Folders/Notes/_${button}`;
+			files[`${own} Tap Note 1x1 (res 64x64).png`] = png(64, 64, (_, y) => (y >= 48 ? WHITE : RED));
+			files[`${own} Hold Head 1x1 (res 64x64).png`] = png(64, 64, GREEN);
+			files[`dance/Folders/Receptors/_${button} Go.png`] = png(64, 64, RED);
+			files[`dance/Folders/Receptors/_${button} Press.png`] = png(64, 64, GREEN);
+		}
+		const { picture } = await convert(files, 'quaver');
+		for (const [lane, y] of [
+			[1, 4],
+			[2, 60]
+		] as const) {
+			expect(pixel(picture(`4k/HitObjects/note-hitobject-${lane}.png`), 32, y)).toEqual(WHITE);
+			expect(middle(picture(`4k/HitObjects/note-hitobject-${lane}.png`))).toEqual(RED);
+			expect(middle(picture(`4k/HitObjects/note-holdhitobject-${lane}.png`))).toEqual(GREEN);
+			expect(middle(picture(`4k/HitObjects/note-holdbody-${lane}.png`))).toEqual(BLUE);
+			expect(middle(picture(`4k/Receptors/receptor-up-${lane}.png`))).toEqual(RED);
+			expect(middle(picture(`4k/Receptors/receptor-down-${lane}.png`))).toEqual(GREEN);
+		}
+	});
+
+	it('takes the actors of a frame from its children', async () => {
+		const { picture } = await convert(
+			{
+				'Kids/metrics.ini': '[Global]\nFallbackNoteSkin=common\n',
+				'Kids/Fallback Tap Note.png': png(64, 64, RED),
+				'Kids/Look.png': png(64, 64, GREEN),
+				'Kids/Wrong.png': png(64, 64, BLUE),
+				'Kids/Fallback Receptor.lua': `
+local t = ...;
+t = Def.ActorFrame {
+	children = { Def.Sprite { Texture="Look.png"; }; };
+	Def.Sprite { Texture = "Wrong.png" };
+}
+return t;`
+			},
+			'quaver'
+		);
+		expect(middle(picture('4k/Receptors/receptor-up-2.png'))).toEqual(GREEN);
+	});
+
+	it('finds pictures of the noteskin beside it, and none further out', async () => {
+		const files = {
+			'dance/Pixel/metrics.ini': '[Global]\nFallbackNoteSkin=common\n',
+			'dance/Pixel/_look.png': png(64, 64, GREEN),
+			'dance/Pixel/Sub/deep.png': png(64, 64, BLUE),
+			'dance/Pixel Note/metrics.ini': '[Global]\nFallbackNoteSkin=common\n',
+			'dance/Pixel Note/Fallback Tap Note.lua':
+				'return Def.Sprite { Texture = NOTESKIN:GetPath("", "../Pixel/_Look") }',
+			'dance/Pixel Note/Fallback Hold Head Inactive.lua':
+				'return Def.Sprite { Texture = "Sub/../../Pixel/Sub/deep" }',
+			'dance/Pixel Note/Fallback Receptor.lua': 'return Def.Sprite { Texture = "../../out/_far" }',
+			'out/_far.png': png(64, 64, RED)
+		};
+		const { picture } = await convert(files, 'quaver');
+		expect(middle(picture('4k/HitObjects/note-hitobject-1.png'))).toEqual(GREEN);
+		expect(middle(picture('4k/HitObjects/note-holdhitobject-1.png'))).toEqual(BLUE);
+		expect(middle(picture('4k/Receptors/receptor-up-1.png'))).not.toEqual(RED);
 	});
 
 	it('says why it cannot take a noteskin', async () => {
