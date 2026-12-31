@@ -7,34 +7,35 @@
 		type PictureChoice,
 		type PictureChoices
 	} from '@watari/convert';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import MediaIcon from './MediaIcon.svelte';
 	import { DropZone } from './dropzone.svelte.ts';
+	import { plainFile } from './edits.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
 		label: string;
 		kind: keyof PictureChoices;
-		/** The difficulties that are converted. */
+		/** One difficulty, or all that are converted if the game takes the first picture of them. */
 		charts: Chart[];
-		/** The game keeps one per song, not one per difficulty. */
-		single: boolean;
 		client: Client;
 		choice: PictureChoice;
 		/** What a difficulty without a picture gets: the choice for the background, for banners. */
 		instead?: PictureChoice;
 		onchange: () => void;
+		/** Shown once something is chosen. */
+		children?: Snippet | undefined;
 	}
 
 	let {
 		label,
 		kind,
 		charts,
-		single,
 		client,
 		choice = $bindable(),
 		instead = null,
-		onchange
+		onchange,
+		children
 	}: Props = $props();
 
 	let picker = $state<HTMLInputElement>();
@@ -76,23 +77,22 @@
 		return instead === 'keep' ? chart.background : instead.path;
 	}
 	const own = $derived(charts.find((chart) => chart[kind]) ?? charts.find(nameIn));
-	const several = $derived(!single && new Set(charts.map(nameIn)).size > 1);
 	const name = $derived(
 		choice === null ? '' : choice === 'keep' ? ((own && nameIn(own)) ?? '') : choice.path
 	);
 	/** What to show. A number stays the same when another difficulty is renamed or left out. */
 	const shown = $derived.by(() => {
 		if (choice !== 'keep') return choice;
-		if (several || !own) return undefined;
+		if (!own) return undefined;
 		return own[kind] || !instead || instead === 'keep' ? own.id : instead;
 	});
 	const shownKind = $derived(own?.[kind] ? kind : 'background');
-	const text = $derived(
-		choice === 'keep' && several ? 'Each difficulty keeps its own' : missing || name || 'None'
-	);
+	const text = $derived(missing || name || 'None');
 
 	$effect(() => {
-		const source = typeof shown === 'number' ? { chart: shown, kind: shownKind } : shown;
+		// That of a difficulty is a proxy, which cannot be sent to the worker.
+		const source =
+			typeof shown === 'number' ? { chart: shown, kind: shownKind } : shown && plainFile(shown);
 		missing = '';
 		if (ready && source && 'file' in source && source.file === ready.file) {
 			const found = ready.image;
@@ -217,6 +217,7 @@
 				</button>
 			{/if}
 		</div>
+		{#if choice !== 'keep'}{@render children?.()}{/if}
 	</div>
 	<input
 		bind:this={picker}

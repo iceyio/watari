@@ -43,6 +43,16 @@ async function choose(page: Page, name: string, buffer: Buffer) {
 		.setInputFiles({ name, mimeType: 'application/zip', buffer });
 }
 
+/** The options of a difficulty. Those of another one close. */
+async function optionsOf(page: Page, at: number) {
+	const toggle = page.getByRole('button', { name: /^Options for / }).nth(at);
+	if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+	const drawer = page.locator('.diff-drawer');
+	await expect(drawer).toHaveCount(1);
+	return drawer;
+}
+
 test('a map set goes from osu!mania to Etterna', async ({ page }) => {
 	const requests: string[] = [];
 	page.on('request', (request) => requests.push(request.url()));
@@ -317,15 +327,107 @@ test('switching difficulties resets the map preview position even when notes sta
 	const start = Number(await position.inputValue());
 	await position.fill(String(start + 5000));
 	expect(Number(await position.inputValue())).toBeGreaterThan(start);
-	// Click the lower metadata region of the selectable card (avoiding the overlaid name input).
-	const secondCard = page.getByRole('button', { name: /Preview/ }).nth(1);
-	const box = (await secondCard.boundingBox())!;
-	await secondCard.click({
-		position: { x: Math.round(box.width / 2), y: Math.round(box.height - 8) }
-	});
+	await page.getByRole('button', { name: 'Next difficulty' }).click();
 	await expect
 		.poll(async () => Math.abs(Number(await position.inputValue()) - start))
 		.toBeLessThan(1500);
+});
+
+test('the difficulty of the preview is picked above it, and a row of the list opens its options', async ({
+	page
+}) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	const named = (name: string) =>
+		sample('osu/mania_4k.osu').replace(/Version:.*/, `Version:${name}`);
+	await choose(
+		page,
+		'three.osz',
+		await zip({
+			'a.osu': named('One'),
+			'b.osu': named('Two'),
+			'c.osu': sample('osu/mania_7k.osu').replace(/Version:.*/, 'Version:Three'),
+			'audio.mp3': 'audio'
+		})
+	);
+	const picker = page.getByRole('combobox', { name: 'Difficulty' });
+	const shown = (name: string) =>
+		expect(page.getByRole('img', { name: new RegExp(`^Notes of ${name} at`) })).toBeVisible();
+	await expect(picker).toHaveText(/^One \(4K, \d+ circles?, \d+ long notes?, .* BPM\)\s*$/);
+	await shown('One');
+	// It goes round in both directions.
+	await page.getByRole('button', { name: 'Previous difficulty' }).click();
+	await expect(picker).toHaveText(/^Three \(7K/);
+	await shown('Three');
+	const next = page.getByRole('button', { name: 'Next difficulty' });
+	await next.click();
+	await next.click();
+	await shown('Two');
+	await picker.click();
+	await page.getByRole('option', { name: /^Three/ }).click();
+	await shown('Three');
+
+	// To look at another one leaves the result, which a new name does not.
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	const result = page.getByRole('region', { name: 'Your Quaver map is ready' });
+	await expect(result).toBeVisible();
+	await next.click();
+	await shown('One');
+	await expect(result).toBeVisible();
+	// The button of the row lies over its text.
+	await page.getByRole('listitem').getByText('Two', { exact: true }).click({ force: true });
+	const drawer = page.locator('.diff-drawer');
+	await expect(drawer).toHaveCount(1);
+	await shown('One');
+	await drawer.getByRole('textbox', { name: 'Name' }).fill('Second');
+	await expect(result).toHaveCount(0);
+	await expect(page.getByRole('listitem').getByText('Second', { exact: true })).toBeVisible();
+	await picker.click();
+	await expect(page.getByRole('option', { name: /^Second/ })).toBeVisible();
+	await page.keyboard.press('Escape');
+
+	// The box of a row only ticks it.
+	await page.getByRole('checkbox', { name: 'Convert One' }).uncheck();
+	await expect(drawer).toHaveCount(1);
+	await page.setViewportSize({ width: 320, height: 800 });
+	await expect
+		.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+		.toBeLessThanOrEqual(320);
+});
+
+test('the options of one difficulty are open at a time, and the pressed row stays in place', async ({
+	page
+}) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	const files: Record<string, string> = {};
+	for (let i = 0; i < 4; i++)
+		files[`${i}.osu`] = sample('osu/mania_4k.osu').replace(/Version:.*/, `Version:D${i}`);
+	await choose(page, 'set.osz', await zip(files));
+	const toggles = page.getByRole('button', { name: /^Options for / });
+	await toggles.nth(0).click();
+	const second = toggles.nth(1);
+	await second.scrollIntoViewIfNeeded();
+	const top = async () => (await second.boundingBox())!.y;
+	const before = await top();
+	await second.click();
+	await expect(toggles.nth(0)).toHaveAttribute('aria-expanded', 'false');
+	await expect(second).toHaveAttribute('aria-expanded', 'true');
+	await expect(page.locator('.diff-drawer')).toHaveCount(1);
+	// Also once the browser had time for its own correction.
+	await page.waitForTimeout(300);
+	expect(Math.abs((await top()) - before)).toBeLessThan(3);
+
+	await page.getByRole('radio', { name: /Malody/ }).check();
+	await expect(page.locator('.diff-drawer')).toHaveCount(0);
+});
+
+test('a map with one difficulty has no picker', async ({ page }) => {
+	await page.goto('/');
+	await choose(page, 'one.osz', await zip({ 'a.osu': sample('osu/mania_4k.osu') }));
+	await expect(page.getByRole('heading', { name: '4K Sample' })).toBeVisible();
+	await expect(page.getByRole('combobox', { name: 'Difficulty' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Next difficulty' })).toHaveCount(0);
 });
 
 test('everything works from the keyboard', async ({ page, browserName }) => {
@@ -567,7 +669,10 @@ test('the background and the banner can be chosen and removed', async ({ page })
 		await zip({ '4.osu': sample('osu/mania_4k.osu'), 'bg.jpg': picture })
 	);
 	await page.getByRole('radio', { name: /Quaver/ }).check();
+	// They are in the options of each difficulty, and nowhere else.
 	const background = page.getByRole('group', { name: 'Background' });
+	await expect(background).toHaveCount(0);
+	await page.getByRole('button', { name: /^Options for / }).click();
 	const banner = page.getByRole('group', { name: 'Banner' });
 	await expect(background.locator('canvas')).toBeVisible();
 	const backdrop = page.locator('canvas.sticky');
@@ -599,9 +704,16 @@ test('the background and the banner can be chosen and removed', async ({ page })
 	await background.getByRole('button', { name: 'Undo background' }).click();
 	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
 	expect(await convert()).toEqual(expect.arrayContaining(['mine.png', 'bg.jpg']));
+	// Without a banner of its own it does not get the background.
+	await banner.getByRole('button', { name: 'Remove banner' }).click();
+	expect(await convert()).not.toContain('mine.png');
 
+	// Etterna has one of each for a song.
 	await page.getByRole('radio', { name: /Etterna/ }).check();
-	await expect(banner).toContainText('mine.png');
+	const media = page.getByRole('group', { name: 'Media' });
+	await expect(background).toHaveCount(1);
+	await expect(media.getByRole('group', { name: 'Background' })).toContainText('bg.jpg');
+	await expect(media.getByRole('group', { name: 'Banner' })).toContainText('bg.jpg');
 });
 
 test('OD and HP can be chosen for osu!mania, and empty fields count as 8', async ({ page }) => {
@@ -722,15 +834,13 @@ test('difficulty cards open override drawers, show inline OD/HP, and reset clean
 		})
 	);
 	// Inline muted OD and HP show for osu!mania target.
-	await expect(page.getByText(/4K, .* notes, .* BPM, OD 8, HP 8/)).toBeVisible();
-	// Whole card is selectable without a visible "Preview" button.
-	await expect(page.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
+	await expect(page.getByText(/4K, .* circles, .* long notes, .* BPM, OD 8, HP 8/)).toBeVisible();
 
 	// Expand the first difficulty's override drawer.
 	const toggle = page.getByRole('button', { name: /^Options for / }).first();
 	await toggle.click();
 	await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-	const reset = page.getByRole('button', { name: 'Reset to song defaults' });
+	const reset = page.getByRole('button', { name: 'Reset', exact: true });
 	await expect(reset).toBeDisabled();
 
 	const drawer = page.locator('.diff-drawer');
@@ -873,7 +983,9 @@ test('audio replacement, flac rejection, direct drop zones and per-difficulty au
 		})
 	);
 
-	const audioGroup = page.getByRole('group', { name: 'Audio' });
+	const audioGroup = page.getByRole('group', { name: 'Audio', exact: true });
+	const options = page.getByRole('button', { name: /^Options for / });
+	await options.nth(0).click();
 	const bgGroup = page.getByRole('group', { name: 'Background' });
 	await expect(audioGroup).toContainText('audio.mp3');
 
@@ -905,6 +1017,8 @@ test('audio replacement, flac rejection, direct drop zones and per-difficulty au
 		[...picture]
 	);
 	await expect(bgGroup).toContainText('dropped-bg.png');
+	await bgGroup.getByRole('button', { name: 'Apply to all: Background' }).click();
+	await options.nth(0).click();
 	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeChecked();
 
 	// Direct drop onto Audio media box replaces song audio.
@@ -970,7 +1084,7 @@ test('audio replacement, flac rejection, direct drop zones and per-difficulty au
 	expect(outputNames).not.toContain('bg.jpg');
 
 	// Reset clears the per-difficulty audio override.
-	await drawer.getByRole('button', { name: 'Reset to song defaults' }).click();
+	await drawer.getByRole('button', { name: 'Reset', exact: true }).click();
 	await expect(page.getByText(/custom audio/)).toHaveCount(0);
 });
 
@@ -1058,20 +1172,38 @@ test('audio or a picture that misses its box leaves the map and its edits open',
 	await expect(title).toHaveValue('Edited');
 });
 
-test('details that were not touched stay as each difficulty has them', async ({ page }) => {
-	const tagged = (path: string, tags: string) => sample(path).replace(/^Tags:.*$/m, `Tags:${tags}`);
+test('what the difficulties do not agree on is in the options of each, and can be applied to all', async ({
+	page
+}) => {
+	const tagged = (path: string, tags: string, preview: string) =>
+		sample(path)
+			.replace(/^Tags:.*$/m, `Tags:${tags}`)
+			.replace(/^PreviewTime:.*$/m, `PreviewTime: ${preview}`);
 	await page.goto('/osu-mania-to-quaver-map-converter/');
 	await choose(
 		page,
 		'set.osz',
 		await zip({
-			'4.osu': tagged('osu/mania_4k.osu', 'alpha one'),
-			'7.osu': tagged('osu/mania_7k.osu', 'beta two')
+			'4.osu': tagged('osu/mania_4k.osu', 'alpha one', '65300'),
+			'7.osu': tagged('osu/mania_7k.osu', 'beta two', '9000')
 		})
 	);
-	const tags = page.getByRole('textbox', { name: 'Tags' });
-	await expect(tags).toHaveAttribute('placeholder', 'Each keeps its own');
-	await page.getByRole('textbox', { name: 'Source' }).fill('Album');
+	const details = page.getByRole('group', { name: 'Details' });
+	const timing = page.getByRole('group', { name: 'Timing & gameplay' });
+	await expect(details.getByRole('textbox', { name: 'Creator' })).toHaveValue('Watari');
+	await expect(details.getByRole('textbox', { name: 'Tags' })).toHaveCount(0);
+	await expect(timing.getByRole('textbox', { name: 'Preview time' })).toHaveCount(0);
+	await details.getByRole('textbox', { name: 'Source' }).fill('Album');
+	const field = async (at: number, name: string) =>
+		(await optionsOf(page, at)).getByRole('textbox', { name });
+	const tags = (at: number) => field(at, 'Tags');
+	const preview = (at: number) => field(at, 'Preview time');
+	const press = async (at: number, name: string) =>
+		(await optionsOf(page, at)).getByRole('button', { name, exact: true });
+	await expect(await tags(0)).toHaveValue('alpha one');
+	await expect(await tags(1)).toHaveValue('beta two');
+	await expect(await preview(0)).toHaveValue('1:05');
+	await expect(await press(0, 'Reset')).toBeDisabled();
 	const convert = async () => {
 		const download = page.waitForEvent('download');
 		await page.getByRole('button', { name: 'Convert to Quaver' }).click();
@@ -1085,8 +1217,143 @@ test('details that were not touched stay as each difficulty has them', async ({ 
 	const own = await convert();
 	expect(own.map((text) => /^Tags: (.*)$/m.exec(text)?.[1])).toEqual(['alpha one', 'beta two']);
 	for (const text of own) expect(text).toMatch(/^Source: Album$/m);
-	await tags.fill('same');
-	for (const text of await convert()) expect(text).toMatch(/^Tags: same$/m);
+	// The field has no milliseconds, but the map keeps them.
+	const previews = (texts: string[]) =>
+		texts.map((text) => /^SongPreviewTime: (.*)$/m.exec(text)?.[1]);
+	expect(previews(own)).toEqual(['65300', '9000']);
+
+	await (await tags(1)).fill('same');
+	const apply = await press(1, 'Apply to all: Tags');
+	await apply.focus();
+	await page.keyboard.press('Enter');
+	await expect(apply).toBeDisabled();
+	await expect(await tags(0)).toHaveValue('same');
+	await (await preview(1)).fill('');
+	await (await press(0, 'Apply to all: Preview time')).click();
+	await expect(await preview(1)).toHaveValue('1:05');
+	const same = await convert();
+	for (const text of same) expect(text).toMatch(/^Tags: same$/m);
+	expect(previews(same)).toEqual(['65300', '65000']);
+
+	// The button of the song leaves the difficulties alone, and theirs brings back what they had.
+	const reset = page.getByRole('button', { name: 'Reset details, timing and media' });
+	await reset.click();
+	await expect(reset).toBeDisabled();
+	await expect(details.getByRole('textbox', { name: 'Source' })).toHaveValue('');
+	await expect(await tags(1)).toHaveValue('same');
+	await (await press(1, 'Reset')).click();
+	await expect(await tags(1)).toHaveValue('beta two');
+	await expect(await preview(1)).toHaveValue('0:09');
+
+	await page.setViewportSize({ width: 320, height: 800 });
+	await expect
+		.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+		.toBeLessThanOrEqual(320);
+});
+
+test('an emptied name or creator is the one the difficulty came with, and Reset brings both back', async ({
+	page
+}) => {
+	const map = (name: string, creator: string, audio: string) =>
+		sample('osu/mania_4k.osu')
+			.replace(/^Version:.*$/m, `Version:${name}`)
+			.replace(/^Creator:.*$/m, `Creator:${creator}`)
+			.replace(/^AudioFilename:.*$/m, `AudioFilename: ${audio}`);
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(
+		page,
+		'set.osz',
+		await zip({
+			'a.osu': map('Hard', 'Ann', 'audio.mp3'),
+			'b.osu': map('Easy', 'Bob', 'Audio.mp3'),
+			'audio.mp3': 'audio'
+		})
+	);
+	// It is one file, whatever the case of its name, so the song has the audio and the preview time.
+	const media = page.getByRole('group', { name: 'Media' });
+	await expect(media.getByRole('group', { name: 'Audio' })).toContainText('audio.mp3');
+	const timing = page.getByRole('group', { name: 'Timing & gameplay' });
+	await expect(timing.getByRole('textbox', { name: 'Preview time' })).toBeVisible();
+
+	const drawer = await optionsOf(page, 0);
+	const name = drawer.getByRole('textbox', { name: 'Name' });
+	const creator = drawer.getByRole('textbox', { name: 'Creator' });
+	const reset = drawer.getByRole('button', { name: 'Reset', exact: true });
+	await expect(reset).toBeDisabled();
+	await name.fill('Renamed');
+	await reset.click();
+	await expect(name).toHaveValue('Hard');
+	await expect(reset).toBeDisabled();
+
+	await name.fill('');
+	await creator.fill('');
+	const apply = drawer.getByRole('button', { name: 'Apply to all: Creator' });
+	await apply.click();
+	await expect(apply).toBeDisabled();
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	const file = new Blob([readFileSync(await (await download).path())]);
+	const made: string[][] = [];
+	for (const entry of await new ZipReader(new BlobReader(file)).getEntries())
+		if (!entry.directory && entry.filename.endsWith('.qua')) {
+			const text = await entry.getData(new TextWriter());
+			made.push(
+				['DifficultyName', 'Creator', 'AudioFile'].map(
+					(key) => new RegExp(`^${key}: (.*)$`, 'm').exec(text)?.[1] ?? ''
+				)
+			);
+		}
+	expect(made).toEqual([
+		['Hard', 'Ann', 'audio.mp3'],
+		['Easy', 'Ann', 'audio.mp3']
+	]);
+
+	await reset.click();
+	await expect(creator).toHaveValue('Ann');
+	await (await optionsOf(page, 1)).getByRole('button', { name: 'Reset', exact: true }).click();
+	await expect((await optionsOf(page, 1)).getByRole('textbox', { name: 'Creator' })).toHaveValue(
+		'Bob'
+	);
+});
+
+test('Etterna shows the preview time and the genre of the first chosen difficulty', async ({
+	page
+}) => {
+	const own = (path: string, preview: string, genre: string) =>
+		sample(path)
+			.replace(/^SongPreviewTime:.*$/m, `SongPreviewTime: ${preview}`)
+			.replace(/^Tags:/m, `Genre: ${genre}\nTags:`);
+	await page.goto('/quaver-to-etterna-map-converter/');
+	await choose(
+		page,
+		'set.qp',
+		await zip({
+			'4.qua': own('quaver/4K.qua', '65000', 'Rock'),
+			'7.qua': own('quaver/7K.qua', '9000', 'Pop')
+		})
+	);
+	const preview = page.getByRole('textbox', { name: 'Preview time' });
+	const genre = page.getByRole('textbox', { name: 'Genre' });
+	await expect(preview).toHaveValue('1:05');
+	await expect(genre).toHaveValue('Rock');
+	const first = page.getByRole('checkbox', { name: /^Convert / }).first();
+	await first.uncheck();
+	await expect(preview).toHaveValue('0:09');
+	await expect(genre).toHaveValue('Pop');
+	await genre.fill('');
+	await first.check();
+	await expect(preview).toHaveValue('1:05');
+	await expect(genre).toHaveValue('');
+
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to Etterna' }).click();
+	const file = new Blob([readFileSync(await (await download).path())]);
+	const ssc = (await new ZipReader(new BlobReader(file)).getEntries()).find(({ filename }) =>
+		filename.endsWith('.ssc')
+	);
+	const text = ssc && !ssc.directory ? await ssc.getData(new TextWriter()) : '';
+	expect(text).toMatch(/#SAMPLESTART:65(\.0+)?;/);
+	expect(text).toMatch(/#GENRE:;/);
 });
 
 test('times that cannot be used are refused or kept in range', async ({ page }) => {
@@ -1149,7 +1416,7 @@ test('audio plays from the preview time without being decoded in full, and shows
 		return data;
 	};
 	const rates = () => page.evaluate(() => document.body.dataset['rates']);
-	const audio = page.getByRole('group', { name: 'Audio' });
+	const audio = page.getByRole('group', { name: 'Audio', exact: true });
 	const play = audio.getByRole('button', { name: 'Play audio preview' });
 	const pause = audio.getByRole('button', { name: 'Pause audio preview' });
 	const position = audio.getByRole('slider', { name: 'Position in the song' });
@@ -1302,6 +1569,7 @@ test('media error toasts dismiss on unmount and audio cancel clears busy state',
 	await expect(alert).toContainText('is not an MP3, OGG or WAV audio file.');
 	await options.click();
 	await expect(alert).toBeEmpty();
+	await options.click();
 
 	await page
 		.getByLabel('Banner file')
@@ -1310,7 +1578,7 @@ test('media error toasts dismiss on unmount and audio cancel clears busy state',
 	await page.getByRole('radio', { name: /Malody/ }).check();
 	await expect(alert).toBeEmpty();
 
-	const audio = page.getByRole('group', { name: 'Audio' });
+	const audio = page.getByRole('group', { name: 'Audio', exact: true });
 	const play = audio.getByRole('button', { name: 'Play audio preview' });
 	const pause = audio.getByRole('button', { name: 'Pause audio preview' });
 	await play.click();
@@ -1326,6 +1594,7 @@ test('media error toasts dismiss on unmount and audio cancel clears busy state',
 
 test('drawers show each difficulty default media and Back validates the form', async ({ page }) => {
 	const first = sample('osu/mania_4k.osu')
+		.replace(/PreviewTime:.*/, 'PreviewTime: 65000')
 		.replace('AudioFilename: audio.mp3', 'AudioFilename: a.mp3')
 		.replace('"bg.jpg"', '"bg1.jpg"');
 	const second = sample('osu/mania_7k.osu')
@@ -1334,14 +1603,95 @@ test('drawers show each difficulty default media and Back validates the form', a
 	await page.goto('/osu-mania-to-quaver-map-converter/');
 	await choose(page, 'distinct.osz', await zip({ 'a.osu': first, 'b.osu': second }));
 
-	const toggles = page.getByRole('button', { name: /^Options for / });
-	await toggles.nth(0).click();
-	await toggles.nth(1).click();
-	const drawers = page.locator('.diff-drawer');
-	await expect(drawers.nth(0)).toContainText('Song default (a.mp3)');
-	await expect(drawers.nth(0)).toContainText('Song default (bg1.jpg)');
-	await expect(drawers.nth(1)).toContainText('Song default (b.mp3)');
-	await expect(drawers.nth(1)).toContainText('Song default (bg2.jpg)');
+	// They have different audio, so each has its player here and there is none for the song.
+	const players = page.getByRole('group', { name: 'Audio', exact: true });
+	await expect(players).toHaveCount(0);
+	await optionsOf(page, 0);
+	await expect(players).toHaveCount(1);
+	await expect((await optionsOf(page, 0)).getByRole('group', { name: 'Audio' })).toContainText(
+		'a.mp3'
+	);
+	await expect(
+		(await optionsOf(page, 0)).getByRole('button', { name: 'Remove audio' })
+	).toHaveCount(0);
+	await expect(await optionsOf(page, 0)).toContainText('bg1.jpg');
+	await expect(page.getByText(/Song default/)).toHaveCount(0);
+	// The same goes for the pictures, so nothing is left there.
+	await expect(page.getByRole('group', { name: 'Media' })).toHaveCount(0);
+	await expect((await optionsOf(page, 1)).getByRole('group', { name: 'Audio' })).toContainText(
+		'b.mp3'
+	);
+	await (await optionsOf(page, 1)).getByLabel('Audio file').setInputFiles({
+		name: 'other.mp3',
+		mimeType: 'audio/mpeg',
+		buffer: Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 1, 2, 3])
+	});
+	await expect(await optionsOf(page, 1)).toContainText('other.mp3');
+	await expect(await optionsOf(page, 0)).not.toContainText('other.mp3');
+	await expect(page.getByText(/custom audio/)).toHaveCount(1);
+	await (await optionsOf(page, 1)).getByRole('button', { name: 'Undo audio' }).click();
+	await expect(await optionsOf(page, 1)).toContainText('b.mp3');
+	await expect(await optionsOf(page, 1)).toContainText('bg2.jpg');
+	await expect(page.getByRole('button', { name: /^Apply to all: (Audio|Preview)/ })).toHaveCount(0);
+	const picture = Buffer.from(
+		'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+		'base64'
+	);
+	await (
+		await optionsOf(page, 1)
+	)
+		.getByLabel('Background file')
+		.setInputFiles({ name: 'mine.png', mimeType: 'image/png', buffer: picture });
+	await expect(
+		(await optionsOf(page, 1)).getByRole('group', { name: 'Background' }).locator('canvas')
+	).toBeVisible();
+	const { width, height } = page.viewportSize()!;
+	await page.setViewportSize({ width: 320, height });
+	const inside = await (
+		await optionsOf(page, 1)
+	).evaluate((drawer) => {
+		const { right } = drawer.getBoundingClientRect();
+		return [...drawer.querySelectorAll('button')].every(
+			(button) => button.getBoundingClientRect().right <= right
+		);
+	});
+	expect(inside).toBe(true);
+	await page.setViewportSize({ width, height });
+	await (
+		await optionsOf(page, 1)
+	)
+		.getByRole('button', { name: 'Apply to all: Background' })
+		.click();
+	await expect(await optionsOf(page, 0)).toContainText('mine.png');
+	await (await optionsOf(page, 0)).getByRole('button', { name: 'Undo background' }).click();
+	await expect(await optionsOf(page, 0)).toContainText('bg1.jpg');
+	await expect(await optionsOf(page, 1)).toContainText('mine.png');
+
+	// So has its preview time, except for Etterna, where one typed for the song does not stay in force.
+	const timing = page.getByRole('group', { name: 'Timing & gameplay' });
+	const songPreview = timing.getByRole('textbox', { name: 'Preview time' });
+	const ownPreview = page.locator('.diff-drawer').getByRole('textbox', { name: 'Preview time' });
+	await optionsOf(page, 0);
+	await expect(songPreview).toHaveCount(0);
+	await expect(ownPreview).toHaveValue('1:05');
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	// Another game closes the options.
+	await expect(page.locator('.diff-drawer')).toHaveCount(0);
+	await expect((await optionsOf(page, 0)).getByLabel('Preview time')).toHaveCount(0);
+	await songPreview.fill('0:07');
+	await page.getByRole('radio', { name: /Quaver/ }).check();
+	await expect(songPreview).toHaveCount(0);
+	await optionsOf(page, 0);
+	await expect(ownPreview).toHaveValue('1:05');
+	await (await optionsOf(page, 1)).getByRole('textbox', { name: 'Preview time' }).fill('0:09');
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
+	const file = new Blob([readFileSync(await (await download).path())]);
+	const times: (string | undefined)[] = [];
+	for (const entry of await new ZipReader(new BlobReader(file)).getEntries())
+		if (!entry.directory && entry.filename.endsWith('.qua'))
+			times.push(/^SongPreviewTime: (.*)$/m.exec(await entry.getData(new TextWriter()))?.[1]);
+	expect(times).toEqual(['65000', '9000']);
 
 	await page.goto('/');
 	await choose(page, 'pack.zip', await pack(2));
@@ -1391,6 +1741,10 @@ test('choosing a picture decodes it only once', async ({ page }) => {
 	);
 	await page.goto('/osu-mania-to-quaver-map-converter/');
 	await choose(page, 'set.osz', await osz());
+	await page
+		.getByRole('button', { name: /^Options for / })
+		.first()
+		.click();
 	await page
 		.getByLabel('Banner file')
 		.setInputFiles({ name: 'mine.png', mimeType: 'image/png', buffer: picture });

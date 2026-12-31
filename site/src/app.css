@@ -316,6 +316,19 @@
 		margin-top: 0.2rem;
 	}
 
+	/* A field of a difficulty with the button that copies it to the others. */
+	.own-field {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: end;
+		gap: 0.5rem;
+
+		.fl-field {
+			flex: 1 1 10rem;
+		}
+	}
+
 	.fl-label {
 		position: absolute;
 		top: 0;
@@ -380,7 +393,7 @@
 		background: color-mix(in oklab, var(--color-page) 40%, var(--color-panel));
 	}
 
-	.diff-card[aria-current='true'] {
+	.diff-card:has([aria-expanded='true']) {
 		border-color: var(--color-accent);
 		background: color-mix(in oklab, var(--color-accent) 9%, var(--color-page));
 	}
@@ -389,12 +402,8 @@
 		position: relative;
 		display: grid;
 		grid-template-columns: auto minmax(0, 1fr) auto;
-		align-items: start;
+		align-items: center;
 		gap: 0.45rem 0.7rem;
-	}
-
-	.diff-row > input[type='checkbox'] {
-		margin-top: 0.75rem;
 	}
 
 	.diff-drawer {
@@ -439,9 +448,11 @@
 		width: 100%;
 		min-width: 0;
 		border-radius: var(--radius-control);
-		background: var(--color-page);
+		background: var(--fl-inner);
 		border: 2px dashed transparent;
 		display: grid;
+		/* Else a wide box is not a limit for the height of its picture. */
+		grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 		place-items: center;
 		overflow: hidden;
 		padding: 0.75rem;
@@ -525,9 +536,14 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 0.5rem;
+		flex-wrap: wrap;
+		gap: 0.25rem 0.5rem;
 		min-height: 2.25rem;
 		min-width: 0;
+
+		> :not(.media-caption) {
+			margin-left: auto;
+		}
 	}
 
 	.media-caption {
@@ -538,7 +554,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		min-width: 0;
-		flex: 1 1 0;
+		flex: 1 1 4.5rem;
 	}
 
 	.media-icon-actions {

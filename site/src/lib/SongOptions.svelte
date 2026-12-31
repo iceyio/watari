@@ -9,6 +9,8 @@
 		type SoundMode,
 		type SvMode
 	} from '@watari/convert';
+	import ApplyToAll from './ApplyToAll.svelte';
+	import { tick } from 'svelte';
 	import AudioField from './AudioField.svelte';
 	import CompactDrop from './CompactDrop.svelte';
 	import MapOptions, { SOUND_OPTIONS, SV_OPTIONS, type Emptied } from './MapOptions.svelte';
@@ -16,9 +18,9 @@
 	import Preview from './Preview.svelte';
 	import Select from './Select.svelte';
 	import {
-		parsePreviewTime,
 		previewProblem,
 		twoScripts,
+		type OwnText,
 		type RowEdit,
 		type SongEdit
 	} from './edits.svelte.ts';
@@ -45,22 +47,49 @@
 		onchange
 	}: Props = $props();
 
+	type MediaKind = 'audio' | 'background' | 'banner';
+
 	/** The last one asked for. `shown` follows when its notes are there. */
-	let wanted: Chart | undefined;
+	let wanted = $state.raw<Chart>();
 	let shown = $state<Chart>();
 	let notes = $state.raw<Int32Array>();
-	let expanded = $state<number[]>([]);
+	/** The difficulty whose options are open. Another target closes them. */
+	let expanded = $derived.by<number | undefined>(() => {
+		void target;
+		return undefined;
+	});
 
 	const has = (keys: number) => !target || MAP_KEYS[target].includes(keys);
 	const picked = $derived(edit.picked.filter((row) => has(row.chart.keys)).map((row) => row.chart));
-	/** What an empty field stands for. */
-	const none = (key: 'source' | 'tags' | 'genre') =>
-		song.charts.some((chart) => chart[key] !== song.charts[0]?.[key])
-			? 'Each keeps its own'
-			: 'None';
-	const creators = $derived(new Set(song.charts.map((chart) => chart.creator)));
+	/** Which fields the target has, and which of them are in the options of each difficulty. */
+	const fields = $derived({
+		creator: true,
+		source: target === 'osu' || target === 'quaver',
+		genre: target === 'quaver' || target === 'etterna',
+		tags: target === 'osu' || target === 'quaver',
+		preview: true,
+		audio: true,
+		background: true,
+		banner: target !== 'osu' && target !== 'malody'
+	});
+	const owns = (key: keyof typeof fields) => fields[key] && edit.isOwn(key, target);
+	const forSong = (key: keyof typeof fields) => fields[key] && !edit.isOwn(key, target);
+	const OWN_FIELDS = [
+		{ key: 'creator', label: 'Creator' },
+		{ key: 'source', label: 'Source' },
+		{ key: 'genre', label: 'Genre' },
+		{ key: 'tags', label: 'Tags' }
+	] as const;
+	const PICTURES = [
+		{ kind: 'background', label: 'Background' },
+		{ kind: 'banner', label: 'Banner' }
+	] as const;
+	const SETTINGS = Object.keys(MAP_DEFAULTS) as (keyof typeof MAP_DEFAULTS)[];
+	const songChanged = $derived(
+		edit.songChanged ||
+			SETTINGS.some((key) => settings && (settings[key] ?? MAP_DEFAULTS[key]) !== MAP_DEFAULTS[key])
+	);
 	const titles = $derived(new Set(song.charts.map((chart) => chart.title)));
-	const previews = $derived(new Set(song.charts.map((chart) => chart.previewMs)));
 	const scripts = $derived(twoScripts(song));
 	const shownRow = $derived(edit.rows.find((row) => row.chart.id === shown?.id));
 
@@ -81,13 +110,25 @@
 	async function show(chart: Chart) {
 		wanted = chart;
 		const read = await client.notes(chart.id).catch(() => undefined);
-		if (wanted !== chart) return;
+		if (wanted?.id !== chart.id) return;
 		shown = chart;
 		notes = read;
 	}
 
-	function toggleDrawer(id: number) {
-		expanded = expanded.includes(id) ? expanded.filter((entry) => entry !== id) : [...expanded, id];
+	/** Goes round, so the button that is pressed never turns off under the focus. */
+	function step(by: number) {
+		const { rows } = edit;
+		const at = rows.findIndex(({ chart }) => chart.id === wanted?.id);
+		const next = rows[(at + by + rows.length) % rows.length];
+		if (next) show(next.chart);
+	}
+
+	async function toggleDrawer(id: number, button: HTMLElement) {
+		const { top } = button.getBoundingClientRect();
+		expanded = expanded === id ? undefined : id;
+		await tick();
+		// What closes above moves the row that was pressed.
+		scrollBy({ top: button.getBoundingClientRect().top - top, behavior: 'instant' });
 	}
 
 	function bpm({ bpmMin, bpmMax }: Chart): string {
@@ -105,68 +146,139 @@
 		return String(value ?? MAP_DEFAULTS.hp);
 	}
 
-	function songMediaName(chart: Chart, kind: 'audio' | 'background' | 'banner'): string {
-		if (kind === 'audio') {
-			if (edit.audio === null) return 'None';
-			if (edit.audio === 'keep') return chart.audio || 'None';
-			return edit.audio.path;
-		}
-		const choice = edit.pictures[kind];
-		if (choice === null) return 'None';
-		if (choice === 'keep')
-			return chart[kind] || (kind === 'banner' ? songMediaName(chart, 'background') : 'None');
-		return choice.path;
+	function songAudioName(chart: Chart): string {
+		return (edit.audio === 'keep' ? chart.audio : edit.audio?.path) || 'None';
 	}
 
+	const count = (many: number, what: string) =>
+		`${many.toLocaleString()} ${what}${many === 1 ? '' : 's'}`;
+
+	const facts = (chart: Chart) => [
+		`${chart.keys}K`,
+		count(chart.notes - chart.holds - chart.mines, 'circle'),
+		count(chart.holds, 'long note'),
+		...(chart.mines ? [count(chart.mines, 'mine')] : []),
+		bpm(chart)
+	];
+
 	function metaText(row: RowEdit): string {
-		const parts = [
-			`${row.chart.keys}K`,
-			`${row.chart.notes.toLocaleString()} notes`,
-			bpm(row.chart)
-		];
+		const parts = facts(row.chart);
 		if (target === 'osu') {
 			parts.push(`OD ${row.od !== null ? row.od : songOd()}`);
 			parts.push(`HP ${row.hp !== null ? row.hp : songHp()}`);
 		}
-		if (row.creator.trim()) parts.push(row.creator.trim());
+		if (row.creator.trim() && isEdited(row, 'creator')) parts.push(row.creator.trim());
 		if (row.offset !== null) parts.push(`${row.offset >= 0 ? '+' : ''}${row.offset} ms`);
-		if (target !== 'etterna' && row.preview.trim() && !previewProblem(row.preview))
+		if (isEdited(row, 'preview') && row.preview.trim() && !previewProblem(row.preview))
 			parts.push(`preview ${row.preview.trim()}`);
 		if (row.audio) parts.push('custom audio');
-		if (target !== 'etterna' && row.background) parts.push('custom bg');
-		if (target === 'quaver' && row.banner) parts.push('custom banner');
+		for (const [kind, name] of [
+			['background', 'bg'],
+			['banner', 'banner']
+		] as const)
+			if (owns(kind) && row[kind] !== 'keep') parts.push(`${row[kind] ? 'custom' : 'no'} ${name}`);
 		return parts.join(', ');
 	}
 
+	/** Whether a text differs from the one the difficulty came with, and the target has it. */
+	function isEdited(row: RowEdit, key: OwnText): boolean {
+		const there = key === 'creator' || (key === 'preview' ? target !== 'etterna' : owns(key));
+		return there && row[key] !== edit.ownTexts(row.chart)[key];
+	}
+
+	const TEXTS: OwnText[] = ['creator', 'source', 'genre', 'tags', 'preview'];
+
 	function hasOverride(row: RowEdit): boolean {
-		const base = row.creator.trim() !== '' || row.offset !== null || row.audio !== null;
-		const osu = target === 'osu' && (row.od !== null || row.hp !== null);
-		const nonEtterna =
-			target !== 'etterna' && (row.preview.trim() !== '' || row.background !== null);
-		const quaver = target === 'quaver' && row.banner !== null;
-		return base || osu || nonEtterna || quaver;
+		return (
+			row.name !== row.chart.name ||
+			TEXTS.some((key) => isEdited(row, key)) ||
+			row.offset !== null ||
+			row.audio !== null ||
+			(target === 'osu' && (row.od !== null || row.hp !== null)) ||
+			PICTURES.some(({ kind }) => owns(kind) && row[kind] !== 'keep')
+		);
 	}
 
 	function resetRow(row: RowEdit) {
+		const own = edit.ownTexts(row.chart);
+		row.name = row.chart.name;
+		for (const key of TEXTS) if (isEdited(row, key)) row[key] = own[key];
 		if (target === 'osu') {
 			row.od = null;
 			row.hp = null;
 		}
-		row.creator = '';
 		row.offset = null;
 		row.audio = null;
-		if (target !== 'etterna') {
-			row.preview = '';
-			row.background = null;
-		}
-		if (target === 'quaver') row.banner = null;
+		for (const { kind } of PICTURES) if (owns(kind)) row[kind] = 'keep';
+		onchange();
+	}
+
+	function resetSong() {
+		edit.resetSong();
+		if (settings) settings = { ...MAP_DEFAULTS };
 		onchange();
 	}
 </script>
 
+{#snippet stepper(label: string, by: number, path: string)}
+	<button
+		type="button"
+		class="btn grid size-[3.1rem] place-items-center p-0"
+		aria-label={label}
+		onclick={() => step(by)}
+	>
+		<svg
+			width="18"
+			height="18"
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			stroke-width="2.6"
+			stroke-linecap="round"
+			stroke-linejoin="round"
+			aria-hidden="true"
+		>
+			<path d={path} />
+		</svg>
+	</button>
+{/snippet}
+
+{#snippet applyToAll(row: RowEdit, key: OwnText | MediaKind, what: string)}
+	<ApplyToAll
+		{what}
+		done={edit.allHave(key, row)}
+		onapply={() => {
+			edit.applyToAll(key, row);
+			onchange();
+		}}
+	/>
+{/snippet}
+
 {#if shown}
 	<section class="panel" aria-label="Preview">
-		<h2 class="mb-3">{shownRow?.name || shown.name}</h2>
+		{#if edit.rows.length > 1}
+			<div class="mb-3 grid grid-cols-[auto_minmax(0,1fr)_auto] items-end gap-2">
+				{@render stepper('Previous difficulty', -1, 'm15 6-6 6 6 6')}
+				<Select
+					label="Difficulty"
+					options={edit.rows.map(({ chart, name }) => ({
+						value: chart.id,
+						label: `${name || chart.name} (${facts(chart).join(', ')})`
+					}))}
+					bind:value={
+						() => wanted?.id,
+						(id) => {
+							const row = edit.rows.find(({ chart }) => chart.id === id);
+							if (row) show(row.chart);
+						}
+					}
+					onchange={() => {}}
+				/>
+				{@render stepper('Next difficulty', 1, 'm9 6 6 6-6 6')}
+			</div>
+		{:else}
+			<h2 class="mb-3">{shownRow?.name || shown.name}</h2>
+		{/if}
 		{#if notes}
 			{#key shown}
 				<Preview chart={shown} {notes} />
@@ -180,17 +292,9 @@
 		<legend>Difficulties</legend>
 		<ul class="grid gap-[0.6rem]">
 			{#each edit.rows as row (row.chart.id)}
-				{const open = $derived(expanded.includes(row.chart.id))}
-				{const current = $derived(shown?.id === row.chart.id)}
-				<li class="diff-card" aria-current={current ? 'true' : undefined}>
+				{const open = $derived(expanded === row.chart.id)}
+				<li class="diff-card">
 					<div class="diff-row">
-						<button
-							type="button"
-							class="absolute inset-0 cursor-pointer rounded-control"
-							aria-pressed={current}
-							aria-label="Preview {row.chart.name}"
-							onclick={() => show(row.chart)}
-						></button>
 						<input
 							class="relative z-1"
 							type="checkbox"
@@ -199,26 +303,22 @@
 							disabled={!has(row.chart.keys)}
 							aria-label="Convert {row.chart.name}"
 						/>
-						<div class="grid min-w-0 grid-cols-1 gap-1">
-							<input
-								class="relative z-1"
-								type="text"
-								bind:value={row.name}
-								oninput={onchange}
-								disabled={!row.picked}
-								aria-label="Name of {row.chart.name}"
-							/>
-							<p class="pointer-events-none text-sm leading-[1.35] text-soft tabular-nums">
-								{metaText(row)}
-							</p>
+						<div
+							class={[
+								'flex min-w-0 flex-wrap items-baseline justify-between gap-x-4',
+								!(row.picked && has(row.chart.keys)) && 'opacity-55'
+							]}
+						>
+							<strong class="min-w-0 font-extrabold">{row.name || row.chart.name}</strong>
+							<span class="text-sm leading-[1.35] text-soft tabular-nums">{metaText(row)}</span>
 						</div>
+						<!-- Its area is the whole row. -->
 						<button
 							type="button"
-							class="btn btn-icon-lg relative z-1"
+							class="btn btn-icon-lg after:absolute after:inset-0"
 							aria-expanded={open}
 							aria-label="Options for {row.chart.name}"
-							title="Options"
-							onclick={() => toggleDrawer(row.chart.id)}
+							onclick={(event) => toggleDrawer(row.chart.id, event.currentTarget)}
 						>
 							<svg
 								class="chevron-icon"
@@ -238,20 +338,11 @@
 					</div>
 					{#if open}
 						<div class="diff-drawer">
-							<div class="flex flex-wrap items-center justify-between gap-2">
-								<span class="text-sm font-extrabold text-soft">
-									{row.name || row.chart.name} overrides
-								</span>
-								<button
-									type="button"
-									class="btn btn-sm"
-									disabled={!hasOverride(row)}
-									onclick={() => resetRow(row)}
-								>
-									Reset to song defaults
-								</button>
-							</div>
 							<div class="fl-grid grid cols-fit-48 gap-x-4 gap-y-3" oninput={onchange}>
+								<label class="fl-field col-span-full">
+									<span class="fl-label">Name</span>
+									<input type="text" placeholder={row.chart.name} bind:value={row.name} />
+								</label>
 								{#if target === 'osu'}
 									<label class="fl-field">
 										<span class="fl-label">OD</span>
@@ -276,15 +367,16 @@
 										/>
 									</label>
 								{/if}
-								<label class="fl-field">
-									<span class="fl-label">Creator</span>
-									<input
-										type="text"
-										placeholder={edit.details.creator ||
-											(creators.size > 1 ? 'Each keeps its own' : row.chart.creator)}
-										bind:value={row.creator}
-									/>
-								</label>
+								{#if !owns('creator')}
+									<label class="fl-field">
+										<span class="fl-label">Creator</span>
+										<input
+											type="text"
+											placeholder={edit.details.creator || row.chart.creator}
+											bind:value={row.creator}
+										/>
+									</label>
+								{/if}
 								<label class="fl-field">
 									<span class="fl-label">Offset in ms</span>
 									<input
@@ -297,48 +389,82 @@
 									/>
 								</label>
 								{#if target !== 'etterna'}
-									<label class="fl-field">
-										<span class="fl-label">Preview time</span>
-										<input
-											type="text"
-											class="tabular-nums"
-											placeholder={edit.preview || 'None'}
-											bind:value={row.preview}
-											{@attach (input) => input.setCustomValidity(previewProblem(row.preview))}
-										/>
-									</label>
+									{const together = $derived(owns('preview') && !edit.isOwn('audio', target))}
+									<div class={['own-field', together && 'col-span-full']}>
+										<label class="fl-field">
+											<span class="fl-label">Preview time</span>
+											<input
+												type="text"
+												class="tabular-nums"
+												placeholder={(!owns('preview') && edit.previewText(target)) || 'None'}
+												bind:value={row.preview}
+												{@attach (input) => input.setCustomValidity(previewProblem(row.preview))}
+											/>
+										</label>
+										{#if together}{@render applyToAll(row, 'preview', 'Preview time')}{/if}
+									</div>
 								{/if}
+								{#each OWN_FIELDS.filter(({ key }) => owns(key)) as { key, label } (key)}
+									<div class="own-field col-span-full">
+										<label class="fl-field">
+											<span class="fl-label">{label}</span>
+											<input
+												type="text"
+												placeholder={key === 'creator' ? row.chart.creator : 'None'}
+												bind:value={row[key]}
+											/>
+										</label>
+										{@render applyToAll(row, key, label)}
+									</div>
+								{/each}
 							</div>
 							<div class="grid gap-2">
-								<CompactDrop
-									kind="audio"
-									label="Audio"
-									fallback={songMediaName(row.chart, 'audio')}
-									bind:value={row.audio}
-									{client}
-									{onchange}
-								/>
-								{#if target !== 'etterna'}
+								{#if owns('audio')}
+									<AudioField
+										charts={[row.chart]}
+										{client}
+										start={edit.startOf(target, row)}
+										removable={false}
+										bind:choice={
+											() => row.audio ?? 'keep',
+											(next) => (row.audio = next === 'keep' ? null : next)
+										}
+										{onchange}
+									>
+										{@render applyToAll(row, 'audio', 'Audio')}
+									</AudioField>
+								{:else}
 									<CompactDrop
-										kind="background"
-										label="Background"
-										fallback={songMediaName(row.chart, 'background')}
-										bind:value={row.background}
+										fallback={songAudioName(row.chart)}
+										bind:value={row.audio}
 										{client}
 										{onchange}
 									/>
 								{/if}
-								{#if target === 'quaver'}
-									<CompactDrop
-										kind="banner"
-										label="Banner"
-										fallback={songMediaName(row.chart, 'banner')}
-										bind:value={row.banner}
-										{client}
-										{onchange}
-									/>
-								{/if}
+								<div class="grid cols-fit-56 gap-4 empty:hidden">
+									{#each PICTURES.filter(({ kind }) => owns(kind)) as { kind, label } (kind)}
+										<PictureField
+											{label}
+											{kind}
+											charts={[row.chart]}
+											{client}
+											bind:choice={row[kind]}
+											instead={kind === 'banner' ? row.background : null}
+											{onchange}
+										>
+											{#if edit.rows.length > 1}{@render applyToAll(row, kind, label)}{/if}
+										</PictureField>
+									{/each}
+								</div>
 							</div>
+							<button
+								type="button"
+								class="btn btn-sm justify-self-end"
+								disabled={!hasOverride(row)}
+								onclick={() => resetRow(row)}
+							>
+								Reset
+							</button>
 						</div>
 					{/if}
 				</li>
@@ -372,30 +498,32 @@
 				<input type="text" placeholder="None" bind:value={edit.details.subtitle} />
 			</label>
 		{/if}
-		<label class="fl-field">
-			<span class="fl-label">Creator</span>
-			<input
-				type="text"
-				bind:value={edit.details.creator}
-				placeholder={creators.size > 1 ? 'Each keeps its own' : ''}
-			/>
-		</label>
-		{#if target === 'osu' || target === 'quaver'}
+		{#if forSong('creator')}
+			<label class="fl-field">
+				<span class="fl-label">Creator</span>
+				<input type="text" bind:value={edit.details.creator} />
+			</label>
+		{/if}
+		{#if forSong('source')}
 			<label class="fl-field">
 				<span class="fl-label">Source</span>
-				<input type="text" placeholder={none('source')} bind:value={edit.details.source} />
+				<input type="text" placeholder="None" bind:value={edit.details.source} />
 			</label>
 		{/if}
-		{#if target === 'quaver' || target === 'etterna'}
+		{#if forSong('genre')}
 			<label class="fl-field">
 				<span class="fl-label">Genre</span>
-				<input type="text" placeholder={none('genre')} bind:value={edit.details.genre} />
+				<input
+					type="text"
+					placeholder="None"
+					bind:value={() => edit.genreText(target), (value) => (edit.genre = value)}
+				/>
 			</label>
 		{/if}
-		{#if target === 'osu' || target === 'quaver'}
+		{#if forSong('tags')}
 			<label class="fl-field col-span-full">
 				<span class="fl-label">Tags</span>
-				<input type="text" placeholder={none('tags')} bind:value={edit.details.tags} />
+				<input type="text" placeholder="None" bind:value={edit.details.tags} />
 			</label>
 		{/if}
 		{#if titles.size > 1}
@@ -412,16 +540,18 @@
 			<span class="fl-label">Offset in ms</span>
 			<input type="number" step="1" min="-10000" max="10000" bind:value={edit.offset} />
 		</label>
-		<label class="fl-field">
-			<span class="fl-label">Preview time</span>
-			<input
-				type="text"
-				class="tabular-nums"
-				placeholder={previews.size > 1 && !edit.previewEdited ? 'Each keeps its own' : 'None'}
-				bind:value={() => edit.preview, (value) => edit.setPreview(value)}
-				{@attach (input) => input.setCustomValidity(previewProblem(edit.preview))}
-			/>
-		</label>
+		{#if forSong('preview')}
+			<label class="fl-field">
+				<span class="fl-label">Preview time</span>
+				<input
+					type="text"
+					class="tabular-nums"
+					placeholder="None"
+					bind:value={() => edit.previewText(target), (value) => (edit.preview = value)}
+					{@attach (input) => input.setCustomValidity(previewProblem(edit.previewText(target)))}
+				/>
+			</label>
+		{/if}
 		{#if settings}
 			<MapOptions {target} bind:settings {onchange} />
 		{:else if batchSettings}
@@ -472,33 +602,46 @@
 		{/if}
 	</fieldset>
 
-	<fieldset class="grid cols-fit-56 gap-4">
-		<legend class="col-span-full mb-0">Media</legend>
-		<AudioField
-			charts={picked}
-			{client}
-			start={parsePreviewTime(edit.preview) ??
-				(edit.previewEdited ? null : picked[0]?.previewMs) ??
-				0}
-			bind:choice={edit.audio}
-			{onchange}
-		/>
-		{#each [{ kind: 'background', label: 'Background' }, { kind: 'banner', label: 'Banner' }] as const as { kind, label } (kind)}
-			{#if kind === 'background' || (target !== 'osu' && target !== 'malody')}
-				<PictureField
-					{label}
-					{kind}
+	{#if forSong('audio') || forSong('background') || forSong('banner')}
+		<fieldset class="grid cols-fit-56 gap-4">
+			<legend class="col-span-full mb-0">Media</legend>
+			{#if forSong('audio')}
+				<AudioField
 					charts={picked}
-					single={target === 'etterna'}
 					{client}
-					bind:choice={
-						() => edit.pictures[kind],
-						(choice) => (edit.pictures = { ...edit.pictures, [kind]: choice })
-					}
-					instead={kind === 'banner' ? edit.pictures.background : null}
+					start={edit.startOf(target)}
+					bind:choice={edit.audio}
 					{onchange}
 				/>
 			{/if}
-		{/each}
-	</fieldset>
+			{#each PICTURES as { kind, label } (kind)}
+				{#if forSong(kind)}
+					<PictureField
+						{label}
+						{kind}
+						charts={picked}
+						{client}
+						bind:choice={
+							() => edit.pictures[kind],
+							(choice) => (edit.pictures = { ...edit.pictures, [kind]: choice })
+						}
+						instead={kind === 'banner' ? edit.pictures.background : null}
+						{onchange}
+					/>
+				{/if}
+			{/each}
+		</fieldset>
+	{/if}
+
+	<div class="grid justify-items-end">
+		<button
+			type="button"
+			class="btn"
+			aria-label="Reset details, timing and media"
+			disabled={!songChanged}
+			onclick={resetSong}
+		>
+			Reset
+		</button>
+	</div>
 </div>

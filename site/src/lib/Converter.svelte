@@ -4,7 +4,6 @@
 		Client,
 		InputError,
 		MAP_DEFAULTS,
-		MAP_KEYS,
 		type Batch,
 		type Converted,
 		type Game,
@@ -103,7 +102,6 @@
 	/** The kind of file that a game gets. */
 	const outputOf = (game: Game) =>
 		!skin ? games[game].output : game === 'malody' ? malodySkins[malody] : games[game].skin?.output;
-	const has = (keys: number) => !target || MAP_KEYS[target].includes(keys);
 	const chosenEntries = $derived(
 		entries.filter((entry, i) => picks[i] && target && !problemOf(entry, target, malody))
 	);
@@ -139,14 +137,7 @@
 			setCover(null);
 			return;
 		}
-		const { picked, pictures } = entry.edit;
-		const own = picked.find(({ chart }) => has(chart.keys) && chart.background)?.chart.id;
-		const source =
-			pictures.background !== 'keep'
-				? pictures.background
-				: own === undefined
-					? null
-					: { chart: own, kind: 'background' as const };
+		const source = entry.edit.cover(target);
 		let current = true;
 		const show = (image: ImageBitmap | null) => {
 			if (current) setCover(image);
@@ -320,7 +311,7 @@
 					})
 				: client.convert({
 						...mapSettings(),
-						...entry.edit.changes(),
+						...entry.edit.changes(target),
 						song: entry.song.id,
 						target
 					}));
@@ -346,7 +337,7 @@
 		stop = new AbortController();
 		const items = chosenEntries.map(({ song, skin, edit }) =>
 			song
-				? { song: song.id, changes: edit.changed ? edit.changes() : undefined }
+				? { song: song.id, changes: edit.changed ? edit.changes(target) : undefined }
 				: { skin: skin.id, changes: edit.changed ? edit.changes() : undefined }
 		);
 		try {

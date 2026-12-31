@@ -6,23 +6,35 @@
 		type Client,
 		type MediaChoice
 	} from '@watari/convert';
-	import { onDestroy, untrack } from 'svelte';
+	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import MediaIcon from './MediaIcon.svelte';
 	import { DropZone } from './dropzone.svelte.ts';
-	import { formatPreviewTime } from './edits.svelte.ts';
+	import { formatPreviewTime, plainFile } from './edits.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
-		/** The difficulties that are converted. */
+		/** The difficulties that are converted, which all have the same audio. */
 		charts: Chart[];
 		client: Client;
 		/** Where the song is played from, in milliseconds: the preview time. */
 		start: number;
 		choice: MediaChoice;
+		/** One difficulty can have another file, but not none. */
+		removable?: boolean;
 		onchange: () => void;
+		/** Shown once a file is chosen. */
+		children?: Snippet | undefined;
 	}
 
-	let { charts, client, start, choice = $bindable(), onchange }: Props = $props();
+	let {
+		charts,
+		client,
+		start,
+		choice = $bindable(),
+		removable = true,
+		onchange,
+		children
+	}: Props = $props();
 
 	const BAR_COUNT = 35;
 	/** The waveform needs the whole song decoded, 2 MB per minute. A file above this size has none. */
@@ -55,14 +67,10 @@
 	const zone = new DropZone(([file]) => void pick(file));
 
 	const own = $derived(charts.find((chart) => chart.audio));
-	const several = $derived(new Set(charts.map((chart) => chart.audio)).size > 1);
 	const name = $derived(
 		choice === null ? '' : choice === 'keep' ? (own?.audio ?? '') : choice.path
 	);
-	const shown = $derived(choice === 'keep' ? (several ? undefined : own?.id) : choice);
-	const text = $derived(
-		choice === 'keep' && several ? 'Each difficulty keeps its own' : name || 'None'
-	);
+	const shown = $derived(choice === 'keep' ? own?.id : choice);
 
 	function buildWaveform(decoded: AudioBuffer): number[] {
 		const samples = decoded.getChannelData(0);
@@ -102,7 +110,8 @@
 	});
 
 	$effect(() => {
-		const source = typeof shown === 'number' ? { chart: shown } : shown;
+		// That of a difficulty is a proxy, which cannot be sent to the worker.
+		const source = typeof shown === 'number' ? { chart: shown } : shown && plainFile(shown);
 		untrack(() => audio?.pause());
 		// Its event is lost with the element, and the next one would play.
 		paused = true;
@@ -284,24 +293,20 @@
 				<span aria-hidden="true">{known ? formatPreviewTime(duration * 1000) : ''}</span>
 			</div>
 		{:else if name}
-			{#if choice === 'keep' && several}
-				<span class="pointer-events-none px-3 text-center font-semibold text-soft">{text}</span>
-			{:else}
-				<svg
-					class="pointer-events-none size-8 text-soft"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M9 18V5l12-2v13" />
-					<circle cx="6" cy="18" r="3" />
-					<circle cx="18" cy="16" r="3" />
-				</svg>
-			{/if}
+			<svg
+				class="pointer-events-none size-8 text-soft"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				<path d="M9 18V5l12-2v13" />
+				<circle cx="6" cy="18" r="3" />
+				<circle cx="18" cy="16" r="3" />
+			</svg>
 		{:else}
 			<button
 				type="button"
@@ -309,13 +314,13 @@
 				aria-label="Choose or drop audio"
 				onclick={() => picker?.click()}
 			></button>
-			<span class="pointer-events-none px-3 text-center font-semibold text-soft">{text}</span>
+			<span class="pointer-events-none px-3 text-center font-semibold text-soft">None</span>
 		{/if}
 		<div class="media-box-overlay" aria-hidden={!zone.over}>Drop MP3, OGG or WAV</div>
 	</div>
 	<div class="media-footer">
 		<span class="media-caption">
-			{name && !(choice === 'keep' && several) ? text : ''}
+			{name}
 		</span>
 		<div class="media-icon-actions">
 			<button
@@ -328,7 +333,7 @@
 			>
 				<MediaIcon name="folder" />
 			</button>
-			{#if choice !== 'keep' && own}
+			{#if choice !== 'keep' && (own || !removable)}
 				<button
 					type="button"
 					class="btn-icon-subtle"
@@ -339,7 +344,7 @@
 					<MediaIcon name="undo" />
 				</button>
 			{/if}
-			{#if name}
+			{#if name && removable}
 				<button
 					type="button"
 					class="btn-icon-subtle"
@@ -351,6 +356,7 @@
 				</button>
 			{/if}
 		</div>
+		{#if choice !== 'keep'}{@render children?.()}{/if}
 	</div>
 	<input
 		bind:this={picker}

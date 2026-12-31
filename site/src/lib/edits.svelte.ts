@@ -1,14 +1,18 @@
 import {
 	HIT_SOUNDS,
+	MAP_KEYS,
 	OWN_PICTURES,
 	OWN_SIZES,
 	type Chart,
 	type ChartChange,
 	type CustomHitSounds,
+	type Game,
 	type HitSound,
 	type InputFile,
 	type MediaChoice,
+	type PictureChoice,
 	type PictureChoices,
+	type PictureSource,
 	type SkinChanges,
 	type SkinInfo,
 	type Song,
@@ -18,7 +22,7 @@ import {
 	type Tuning
 } from '@watari/convert';
 
-const plainFile = ({ path, file }: InputFile): InputFile => ({ path, file });
+export const plainFile = ({ path, file }: InputFile): InputFile => ({ path, file });
 
 export const sameTuning = (a: Tuning, b: Tuning): boolean =>
 	(Object.keys(a) as (keyof Tuning)[]).every((key) => a[key] === b[key]);
@@ -56,10 +60,15 @@ export function twoScripts({ charts }: Song): boolean {
 	);
 }
 
-/** What the song says about itself. Empty is what each difficulty can have its own of, if they differ. */
+type PictureKind = keyof PictureChoices;
+
+/** What each difficulty has a field for in its own options, once they differ. */
+export type OwnText = 'creator' | 'source' | 'genre' | 'tags' | 'preview';
+
+/** What the song says about itself. What the difficulties do not agree on is empty. */
 function detailsOf({ charts }: Song) {
 	const [first] = charts;
-	const same = (key: 'creator' | 'source' | 'tags' | 'genre') =>
+	const same = (key: 'creator' | 'source' | 'tags') =>
 		charts.every((chart) => chart[key] === first?.[key]) ? (first?.[key] ?? '') : '';
 	return {
 		title: first?.title ?? '',
@@ -69,7 +78,6 @@ function detailsOf({ charts }: Song) {
 		subtitle: first?.subtitle ?? '',
 		source: same('source'),
 		tags: same('tags'),
-		genre: same('genre'),
 		creator: same('creator')
 	};
 }
@@ -80,12 +88,16 @@ export interface RowEdit {
 	name: string;
 	od: number | null;
 	hp: number | null;
+	/** Empty for what the song has one of. */
 	creator: string;
-	offset: number | null;
+	source: string;
+	genre: string;
+	tags: string;
 	preview: string;
+	offset: number | null;
 	audio: InputFile | null;
-	background: InputFile | null;
-	banner: InputFile | null;
+	background: PictureChoice;
+	banner: PictureChoice;
 }
 
 /** What is chosen for a song. */
@@ -100,13 +112,13 @@ export class SongEdit {
 		subtitle: '',
 		source: '',
 		tags: '',
-		genre: '',
 		creator: ''
 	});
 	/** Null while its field is empty. */
 	offset = $state<number | null>(0);
-	preview = $state('');
-	previewEdited = $state(false);
+	/** Null until they are edited. Etterna has one of both, whatever the difficulties have. */
+	preview = $state<string | null>(null);
+	genre = $state<string | null>(null);
 	/** Per-song overrides when editing inside a batch (null / '' means inherit batch default). */
 	od = $state<number | null>(null);
 	hp = $state<number | null>(null);
@@ -124,22 +136,100 @@ export class SongEdit {
 			name: chart.name,
 			od: null,
 			hp: null,
-			creator: '',
 			offset: null,
-			preview: '',
+			...this.ownTexts(chart),
 			audio: null,
-			background: null,
-			banner: null
+			...OWN_PICTURES
 		}));
 		this.details = detailsOf(song);
-		const [first] = song.charts;
-		const samePreview = song.charts.every((chart) => chart.previewMs === first?.previewMs);
-		this.preview = samePreview ? formatPreviewTime(first?.previewMs ?? null) : '';
 	}
 
-	setPreview(text: string) {
-		this.preview = text;
-		this.previewEdited = true;
+	#differ(of: (chart: Chart) => unknown): boolean {
+		const [first, ...others] = this.#song.charts;
+		return others.some((chart) => first && of(chart) !== of(first));
+	}
+
+	/** Whether each difficulty has its own in its options, and there is none for the song. */
+	isOwn(key: OwnText | 'audio' | PictureKind, target: Game | undefined): boolean {
+		if (key === 'background' || key === 'banner') return target !== 'etterna';
+		// Etterna has one of these for a song.
+		if (target === 'etterna' && key !== 'audio' && key !== 'creator') return false;
+		return this.#isOwn(key);
+	}
+
+	#isOwn(key: OwnText | 'audio'): boolean {
+		// One preview time is of no use to different songs.
+		if (key === 'preview')
+			return this.#isOwn('audio') || this.#differ(({ previewMs }) => previewMs);
+		// Files are found whatever the case of their name.
+		return this.#differ((chart) => (key === 'audio' ? chart.audio.toLowerCase() : chart[key]));
+	}
+
+	/** What the fields of a difficulty start with. */
+	ownTexts(chart: Chart): Record<OwnText, string> {
+		const own = (key: Exclude<OwnText, 'preview'>) => (this.#isOwn(key) ? chart[key] : '');
+		return {
+			creator: own('creator'),
+			source: own('source'),
+			genre: own('genre'),
+			tags: own('tags'),
+			preview: this.#isOwn('preview') ? formatPreviewTime(chart.previewMs) : ''
+		};
+	}
+
+	/** What a difficulty gets. An empty creator is the one it came with. */
+	#valueOf(row: RowEdit, key: OwnText | 'audio' | PictureKind) {
+		return key === 'creator' ? row.creator.trim() || row.chart.creator : row[key];
+	}
+
+	allHave(key: OwnText | 'audio' | PictureKind, from: RowEdit): boolean {
+		return this.rows.every((row) => this.#valueOf(row, key) === this.#valueOf(from, key));
+	}
+
+	applyToAll(key: OwnText | 'audio' | PictureKind, from: RowEdit) {
+		const value = this.#valueOf(from, key);
+		for (const row of this.rows) Object.assign(row, { [key]: value });
+	}
+
+	/** The first background that the map will have. */
+	cover(target: Game | undefined): PictureSource | null {
+		const { background } = this.pictures;
+		if (target === 'etterna' && background !== 'keep') return background;
+		for (const { chart, background: own } of this.picked) {
+			if (target && !MAP_KEYS[target].includes(chart.keys)) continue;
+			if (target !== 'etterna' && own !== 'keep') {
+				if (own) return plainFile(own);
+			} else if (chart.background) return { chart: chart.id, kind: 'background' };
+		}
+		return null;
+	}
+
+	/** The difficulties that say what the song has one of. Etterna takes the first that is converted. */
+	#speaking(target: Game | undefined): Chart[] {
+		return target === 'etterna'
+			? this.picked.map(({ chart }) => chart).filter(({ keys }) => MAP_KEYS.etterna.includes(keys))
+			: this.#song.charts;
+	}
+
+	#songPreview(target: Game | undefined): number | null {
+		return this.#speaking(target).find(({ previewMs }) => previewMs !== null)?.previewMs ?? null;
+	}
+
+	previewText(target: Game | undefined): string {
+		return this.preview ?? formatPreviewTime(this.#songPreview(target));
+	}
+
+	genreText(target: Game | undefined): string {
+		return this.genre ?? this.#speaking(target)[0]?.genre ?? '';
+	}
+
+	/** Where the song starts to play, or one of its difficulties. */
+	startOf(target: Game | undefined, row?: RowEdit): number {
+		if (row && target !== 'etterna' && row.preview !== this.ownTexts(row.chart).preview)
+			return parsePreviewTime(row.preview) ?? 0;
+		if (this.preview !== null && !this.isOwn('preview', target))
+			return parsePreviewTime(this.preview) ?? 0;
+		return (row ? row.chart.previewMs : this.#songPreview(target)) ?? 0;
 	}
 
 	get picked() {
@@ -147,24 +237,33 @@ export class SongEdit {
 	}
 
 	get changed(): boolean {
+		return (
+			this.songChanged ||
+			this.rows.some((row) => {
+				const own = this.ownTexts(row.chart);
+				return (
+					!row.picked ||
+					row.name !== row.chart.name ||
+					row.od !== null ||
+					row.hp !== null ||
+					row.offset !== null ||
+					row.audio !== null ||
+					row.background !== 'keep' ||
+					row.banner !== 'keep' ||
+					Object.entries(own).some(([key, value]) => row[key as OwnText] !== value)
+				);
+			})
+		);
+	}
+
+	/** What is not in the options of a difficulty. */
+	get songChanged(): boolean {
 		const own = detailsOf(this.#song);
 		return (
-			this.rows.some(
-				({ chart, picked, name, od, hp, creator, offset, preview, audio, background, banner }) =>
-					!picked ||
-					name !== chart.name ||
-					od !== null ||
-					hp !== null ||
-					creator.trim() !== '' ||
-					offset !== null ||
-					preview.trim() !== '' ||
-					audio !== null ||
-					background !== null ||
-					banner !== null
-			) ||
 			Object.entries(own).some(([key, value]) => this.details[key as keyof typeof own] !== value) ||
 			!!this.offset ||
-			this.previewEdited ||
+			this.preview !== null ||
+			this.genre !== null ||
 			this.od !== null ||
 			this.hp !== null ||
 			this.audioLeadIn !== null ||
@@ -175,8 +274,22 @@ export class SongEdit {
 		);
 	}
 
-	changes(): SongChanges {
-		const { source, tags, genre, subtitle, ...details } = $state.snapshot(this.details);
+	resetSong() {
+		this.details = detailsOf(this.#song);
+		this.offset = 0;
+		this.preview = null;
+		this.genre = null;
+		this.od = null;
+		this.hp = null;
+		this.audioLeadIn = null;
+		this.svMode = '';
+		this.soundMode = '';
+		this.audio = 'keep';
+		this.pictures = OWN_PICTURES;
+	}
+
+	changes(target: Game | undefined): SongChanges {
+		const { source, tags, subtitle, ...details } = $state.snapshot(this.details);
 		const own = detailsOf(this.#song);
 		// One title in the form stands for both scripts.
 		const both = twoScripts(this.#song)
@@ -184,24 +297,33 @@ export class SongEdit {
 			: { titleOriginal: details.title, artistOriginal: details.artist };
 		const plainMedia = (choice: MediaChoice): MediaChoice =>
 			choice && typeof choice === 'object' ? plainFile(choice) : choice;
+		const plainPicture = (picture: InputFile | null) => picture && plainFile(picture);
 		const charts: ChartChange[] = this.picked.map((row) => {
-			const parsedPreview = parsePreviewTime(row.preview);
+			const was = this.ownTexts(row.chart);
 			return {
 				id: row.chart.id,
-				name: row.name,
+				name: row.name.trim() || row.chart.name,
 				...(row.creator.trim() && { creator: row.creator.trim() }),
+				...(row.source !== was.source && { source: row.source }),
+				...(row.tags !== was.tags && { tags: row.tags }),
+				...(row.genre !== was.genre && { genre: row.genre }),
 				...(row.od !== null && { od: row.od }),
 				...(row.hp !== null && { hp: row.hp }),
 				...(row.offset !== null && { offsetMs: wholeMs(row.offset) }),
-				...(parsedPreview !== null && { previewMs: parsedPreview }),
+				// One that cannot be read changes nothing.
+				...(row.preview.trim() !== was.preview &&
+					!previewProblem(row.preview) && { previewMs: parsePreviewTime(row.preview) }),
 				...(row.audio && { audio: plainFile(row.audio) }),
-				...(row.background && { background: plainFile(row.background) }),
-				...(row.banner && { banner: plainFile(row.banner) })
+				...(row.background !== 'keep' && { background: plainPicture(row.background) }),
+				...(row.banner !== 'keep' && { banner: plainPicture(row.banner) })
 			};
 		});
 		// One that cannot be read changes nothing, and only an empty one takes the preview away.
 		const previewMs =
-			this.previewEdited && !previewProblem(this.preview)
+			this.preview !== null &&
+			!this.isOwn('preview', target) &&
+			!previewProblem(this.preview) &&
+			this.preview !== formatPreviewTime(this.#songPreview(target))
 				? parsePreviewTime(this.preview)
 				: undefined;
 		return {
@@ -211,7 +333,7 @@ export class SongEdit {
 			// Those that were not touched stay as each difficulty has them.
 			...(source !== own.source && { source }),
 			...(tags !== own.tags && { tags }),
-			...(genre !== own.genre && { genre }),
+			...(this.genre !== null && !this.isOwn('genre', target) && { genre: this.genre }),
 			...(subtitle !== own.subtitle && { subtitle }),
 			creator: details.creator.trim() || null,
 			offsetMs: wholeMs(this.offset ?? 0),
@@ -222,8 +344,9 @@ export class SongEdit {
 			...(this.svMode !== '' && { svMode: this.svMode }),
 			...(this.soundMode !== '' && { soundMode: this.soundMode }),
 			audio: plainMedia(this.audio),
-			background: plainMedia(this.pictures.background),
-			banner: plainMedia(this.pictures.banner)
+			// The others have them in the options of each difficulty.
+			background: target === 'etterna' ? plainMedia(this.pictures.background) : 'keep',
+			banner: target === 'etterna' ? plainMedia(this.pictures.banner) : 'keep'
 		};
 	}
 }
