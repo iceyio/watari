@@ -12,12 +12,16 @@
 	import { tick } from 'svelte';
 	import AudioField from './AudioField.svelte';
 	import CompactDrop from './CompactDrop.svelte';
+	import Field from './Field.svelte';
 	import MapOptions, { SOUND_OPTIONS, SV_OPTIONS, type Emptied } from './MapOptions.svelte';
 	import PictureField from './PictureField.svelte';
 	import Preview from './Preview.svelte';
 	import Select from './Select.svelte';
 	import {
-		previewProblem,
+		NUMBERS,
+		numberProblem,
+		nameProblem,
+		TIME_ONLY,
 		twoScripts,
 		type OwnText,
 		type RowEdit,
@@ -134,14 +138,30 @@
 		return low === high ? `${low} BPM` : `${low}-${high} BPM`;
 	}
 
-	function songOd(): string {
-		const value = settings ? settings.od : (edit.od ?? batchSettings?.od);
-		return String(value ?? MAP_DEFAULTS.od);
+	/** What a difficulty gets from the song. Empty while that is wrong. */
+	function songValue(key: 'od' | 'hp'): string {
+		const value = (settings ? settings[key] : (edit[key] ?? batchSettings?.[key])) ?? null;
+		return numberProblem(value, key) ? '' : String(value ?? MAP_DEFAULTS[key]);
 	}
 
-	function songHp(): string {
-		const value = settings ? settings.hp : (edit.hp ?? batchSettings?.hp);
-		return String(value ?? MAP_DEFAULTS.hp);
+	const names = $derived(edit.namesFor(target));
+	const nameOf = (row: RowEdit) => names[row.chart.id] ?? (row.name.trim() || row.chart.name);
+
+	const LABELS = { od: 'OD', hp: 'HP', offset: 'Offset', preview: 'Preview time' } as const;
+	/** What to look at in a difficulty that is closed. */
+	const wrongIn = (row: RowEdit) => {
+		const problems = edit.problemsOf(row, target);
+		return (Object.keys(LABELS) as (keyof typeof LABELS)[])
+			.filter((key) => problems[key])
+			.map((key) => LABELS[key])
+			.join(', ');
+	};
+
+	/** Opens the first chosen difficulty with something wrong in it, as only fields that are shown can say it. */
+	export function reveal() {
+		const wrong = edit.picked.filter((row) => has(row.chart.keys) && wrongIn(row));
+		const [first] = wrong;
+		if (first && !wrong.some(({ chart }) => chart.id === expanded)) expanded = first.chart.id;
 	}
 
 	function songAudioName(chart: Chart): string {
@@ -161,13 +181,16 @@
 
 	function metaText(row: RowEdit): string {
 		const parts = facts(row.chart);
-		if (target === 'osu') {
-			parts.push(`OD ${row.od !== null ? row.od : songOd()}`);
-			parts.push(`HP ${row.hp !== null ? row.hp : songHp()}`);
-		}
+		const problems = edit.problemsOf(row, target);
+		if (target === 'osu')
+			for (const key of ['od', 'hp'] as const) {
+				const value = row[key] ?? songValue(key);
+				if (value !== '' && !problems[key]) parts.push(`${LABELS[key]} ${value}`);
+			}
 		if (row.creator.trim() && isEdited(row, 'creator')) parts.push(row.creator.trim());
-		if (row.offset !== null) parts.push(`${row.offset >= 0 ? '+' : ''}${row.offset} ms`);
-		if (isEdited(row, 'preview') && row.preview.trim() && !previewProblem(row.preview))
+		if (row.offset !== null && !problems.offset)
+			parts.push(`${row.offset >= 0 ? '+' : ''}${row.offset} ms`);
+		if (isEdited(row, 'preview') && row.preview.trim() && !problems.preview)
 			parts.push(`preview ${row.preview.trim()}`);
 		if (row.audio) parts.push('custom audio');
 		for (const [kind, name] of [
@@ -249,7 +272,7 @@
 {/snippet}
 
 {#snippet applyToAll(row: RowEdit, key: RowKey, what: string)}
-	{#if isChanged(row, key) && !edit.allHave(key, row)}
+	{#if isChanged(row, key) && !edit.problemsOf(row, target)[key] && !edit.allHave(key, row)}
 		<button
 			type="button"
 			class="btn btn-sm"
@@ -278,9 +301,9 @@
 				{@render stepper('Previous difficulty', -1, 'm15 6-6 6 6 6')}
 				<Select
 					label="Difficulty"
-					options={edit.rows.map(({ chart, name }) => ({
-						value: chart.id,
-						label: `${name || chart.name} (${facts(chart).join(', ')})`
+					options={edit.rows.map((row) => ({
+						value: row.chart.id,
+						label: `${nameOf(row)} (${facts(row.chart).join(', ')})`
 					}))}
 					bind:value={
 						() => wanted?.id,
@@ -294,7 +317,7 @@
 				{@render stepper('Next difficulty', 1, 'm9 6 6 6-6 6')}
 			</div>
 		{:else}
-			<h2 class="mb-3">{shownRow?.name || shown.name}</h2>
+			<h2 class="mb-3 line-clamp-3">{shownRow ? nameOf(shownRow) : shown.name}</h2>
 		{/if}
 		{#if notes}
 			{#key shown}
@@ -310,6 +333,8 @@
 		<ul class="grid gap-[0.6rem]">
 			{#each edit.rows as row (row.chart.id)}
 				{const open = $derived(expanded === row.chart.id)}
+				{const problems = $derived(edit.problemsOf(row, target))}
+				{const wrong = $derived(!open && row.picked && has(row.chart.keys) && wrongIn(row))}
 				<li class="diff-card">
 					<div class="diff-row">
 						<input
@@ -326,8 +351,10 @@
 								!(row.picked && has(row.chart.keys)) && 'opacity-55'
 							]}
 						>
-							<strong class="min-w-0 font-extrabold">{row.name || row.chart.name}</strong>
-							<span class="text-sm leading-[1.35] text-soft tabular-nums">{metaText(row)}</span>
+							<strong class="line-clamp-3 min-w-0 font-extrabold">{nameOf(row)}</strong>
+							<span class="line-clamp-4 text-sm leading-[1.35] text-soft tabular-nums">
+								{metaText(row)}{#if wrong}, <span class="text-bad">check {wrong}</span>{/if}
+							</span>
 						</div>
 						<!-- Its area is the whole row. -->
 						<button
@@ -356,69 +383,65 @@
 					{#if open}
 						<div class="diff-drawer">
 							<div class="fl-grid grid cols-fit-56 gap-x-4 gap-y-3" oninput={onchange}>
-								<label class="fl-field col-span-full">
-									<span class="fl-label">Name</span>
-									<input type="text" placeholder={row.chart.name} bind:value={row.name} />
-								</label>
+								<Field
+									class="col-span-full"
+									label="Name"
+									placeholder={row.chart.name}
+									bind:value={row.name}
+								/>
 								{#if target === 'osu'}
-									{#each [{ key: 'od', label: 'OD', song: songOd() }, { key: 'hp', label: 'HP', song: songHp() }] as const as { key, label, song } (key)}
+									{#each ['od', 'hp'] as const as key (key)}
 										<div class="own-field">
-											<label class="fl-field">
-												<span class="fl-label">{label}</span>
-												<input
-													type="number"
-													min="0"
-													max="10"
-													step="0.1"
-													placeholder={song}
-													bind:value={row[key]}
-												/>
-											</label>
-											{@render applyToAll(row, key, label)}
+											<Field
+												label={LABELS[key]}
+												type="number"
+												{...NUMBERS[key]}
+												placeholder={songValue(key)}
+												problem={problems[key]}
+												bind:value={row[key]}
+											/>
+											{@render applyToAll(row, key, LABELS[key])}
 										</div>
 									{/each}
 								{/if}
 								<div class="own-field">
-									<label class="fl-field">
-										<span class="fl-label">Offset in ms</span>
-										<input
-											type="number"
-											step="1"
-											min="-10000"
-											max="10000"
-											placeholder={String(edit.offset ?? 0)}
-											bind:value={row.offset}
-										/>
-									</label>
+									<Field
+										label="Offset in ms"
+										type="number"
+										{...NUMBERS.offset}
+										placeholder={numberProblem(edit.offset, 'offset')
+											? ''
+											: String(edit.offset ?? 0)}
+										problem={problems.offset}
+										bind:value={row.offset}
+									/>
 									{@render applyToAll(row, 'offset', 'Offset in ms')}
 								</div>
 								{#if target !== 'etterna'}
 									<div class="own-field">
-										<label class="fl-field">
-											<span class="fl-label">Preview time</span>
-											<input
-												type="text"
-												class="tabular-nums"
-												placeholder={(!owns('preview') && edit.previewText(target)) || 'None'}
-												bind:value={row.preview}
-												{@attach (input) => input.setCustomValidity(previewProblem(row.preview))}
-											/>
-										</label>
+										<Field
+											class="tabular-nums"
+											label="Preview time"
+											only={TIME_ONLY}
+											placeholder={(!owns('preview') &&
+												!edit.previewProblem &&
+												edit.previewText(target)) ||
+												'None'}
+											problem={problems.preview}
+											bind:value={row.preview}
+										/>
 										{@render applyToAll(row, 'preview', 'Preview time')}
 									</div>
 								{/if}
 								{#each OWN_FIELDS.filter(({ key }) => key === 'creator' || owns(key)) as { key, label } (key)}
 									<div class="own-field col-span-full">
-										<label class="fl-field">
-											<span class="fl-label">{label}</span>
-											<input
-												type="text"
-												placeholder={key === 'creator'
-													? edit.details.creator || row.chart.creator
-													: 'None'}
-												bind:value={row[key]}
-											/>
-										</label>
+										<Field
+											{label}
+											placeholder={key === 'creator'
+												? edit.details.creator.trim() || row.chart.creator
+												: 'None'}
+											bind:value={row[key]}
+										/>
 										{@render applyToAll(row, key, label)}
 									</div>
 								{/each}
@@ -430,6 +453,7 @@
 										{client}
 										start={edit.startOf(target, row)}
 										removable={false}
+										bind:length={row.length}
 										bind:choice={
 											() => row.audio ?? 'keep',
 											(next) => (row.audio = next === 'keep' ? null : next)
@@ -481,57 +505,47 @@
 
 	<fieldset class="fl-grid grid cols-fit-56 gap-4" oninput={onchange}>
 		<legend class="col-span-full mb-0">Details</legend>
-		<label class="fl-field">
-			<span class="fl-label">Title</span>
-			<input type="text" bind:value={edit.details.title} required />
-		</label>
-		<label class="fl-field">
-			<span class="fl-label">Artist</span>
-			<input type="text" bind:value={edit.details.artist} />
-		</label>
+		<Field
+			label="Title"
+			required
+			problem={nameProblem(edit.details.title)}
+			bind:value={edit.details.title}
+		/>
+		<Field label="Artist" placeholder="None" bind:value={edit.details.artist} />
 		{#if scripts && target !== 'quaver'}
-			<label class="fl-field">
-				<span class="fl-label">Title, original script</span>
-				<input type="text" bind:value={edit.details.titleOriginal} />
-			</label>
-			<label class="fl-field">
-				<span class="fl-label">Artist, original script</span>
-				<input type="text" bind:value={edit.details.artistOriginal} />
-			</label>
+			<Field
+				label="Title, original script"
+				placeholder={edit.details.title}
+				bind:value={edit.details.titleOriginal}
+			/>
+			<Field
+				label="Artist, original script"
+				placeholder={edit.details.artist}
+				bind:value={edit.details.artistOriginal}
+			/>
 		{/if}
 		{#if target === 'etterna'}
-			<label class="fl-field">
-				<span class="fl-label">Subtitle</span>
-				<input type="text" placeholder="None" bind:value={edit.details.subtitle} />
-			</label>
+			<Field label="Subtitle" placeholder="None" bind:value={edit.details.subtitle} />
 		{/if}
 		{#if forSong('creator')}
-			<label class="fl-field">
-				<span class="fl-label">Creator</span>
-				<input type="text" bind:value={edit.details.creator} />
-			</label>
+			<Field
+				label="Creator"
+				placeholder={song.charts[0]?.creator}
+				bind:value={edit.details.creator}
+			/>
 		{/if}
 		{#if forSong('source')}
-			<label class="fl-field">
-				<span class="fl-label">Source</span>
-				<input type="text" placeholder="None" bind:value={edit.details.source} />
-			</label>
+			<Field label="Source" placeholder="None" bind:value={edit.details.source} />
 		{/if}
 		{#if forSong('genre')}
-			<label class="fl-field">
-				<span class="fl-label">Genre</span>
-				<input
-					type="text"
-					placeholder="None"
-					bind:value={() => edit.genreText(target), (value) => (edit.genre = value)}
-				/>
-			</label>
+			<Field
+				label="Genre"
+				placeholder="None"
+				bind:value={() => edit.genreText(target), (value) => edit.setGenre(target, value)}
+			/>
 		{/if}
 		{#if forSong('tags')}
-			<label class="fl-field col-span-full">
-				<span class="fl-label">Tags</span>
-				<input type="text" placeholder="None" bind:value={edit.details.tags} />
-			</label>
+			<Field class="col-span-full" label="Tags" placeholder="None" bind:value={edit.details.tags} />
 		{/if}
 		{#if titles.size > 1}
 			<p class="col-span-full text-soft">
@@ -543,21 +557,23 @@
 
 	<fieldset class="fl-grid grid cols-fit-56 gap-4" oninput={onchange}>
 		<legend class="col-span-full mb-0">Timing &amp; gameplay</legend>
-		<label class="fl-field">
-			<span class="fl-label">Offset in ms</span>
-			<input type="number" step="1" min="-10000" max="10000" bind:value={edit.offset} />
-		</label>
+		<Field
+			label="Offset in ms"
+			type="number"
+			{...NUMBERS.offset}
+			placeholder="0"
+			problem={numberProblem(edit.offset, 'offset')}
+			bind:value={edit.offset}
+		/>
 		{#if forSong('preview')}
-			<label class="fl-field">
-				<span class="fl-label">Preview time</span>
-				<input
-					type="text"
-					class="tabular-nums"
-					placeholder="None"
-					bind:value={() => edit.previewText(target), (value) => (edit.preview = value)}
-					{@attach (input) => input.setCustomValidity(previewProblem(edit.previewText(target)))}
-				/>
-			</label>
+			<Field
+				class="tabular-nums"
+				label="Preview time"
+				only={TIME_ONLY}
+				placeholder="None"
+				problem={edit.previewProblem}
+				bind:value={() => edit.previewText(target), (value) => edit.setPreview(target, value)}
+			/>
 		{/if}
 		{#if settings}
 			<MapOptions {target} bind:settings {onchange} />
@@ -572,39 +588,24 @@
 				/>
 			{/if}
 			{#if target === 'osu'}
-				<label class="fl-field">
-					<span class="fl-label">OD</span>
-					<input
+				{#each ['od', 'hp'] as const as key (key)}
+					<Field
+						label={LABELS[key]}
 						type="number"
-						min="0"
-						max="10"
-						step="0.1"
-						placeholder={String(batchSettings.od ?? MAP_DEFAULTS.od)}
-						bind:value={edit.od}
+						{...NUMBERS[key]}
+						placeholder={String(batchSettings[key] ?? MAP_DEFAULTS[key])}
+						problem={numberProblem(edit[key], key)}
+						bind:value={edit[key]}
 					/>
-				</label>
-				<label class="fl-field">
-					<span class="fl-label">HP</span>
-					<input
-						type="number"
-						min="0"
-						max="10"
-						step="0.1"
-						placeholder={String(batchSettings.hp ?? MAP_DEFAULTS.hp)}
-						bind:value={edit.hp}
-					/>
-				</label>
-				<label class="fl-field">
-					<span class="fl-label">Audio lead-in in ms</span>
-					<input
-						type="number"
-						min="0"
-						max="10000"
-						step="50"
-						placeholder={String(batchSettings.audioLeadInMs ?? MAP_DEFAULTS.audioLeadInMs)}
-						bind:value={edit.audioLeadIn}
-					/>
-				</label>
+				{/each}
+				<Field
+					label="Audio lead-in in ms"
+					type="number"
+					{...NUMBERS.audioLeadIn}
+					placeholder={String(batchSettings.audioLeadInMs ?? MAP_DEFAULTS.audioLeadInMs)}
+					problem={numberProblem(edit.audioLeadIn, 'audioLeadIn')}
+					bind:value={edit.audioLeadIn}
+				/>
 			{/if}
 		{/if}
 	</fieldset>
@@ -618,6 +619,7 @@
 					{client}
 					start={edit.startOf(target)}
 					bind:choice={edit.audio}
+					bind:length={edit.length}
 					{onchange}
 				/>
 			{/if}

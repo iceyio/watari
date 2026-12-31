@@ -412,6 +412,36 @@
 		color: var(--color-accent-light);
 	}
 
+	/* It lies on the lower border as the label does on the upper one, so nothing moves when it comes. On the
+	   right, away from the label of the field below. */
+	.fl-problem {
+		position: absolute;
+		bottom: 0;
+		right: 0.65rem;
+		transform: translateY(50%);
+		z-index: 2;
+		padding: 0 0.35rem;
+		font-size: 0.78rem;
+		font-weight: 700;
+		line-height: 1;
+		color: var(--color-bad);
+		background: linear-gradient(to top, var(--fl-outer) 50%, var(--fl-inner) 50%);
+		pointer-events: none;
+		white-space: nowrap;
+	}
+
+	.fl-field > input[aria-invalid] {
+		border-color: var(--color-bad);
+	}
+
+	.fl-field:focus-within > input[aria-invalid] {
+		box-shadow: 0 0 0 1px var(--color-bad);
+	}
+
+	.fl-field:has([aria-invalid]) .fl-label {
+		color: var(--color-bad);
+	}
+
 	/* Selectable difficulty cards and expandable override drawers. */
 	.diff-card {
 		min-width: 0;

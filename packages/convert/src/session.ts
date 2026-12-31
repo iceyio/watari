@@ -544,7 +544,7 @@ export class Session {
 		);
 		if (result.error !== undefined) throw new InputError(result.error);
 
-		const full = safeName(`${artist} - ${title}`, 'Song');
+		const full = safeName([artist, title].filter((part) => part.trim()).join(' - '), 'Song');
 		// Etterna installs exactly one top folder, the pack, with the songs in it. Sets of Malody have
 		// their files in a folder named 0.
 		const folder = { osu: '', quaver: '', etterna: `${packOf(request)}/${full}/`, malody: '0/' }[

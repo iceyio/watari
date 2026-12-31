@@ -15,10 +15,11 @@
 		type SkinInfo
 	} from '@watari/convert';
 	import { onDestroy } from 'svelte';
+	import Field from './Field.svelte';
 	import HitSoundsField from './HitSoundsField.svelte';
 	import Select from './Select.svelte';
 	import SkinPreview from './SkinPreview.svelte';
-	import { sameTuning, type SkinEdit } from './edits.svelte.ts';
+	import { nameProblem, sameTuning, type SkinEdit } from './edits.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
@@ -304,14 +305,8 @@
 				{/if}
 				<fieldset class="fl-grid grid cols-fit-48 gap-4" oninput={onchange}>
 					<legend class={['col-span-full mb-0', !tunable && 'md:leading-11']}>Details</legend>
-					<label class="fl-field">
-						<span class="fl-label">Name</span>
-						<input type="text" bind:value={edit.name} required />
-					</label>
-					<label class="fl-field">
-						<span class="fl-label">Author</span>
-						<input type="text" bind:value={edit.author} />
-					</label>
+					<Field label="Name" required problem={nameProblem(edit.name)} bind:value={edit.name} />
+					<Field label="Author" placeholder="Unknown" bind:value={edit.author} />
 					{#if skin.byRhythm && oneColour}
 						<Select label="Note colour" options={COLOURS} bind:value={edit.rhythm} {onchange} />
 					{/if}

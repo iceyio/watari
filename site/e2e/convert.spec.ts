@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { expect, test, type Download, type Page } from '@playwright/test';
+import { expect, test, type Download, type Locator, type Page } from '@playwright/test';
 import {
 	BlobReader,
 	BlobWriter,
@@ -1430,37 +1430,220 @@ test('Etterna shows the preview time and the genre of the first chosen difficult
 	expect(text).toMatch(/#GENRE:;/);
 });
 
-test('times that cannot be used are refused or kept in range', async ({ page }) => {
+/** The maps in what is downloaded next. */
+async function converted(page: Page, game: string): Promise<string[]> {
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: `Convert to ${game}` }).click();
+	const file = new Blob([readFileSync(await (await download).path())]);
+	const texts = [];
+	for (const entry of await new ZipReader(new BlobReader(file)).getEntries())
+		if (!entry.directory && /\.(osu|qua|ssc|mc)$/.test(entry.filename))
+			texts.push(await entry.getData(new TextWriter()));
+	return texts;
+}
+
+test('a field says what is wrong with it, and nothing is converted before it is right', async ({
+	page
+}) => {
+	await page.goto('/quaver-to-osu-mania-map-converter/');
+	const map = (name: string) =>
+		sample('quaver/4K.qua').replace(/^DifficultyName:.*$/m, `DifficultyName: ${name}`);
+	await choose(page, 'set.qp', await zip({ 'a.qua': map('Hard'), 'b.qua': map('Easy') }));
+	const song = page.getByRole('group', { name: 'Timing & gameplay' });
+	const download = page.getByRole('link', { name: /^Download/ });
+	const convert = page.getByRole('button', { name: 'Convert to osu!mania' });
+	const toast = page.getByRole('alert').getByRole('paragraph');
+	const refused = async (field: Locator, text: string) => {
+		await expect(field).toHaveAccessibleDescription(text);
+		await expect(field).toHaveAttribute('aria-invalid', 'true');
+	};
+
+	const preview = song.getByRole('textbox', { name: 'Preview time' });
+	await preview.fill('');
+	await preview.pressSequentially('1a:0b5');
+	await expect(preview).toHaveValue('1:05');
+	for (const text of ['1:75', '1:02:03', '99999999']) {
+		await preview.fill(text);
+		await preview.blur();
+		await refused(preview, 'Write it like 1:05');
+	}
+	// Once it is right the text goes at once, not only when the field is left.
+	await preview.fill('0:03');
+	await expect(preview).not.toHaveAttribute('aria-invalid');
+
+	for (const [name, wrong, text] of [
+		['OD', '99', '0 to 10'],
+		['HP', '-5', '0 to 10'],
+		['OD', '5.55', 'One decimal at most'],
+		['Offset in ms', '99999', '-10000 to 10000'],
+		['Offset in ms', '1.5', 'Only whole numbers'],
+		['Audio lead-in in ms', '-1', '0 to 10000']
+	] as const) {
+		const field = song.getByRole('spinbutton', { name });
+		await field.fill(wrong);
+		await convert.click();
+		await expect(field).toBeFocused();
+		await refused(field, text);
+		await expect(toast).toHaveText(`${name}: ${text}`);
+		await field.fill('');
+		await expect(toast).toHaveCount(0);
+	}
+	await song.getByRole('spinbutton', { name: 'Audio lead-in in ms' }).fill('55');
+	const title = page.getByRole('textbox', { name: 'Title', exact: true });
+	await title.fill('   ');
+	await convert.click();
+	await refused(title, 'Cannot be empty');
+	await title.fill(' Other ');
+
+	// A difficulty that is closed is opened again.
+	const drawer = await optionsOf(page, 1);
+	const offset = drawer.getByRole('spinbutton', { name: 'Offset in ms' });
+	await drawer.getByRole('spinbutton', { name: 'OD' }).fill('99');
+	await expect(drawer.getByRole('button', { name: /^Apply to all/ })).toHaveCount(0);
+	await offset.fill('99999');
+	await page.getByRole('button', { name: 'Options for Easy' }).click();
+	await expect(page.getByText('check OD, Offset')).toBeVisible();
+	await expect(page.getByText('OD 99')).toHaveCount(0);
+	await convert.click();
+	await expect(drawer.getByRole('spinbutton', { name: 'OD' })).toBeFocused();
+	await refused(offset, '-10000 to 10000');
+	await expect(download).toHaveCount(0);
+
+	// One that is not converted is in the way of nothing.
+	await page.getByRole('button', { name: 'Options for Easy' }).click();
+	const box = page.getByRole('checkbox', { name: 'Convert Easy' });
+	await box.uncheck();
+	const [only, ...others] = await converted(page, 'osu!mania');
+	expect(others).toEqual([]);
+	expect(only).toMatch(/^Title:Other$/m);
+	expect(only).toMatch(/^AudioLeadIn: 55$/m);
+	expect(only).toMatch(/^PreviewTime: 3000$/m);
+});
+
+test('a song of several is not left with something wrong in a closed difficulty', async ({
+	page
+}) => {
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await page.waitForLoadState('networkidle');
+	const set = { mimeType: 'application/zip', buffer: await osz() };
+	await page.getByLabel('Map or skin files').setInputFiles([
+		{ name: 'a.osz', ...set },
+		{ name: 'b.osz', ...set }
+	]);
+	await page.getByRole('button', { name: /^Edit/ }).first().click();
+	const drawer = await optionsOf(page, 0);
+	const preview = drawer.getByRole('textbox', { name: 'Preview time' });
+	await preview.fill('1:75');
+	await page
+		.getByRole('button', { name: /^Options for / })
+		.first()
+		.click();
+	const back = page.getByRole('button', { name: 'Back to all 2' });
+	await back.click();
+	await expect(preview).toBeFocused();
+	await expect(preview).toHaveAccessibleDescription('Write it like 1:05');
+	await preview.fill('');
+	await back.click();
+	await expect(back).toHaveCount(0);
+});
+
+test('the page shows the names and the preview time that are written', async ({ page }) => {
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	const map = (name: string) =>
+		sample('osu/mania_4k.osu')
+			.replace(/^Version:.*$/m, `Version:${name}`)
+			.replace(/^PreviewTime:.*$/m, 'PreviewTime: 2000');
+	await choose(page, 'set.osz', await zip({ 'a.osu': map('Hard'), 'b.osu': map('Easy') }));
+	const drawer = await optionsOf(page, 0);
+	await drawer.getByRole('textbox', { name: 'Name' }).fill(' easy ');
+	await page.getByRole('textbox', { name: 'Artist', exact: true }).fill('  ');
+	await expect(page.getByRole('heading', { level: 1 })).toHaveText('Sample 4K');
+	await expect(page.locator('.diff-row strong')).toHaveText(['easy', 'Easy (2)']);
+	const details = page.getByRole('group', { name: 'Timing & gameplay' });
+	const preview = details.getByRole('textbox', { name: 'Preview time' });
+	const reset = page.getByRole('button', { name: 'Reset details, timing and media' });
+	await page.getByRole('textbox', { name: 'Artist', exact: true }).fill('Watari');
+	await preview.fill('0:09');
+	await expect(reset).toBeEnabled();
+	await preview.fill('0:02');
+	await expect(reset).toBeDisabled();
+	// It moves the notes against the audio, and the preview time is a place in the audio.
+	await details.getByRole('spinbutton', { name: 'Offset in ms' }).fill('1000');
+	const texts = await converted(page, 'Quaver');
+	expect(texts.map((text) => /^DifficultyName: (.*)$/m.exec(text)?.[1])).toEqual([
+		'easy',
+		'Easy (2)'
+	]);
+	for (const text of texts) expect(text).toMatch(/^SongPreviewTime: 2000$/m);
+});
+
+test('a file that cannot be opened leaves the open map and its edits', async ({ page }) => {
 	await page.goto('/osu-mania-to-quaver-map-converter/');
 	await choose(page, 'set.osz', await osz());
-	const preview = page.getByRole('textbox', { name: 'Preview time' });
-	const valid = () => preview.evaluate((input: HTMLInputElement) => input.validity.valid);
-	for (const text of ['1:75', '1:02:03', 'soon', '99999999']) {
-		await preview.fill(text);
-		expect(await valid(), text).toBe(false);
+	const title = page.getByRole('textbox', { name: 'Title', exact: true });
+	await title.fill('Mine');
+	for (const [name, text] of [
+		['broken.osz', 'broken.osz is not a readable archive.'],
+		['notes.txt', 'There is no map or skin in these files.']
+	] as const) {
+		await choose(page, name, Buffer.from('nothing'));
+		await expect(page.getByRole('alert')).toContainText(text);
+		await expect(title).toHaveValue('Mine');
 	}
-	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
-	await expect(preview).toBeFocused();
-	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
-	for (const text of ['', '83', '1:05']) {
-		await preview.fill(text);
-		expect(await valid(), text).toBe(true);
-	}
-	await preview.fill('0:10.5');
+	expect((await converted(page, 'Quaver'))[0]).toMatch(/^Title: Mine$/m);
+});
 
-	// The browser checks no field of a drawer that is closed.
-	const options = page.getByRole('button', { name: /^Options for / }).first();
-	await options.click();
-	await page.locator('.diff-drawer').getByLabel('Offset in ms').fill('99999999999');
-	await page.locator('.diff-drawer').getByLabel('Preview time').fill('1:75');
-	await options.click();
-	await expect(page.getByText(/preview 1:75/)).toHaveCount(0);
-	const download = page.waitForEvent('download');
+/** Silence, 192 000 bytes a second. */
+const wav = (bytes: number) => {
+	const data = Buffer.alloc(44 + bytes);
+	data.write('RIFF', 0);
+	data.writeUInt32LE(36 + bytes, 4);
+	data.write('WAVEfmt ', 8);
+	data.writeUInt32LE(16, 16);
+	data.writeUInt16LE(1, 20);
+	data.writeUInt16LE(2, 22);
+	data.writeUInt32LE(48_000, 24);
+	data.writeUInt32LE(192_000, 28);
+	data.writeUInt16LE(4, 32);
+	data.writeUInt16LE(16, 34);
+	data.write('data', 36);
+	data.writeUInt32LE(bytes, 40);
+	return data;
+};
+
+test('a preview time is held against the audio that a difficulty gets', async ({ page }) => {
+	const map = (name: string, time: number) =>
+		sample('osu/mania_4k.osu')
+			.replace(/^Version:.*$/m, `Version:${name}`)
+			.replace(/^PreviewTime:.*$/m, `PreviewTime: ${time}`);
+	await page.goto('/osu-mania-to-quaver-map-converter/');
+	await choose(
+		page,
+		'set.osz',
+		await zip({ 'a.osu': map('A', 1000), 'b.osu': map('B', 2000), 'audio.mp3': wav(960_000) })
+	);
+	const time = async (index: number) =>
+		(await optionsOf(page, index)).getByRole('textbox', { name: 'Preview time' });
+	const file = page.getByLabel('Audio override file');
+	const first = await time(0);
+	await first.fill('0:07');
+	await first.blur();
+	await expect(first).toHaveAccessibleDescription('The song ends at 0:05');
+	await file.setInputFiles({ name: 'long.wav', mimeType: 'audio/wav', buffer: wav(1_920_000) });
+	await expect(first).not.toHaveAttribute('aria-invalid');
+	await file.setInputFiles({ name: 'short.wav', mimeType: 'audio/wav', buffer: wav(576_000) });
+	await expect(first).toHaveAccessibleDescription('The song ends at 0:03');
+	await first.fill('0:02');
+
+	// The length goes with the file to the others.
+	await page.getByRole('button', { name: 'Apply to all: Audio' }).click();
+	const second = await time(1);
+	await second.fill('0:04');
 	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
-	const file = new Blob([readFileSync(await (await download).path())]);
-	const [map] = await new ZipReader(new BlobReader(file)).getEntries();
-	const text = map && !map.directory ? await map.getData(new TextWriter()) : '';
-	expect(text).toMatch(/^SongPreviewTime: 10500$/m);
+	await expect(second).toHaveAccessibleDescription('The song ends at 0:03');
+	await expect(page.getByRole('alert')).toContainText('Preview time: The song ends at 0:03');
+	await page.getByRole('button', { name: 'Use song default audio' }).click();
+	await expect(second).not.toHaveAttribute('aria-invalid');
 });
 
 test('audio plays from the preview time without being decoded in full, and shows where it is', async ({
@@ -1473,22 +1656,6 @@ test('audio plays from the preview time without being decoded in full, and shows
 			return decode.apply(this, args);
 		};
 	});
-	const wav = (bytes: number) => {
-		const data = Buffer.alloc(44 + bytes);
-		data.write('RIFF', 0);
-		data.writeUInt32LE(36 + bytes, 4);
-		data.write('WAVEfmt ', 8);
-		data.writeUInt32LE(16, 16);
-		data.writeUInt16LE(1, 20);
-		data.writeUInt16LE(2, 22);
-		data.writeUInt32LE(48_000, 24);
-		data.writeUInt32LE(192_000, 28);
-		data.writeUInt16LE(4, 32);
-		data.writeUInt16LE(16, 34);
-		data.write('data', 36);
-		data.writeUInt32LE(bytes, 40);
-		return data;
-	};
 	const rates = () => page.evaluate(() => document.body.dataset['rates']);
 	const audio = page.getByRole('group', { name: 'Audio', exact: true });
 	const play = audio.getByRole('button', { name: 'Play audio preview' });
@@ -1514,6 +1681,10 @@ test('audio plays from the preview time without being decoded in full, and shows
 	await pause.click();
 	await page.getByRole('textbox', { name: 'Preview time' }).fill('0:05');
 	await expect(position).toHaveAttribute('aria-valuetext', '0:05 of 0:55');
+	const time = page.getByRole('textbox', { name: 'Preview time' });
+	await time.fill('0:56');
+	await time.blur();
+	await expect(time).toHaveAccessibleDescription('The song ends at 0:55');
 	expect(await rates()).toBeUndefined();
 
 	await page.reload();
@@ -1524,6 +1695,11 @@ test('audio plays from the preview time without being decoded in full, and shows
 	await play.click();
 	await expect(pause).toBeVisible();
 	expect(await rates()).toBe('8000 ');
+	// It came like this. Only one that is typed is refused.
+	await expect(time).not.toHaveAttribute('aria-invalid');
+	await time.fill('0:10');
+	await time.blur();
+	await expect(time).toHaveAccessibleDescription('The song ends at 0:05');
 });
 
 test('audio pressed at once starts at the preview time, and another file waits for its own press', async ({

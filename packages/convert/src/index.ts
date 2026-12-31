@@ -1,4 +1,5 @@
 export { Client } from './client.ts';
+export { audioLength } from './length.ts';
 export { pictures } from './pictures.ts';
 export type { Holds } from './skin/holds.ts';
 export * from './types.ts';

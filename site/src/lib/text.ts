@@ -49,9 +49,23 @@ export function bytes(count: number): string {
 	return count < 1e9 ? `${(count / 1e6).toFixed(1)} MB` : `${(count / 1e9).toFixed(1)} GB`;
 }
 
+/** Names that differ from each other. As `unique` in `write.rs`, so that the page shows what is written. */
+export function unique(names: string[]): string[] {
+	const used = new Set<string>();
+	return names.map((name) => {
+		const wanted = name || 'Normal';
+		let own = wanted;
+		for (let n = 2; used.has(own.toLowerCase()); n++) own = `${wanted} (${n})`;
+		used.add(own.toLowerCase());
+		return own;
+	});
+}
+
 /** The name it will have, which can be edited. */
-export function nameOf({ skin, edit }: Entry): string {
-	return skin ? `Skin: ${edit.name}` : `${edit.details.artist} - ${edit.details.title}`;
+export function nameOf({ song, skin, edit }: Entry): string {
+	if (skin) return `Skin: ${edit.name.trim() || skin.name}`;
+	const { artist, title } = edit.details;
+	return [artist.trim(), title.trim() || song.charts[0]?.title].filter(Boolean).join(' - ');
 }
 
 /** The game, the key counts and the folder, which tells two of the same name apart. */

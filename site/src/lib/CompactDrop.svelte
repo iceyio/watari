@@ -1,14 +1,15 @@
 <script lang="ts">
-	import { Cancelled, InputError, type Client, type InputFile } from '@watari/convert';
+	import { audioLength, Cancelled, InputError, type Client } from '@watari/convert';
 	import { onDestroy, type Snippet } from 'svelte';
 	import MediaIcon from './MediaIcon.svelte';
 	import { DropZone } from './dropzone.svelte.ts';
+	import type { OwnAudio } from './edits.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
 		/** The name of what the song has. */
 		fallback: string;
-		value: InputFile | null;
+		value: OwnAudio | null;
 		client: Client;
 		onchange: () => void;
 		/** Before the buttons. */
@@ -38,10 +39,11 @@
 		const chosen = { path: file.name, file };
 		dismiss();
 		try {
-			await client.audio(chosen);
+			const blob = await client.audio(chosen);
+			const length = blob ? await audioLength(blob) : NaN;
 			if (!gone && value === before) {
 				dismiss();
-				value = chosen;
+				value = { ...chosen, length };
 				onchange();
 			}
 		} catch (error) {

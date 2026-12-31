@@ -1,5 +1,6 @@
 <script lang="ts">
 	import {
+		audioLength,
 		Cancelled,
 		InputError,
 		type Chart,
@@ -9,7 +10,7 @@
 	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import MediaIcon from './MediaIcon.svelte';
 	import { DropZone } from './dropzone.svelte.ts';
-	import { formatPreviewTime, plainFile } from './edits.svelte.ts';
+	import { formatPreviewTime, plainFile, type OwnAudio } from './edits.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
 
 	interface Props {
@@ -19,6 +20,8 @@
 		/** Where the song is played from, in milliseconds: the preview time. */
 		start: number;
 		choice: MediaChoice;
+		/** Seconds of the song, NaN until they are known. What the browser says is only a guess. */
+		length?: number;
 		/** One difficulty can have another file, but not none. */
 		removable?: boolean;
 		onchange: () => void;
@@ -31,6 +34,7 @@
 		client,
 		start,
 		choice = $bindable(),
+		length = $bindable(NaN),
 		removable = true,
 		onchange,
 		children
@@ -119,6 +123,7 @@
 		url = '';
 		bars = [];
 		duration = NaN;
+		length = NaN;
 		time = 0;
 		waiting = false;
 		if (!source) return;
@@ -129,9 +134,13 @@
 			.then(async (blob) => {
 				if (!current || !blob) return;
 				url = made = URL.createObjectURL(blob);
+				const seconds = await audioLength(blob);
+				if (!current) return;
+				length = seconds;
 				if (blob.size > LARGE) return;
 				const decoded = await measure(blob);
-				if (current) bars = buildWaveform(decoded);
+				if (!current) return;
+				bars = buildWaveform(decoded);
 			})
 			.catch(() => {
 				// What this browser cannot decode has no waveform.
@@ -197,15 +206,16 @@
 		const chosen = { path: file.name, file };
 		dismiss();
 		try {
-			await client.audio(chosen);
-			if (!gone && choice === before) set(chosen);
+			const blob = await client.audio(chosen);
+			const length = blob ? await audioLength(blob) : NaN;
+			if (!gone && choice === before) set({ ...chosen, length });
 		} catch (error) {
 			if (error instanceof Cancelled) return;
 			warn(error instanceof InputError ? error.message : `${file.name} cannot be read.`);
 		}
 	}
 
-	function set(next: MediaChoice) {
+	function set(next: MediaChoice | OwnAudio) {
 		dismiss();
 		choice = next;
 		onchange();

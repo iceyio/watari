@@ -21,6 +21,7 @@ import {
 	type SvMode,
 	type Tuning
 } from '@watari/convert';
+import { unique } from './text.ts';
 
 export const plainFile = ({ path, file }: InputFile): InputFile => ({ path, file });
 
@@ -45,13 +46,37 @@ export function parsePreviewTime(text: string): number | null {
 	return ms < 2 ** 31 ? ms : null;
 }
 
-/** What is wrong with the text of a preview time. Empty is fine. */
-export const previewProblem = (text: string): string =>
-	text.trim() && parsePreviewTime(text) === null ? 'Write the time as 1:05.' : '';
+/** What is wrong with the text of a preview time, in a song of `length` seconds if that is known. Empty is fine. */
+export function previewProblem(text: string, length = NaN): string {
+	if (!text.trim()) return '';
+	const ms = parsePreviewTime(text);
+	if (ms === null) return 'Write it like 1:05';
+	return ms >= length * 1000 ? `The song ends at ${formatPreviewTime(length * 1000)}` : '';
+}
 
-/** Whole milliseconds within what the fields allow, which the browser only checks while they are shown. */
-export const wholeMs = (ms: number, least = -10_000): number =>
-	Math.min(10_000, Math.max(least, Math.round(ms)));
+/** The characters of a preview time. */
+export const TIME_ONLY = /^[\d:.]*$/;
+
+/** What the number fields take. */
+export const NUMBERS = {
+	od: { min: 0, max: 10, step: 0.1 },
+	hp: { min: 0, max: 10, step: 0.1 },
+	offset: { min: -10_000, max: 10_000, step: 1 },
+	audioLeadIn: { min: 0, max: 10_000, step: 1 }
+} as const;
+
+/** What is wrong with a number. Empty is fine. */
+export function numberProblem(value: number | null, key: keyof typeof NUMBERS): string {
+	const { min, max, step } = NUMBERS[key];
+	if (value === null) return '';
+	if (!(value >= min && value <= max)) return `${min} to ${max}`;
+	const steps = value / step;
+	if (Math.abs(steps - Math.round(steps)) < 1e-6) return '';
+	return step === 1 ? 'Only whole numbers' : 'One decimal at most';
+}
+
+/** What is wrong with a name that has to be there. */
+export const nameProblem = (name: string): string => (name.trim() ? '' : 'Cannot be empty');
 
 /** Whether the title or the artist is there in Latin letters and in its original script. */
 export function twoScripts({ charts }: Song): boolean {
@@ -85,6 +110,9 @@ function detailsOf({ charts }: Song) {
 /** What can be copied from one difficulty to the others. */
 export type RowKey = OwnText | 'od' | 'hp' | 'offset' | 'audio' | PictureKind;
 
+/** A file for one difficulty. Its seconds go with it to the others. */
+export type OwnAudio = InputFile & { length?: number };
+
 export interface RowEdit {
 	chart: Chart;
 	picked: boolean;
@@ -98,9 +126,11 @@ export interface RowEdit {
 	tags: string;
 	preview: string;
 	offset: number | null;
-	audio: InputFile | null;
+	audio: OwnAudio | null;
 	background: PictureChoice;
 	banner: PictureChoice;
+	/** Seconds of the audio that it came with for itself, once they are known. */
+	length: number;
 }
 
 /** What is chosen for a song. */
@@ -130,6 +160,8 @@ export class SongEdit {
 	soundMode = $state<SoundMode | ''>('');
 	audio = $state.raw<MediaChoice>('keep');
 	pictures = $state.raw<PictureChoices>(OWN_PICTURES);
+	/** Seconds of the audio of the song, once they are known. */
+	length = $state(NaN);
 
 	constructor(song: Song) {
 		this.#song = song;
@@ -142,6 +174,7 @@ export class SongEdit {
 			offset: null,
 			...this.ownTexts(chart),
 			audio: null,
+			length: NaN,
 			...OWN_PICTURES
 		}));
 		this.details = detailsOf(song);
@@ -223,8 +256,49 @@ export class SongEdit {
 		return this.preview ?? formatPreviewTime(this.#songPreview(target));
 	}
 
+	/** What the song already has is no edit. */
+	setPreview(target: Game | undefined, text: string) {
+		this.preview = text === formatPreviewTime(this.#songPreview(target)) ? null : text;
+	}
+
+	#songGenre(target: Game | undefined): string {
+		return this.#speaking(target)[0]?.genre ?? '';
+	}
+
 	genreText(target: Game | undefined): string {
-		return this.genre ?? this.#speaking(target)[0]?.genre ?? '';
+		return this.genre ?? this.#songGenre(target);
+	}
+
+	setGenre(target: Game | undefined, text: string) {
+		this.genre = text === this.#songGenre(target) ? null : text;
+	}
+
+	/** Only one that was edited can be wrong. */
+	get previewProblem(): string {
+		return this.preview === null ? '' : previewProblem(this.preview, this.length);
+	}
+
+	/** What is wrong in the options of a difficulty, of those that the target has. */
+	problemsOf(row: RowEdit, target: Game | undefined): Partial<Record<RowKey, string>> {
+		const came = this.isOwn('audio', target) ? row.length : this.length;
+		const length = row.audio ? row.audio.length : came;
+		const edited = row.preview !== this.ownTexts(row.chart).preview;
+		const found: [RowKey, string][] = [
+			['od', target === 'osu' ? numberProblem(row.od, 'od') : ''],
+			['hp', target === 'osu' ? numberProblem(row.hp, 'hp') : ''],
+			['offset', numberProblem(row.offset, 'offset')],
+			['preview', target !== 'etterna' && edited ? previewProblem(row.preview, length) : '']
+		];
+		return Object.fromEntries(found.filter(([, problem]) => problem));
+	}
+
+	/** The names that the chosen difficulties get. */
+	namesFor(target: Game | undefined): Record<number, string> {
+		const rows = this.picked.filter(
+			({ chart }) => !target || MAP_KEYS[target].includes(chart.keys)
+		);
+		const names = unique(rows.map(({ name, chart }) => name.trim() || chart.name.trim()));
+		return Object.fromEntries(rows.map(({ chart }, i) => [chart.id, names[i] ?? '']));
 	}
 
 	/** Where the song starts to play, or one of its difficulties. */
@@ -293,12 +367,17 @@ export class SongEdit {
 	}
 
 	changes(target: Game | undefined): SongChanges {
-		const { source, tags, subtitle, ...details } = $state.snapshot(this.details);
+		const { source, tags, subtitle, creator, ...names } = $state.snapshot(this.details);
 		const own = detailsOf(this.#song);
-		// One title in the form stands for both scripts.
-		const both = twoScripts(this.#song)
-			? {}
-			: { titleOriginal: details.title, artistOriginal: details.artist };
+		const [title, artist] = [names.title.trim(), names.artist.trim()];
+		// One title in the form stands for both scripts, as it does for one that is empty.
+		const scripts = twoScripts(this.#song);
+		const details = {
+			title,
+			artist,
+			titleOriginal: (scripts && names.titleOriginal.trim()) || title,
+			artistOriginal: (scripts && names.artistOriginal.trim()) || artist
+		};
 		const plainMedia = (choice: MediaChoice): MediaChoice =>
 			choice && typeof choice === 'object' ? plainFile(choice) : choice;
 		const plainPicture = (picture: InputFile | null) => picture && plainFile(picture);
@@ -313,38 +392,34 @@ export class SongEdit {
 				...(row.genre !== was.genre && { genre: row.genre }),
 				...(row.od !== null && { od: row.od }),
 				...(row.hp !== null && { hp: row.hp }),
-				...(row.offset !== null && { offsetMs: wholeMs(row.offset) }),
-				// One that cannot be read changes nothing.
-				...(row.preview.trim() !== was.preview &&
-					!previewProblem(row.preview) && { previewMs: parsePreviewTime(row.preview) }),
+				...(row.offset !== null &&
+					!numberProblem(row.offset, 'offset') && { offsetMs: row.offset }),
+				...(row.preview.trim() !== was.preview && { previewMs: parsePreviewTime(row.preview) }),
 				...(row.audio && { audio: plainFile(row.audio) }),
 				...(row.background !== 'keep' && { background: plainPicture(row.background) }),
 				...(row.banner !== 'keep' && { banner: plainPicture(row.banner) })
 			};
 		});
-		// One that cannot be read changes nothing, and only an empty one takes the preview away.
 		const previewMs =
 			this.preview !== null &&
 			!this.isOwn('preview', target) &&
-			!previewProblem(this.preview) &&
 			this.preview !== formatPreviewTime(this.#songPreview(target))
 				? parsePreviewTime(this.preview)
 				: undefined;
 		return {
 			charts,
 			...details,
-			...both,
 			// Those that were not touched stay as each difficulty has them.
 			...(source !== own.source && { source }),
 			...(tags !== own.tags && { tags }),
 			...(this.genre !== null && !this.isOwn('genre', target) && { genre: this.genre }),
 			...(subtitle !== own.subtitle && { subtitle }),
-			creator: details.creator.trim() || null,
-			offsetMs: wholeMs(this.offset ?? 0),
+			creator: creator.trim() || null,
+			offsetMs: this.offset ?? 0,
 			...(previewMs !== undefined && { previewMs }),
 			...(this.od !== null && { od: this.od }),
 			...(this.hp !== null && { hp: this.hp }),
-			...(this.audioLeadIn !== null && { audioLeadInMs: wholeMs(this.audioLeadIn, 0) }),
+			...(this.audioLeadIn !== null && { audioLeadInMs: this.audioLeadIn }),
 			...(this.svMode !== '' && { svMode: this.svMode }),
 			...(this.soundMode !== '' && { soundMode: this.soundMode }),
 			audio: plainMedia(this.audio),

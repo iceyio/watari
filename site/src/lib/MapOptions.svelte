@@ -19,7 +19,9 @@
 
 <script lang="ts">
 	import { MAP_DEFAULTS, type Game } from '@watari/convert';
+	import Field from './Field.svelte';
 	import Select from './Select.svelte';
+	import { NUMBERS, numberProblem } from './edits.svelte.ts';
 
 	interface Props {
 		target: Game | undefined;
@@ -48,32 +50,23 @@
 {/if}
 {#if target === 'osu'}
 	{#each [{ key: 'od', label: 'OD' }, { key: 'hp', label: 'HP' }] as const as { key, label } (key)}
-		<label class="fl-field">
-			<span class="fl-label">{label}</span>
-			<input
-				type="number"
-				min="0"
-				max="10"
-				step="0.1"
-				placeholder={String(MAP_DEFAULTS[key])}
-				bind:value={settings[key]}
-			/>
-		</label>
-	{/each}
-	<label class="fl-field">
-		<span class="fl-label">Audio lead-in in ms</span>
-		<input
+		<Field
+			{label}
 			type="number"
-			min="0"
-			max="10000"
-			step="50"
-			placeholder={String(MAP_DEFAULTS.audioLeadInMs)}
-			bind:value={settings.audioLeadInMs}
+			{...NUMBERS[key]}
+			placeholder={String(MAP_DEFAULTS[key])}
+			problem={numberProblem(settings[key], key)}
+			bind:value={settings[key]}
 		/>
-	</label>
+	{/each}
+	<Field
+		label="Audio lead-in in ms"
+		type="number"
+		{...NUMBERS.audioLeadIn}
+		placeholder={String(MAP_DEFAULTS.audioLeadInMs)}
+		problem={numberProblem(settings.audioLeadInMs, 'audioLeadIn')}
+		bind:value={settings.audioLeadInMs}
+	/>
 {:else if target === 'etterna'}
-	<label class="fl-field">
-		<span class="fl-label">Pack</span>
-		<input type="text" placeholder={MAP_DEFAULTS.pack} bind:value={settings.pack} />
-	</label>
+	<Field label="Pack" placeholder={MAP_DEFAULTS.pack} bind:value={settings.pack} />
 {/if}

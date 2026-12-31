@@ -25,7 +25,7 @@
 	import Start from './Start.svelte';
 	import Working from './Working.svelte';
 	import { filesOf } from './drop.ts';
-	import { SkinEdit, SongEdit, wholeMs } from './edits.svelte.ts';
+	import { numberProblem, SkinEdit, SongEdit } from './edits.svelte.ts';
 	import { games, malodySkins } from './games.ts';
 	import { about, bytes, nameOf, problemOf, refuses, skinKeysOf, type Entry } from './text.ts';
 	import { dismissAll, toast } from './toasts.svelte.ts';
@@ -45,10 +45,13 @@
 		value,
 		label: `${value} (${malodySkins[value]})`
 	}));
-	const client = new Client();
+	let client = $state.raw(new Client());
+	/** Reads what is chosen while something else is open, which stays if nothing comes of it. */
+	let opener: Client | undefined;
 	onDestroy(() => {
 		run++;
 		client.close();
+		opener?.close();
 		dismissAll();
 		view.open = false;
 		if (url) URL.revokeObjectURL(url);
@@ -80,6 +83,7 @@
 	let picker = $state<HTMLInputElement>();
 	let chooser = $state<HTMLButtonElement>();
 	let options = $state<HTMLFormElement>();
+	let songOptions = $state<SongOptions>();
 	let outcome = $state<HTMLElement>();
 	let cover = $state.raw<ImageBitmap | null>(null);
 	let shownCover: ImageBitmap | null = null;
@@ -193,11 +197,27 @@
 		// What was open stays on the screen until then. Most files take no time that is worth showing.
 		status = 'opening';
 		const began = performance.now();
+		opener?.close();
+		const mineToo = (opener = new Client());
 		try {
-			const found = await client.open(inputs, (done, total) => {
+			const found = await mineToo.open(inputs, (done, total) => {
 				if (mine === run && performance.now() - began > 300) progress = { done, total };
 			});
 			if (mine !== run) return;
+			const skipped = [...lost, ...found.skipped];
+			if (found.songs.length + found.skins.length === 0) {
+				const reasons = new Set(skipped.map(({ reason }) => reason));
+				say(
+					reasons.size
+						? ['Nothing in these files can be converted.', ...[...reasons].slice(0, 3)].join(' ')
+						: 'There is no map or skin in these files. Watari reads .osz, .osu, .qp, .qua, .sm, .ssc, .mcz, .mc, .osk, .qs, .msz, .msp and zipped song or skin folders.'
+				);
+				stay();
+				return;
+			}
+			client.close();
+			client = mineToo;
+			opener = undefined;
 			entries = [
 				...found.songs.map((song) => {
 					return { song, skin: undefined, game: song.game, edit: new SongEdit(song) };
@@ -206,18 +226,7 @@
 					return { song: undefined, skin, game: skin.game, edit: new SkinEdit(skin) };
 				})
 			];
-			const skipped = [...lost, ...found.skipped];
-			view.open = entries.length > 0;
-			if (entries.length === 0) {
-				const reasons = new Set(skipped.map(({ reason }) => reason));
-				say(
-					reasons.size
-						? ['Nothing in these files can be converted.', ...[...reasons].slice(0, 3)].join(' ')
-						: 'There is no map or skin in these files. Watari reads .osz, .osu, .qp, .qua, .sm, .ssc, .mcz, .mc, .osk, .qs, .msz, .msp and zipped song or skin folders.'
-				);
-				status = 'idle';
-				return;
-			}
+			view.open = true;
 			status = 'open';
 			picks = entries.map(() => true);
 			const broken = skipped.filter((file) => file.broken).length;
@@ -239,9 +248,8 @@
 			await showTop();
 		} catch (error) {
 			if (mine !== run || error instanceof Cancelled) return;
-			clear();
 			say(explain(error));
-			status = 'idle';
+			stay();
 		} finally {
 			if (mine === run) progress = undefined;
 		}
@@ -249,17 +257,32 @@
 
 	async function cancelOpening() {
 		run++;
-		client.close();
-		clear();
+		stay();
 		progress = undefined;
-		status = 'idle';
 		await tick();
 		chooser?.focus();
 	}
 
-	function clear() {
-		entries = [];
-		view.open = false;
+	/** Nothing new is opened. */
+	function stay() {
+		opener?.close();
+		opener = undefined;
+		status = entries.length > 0 ? 'open' : 'idle';
+	}
+
+	/** Whether a field has something in it that cannot be used. The first of them gets the focus. */
+	async function invalid(): Promise<boolean> {
+		songOptions?.reveal();
+		await tick();
+		// Each says what is wrong, instead of the bubble of the browser, and the first one also over the page.
+		if (!options || options.checkValidity()) return false;
+		const field = options.querySelector<HTMLInputElement>('input:invalid');
+		if (!field) return true;
+		say(`${field.labels?.[0]?.textContent}: ${field.validationMessage}`, true);
+		field.addEventListener('input', unsay, { once: true });
+		field.focus({ preventScroll: true });
+		field.scrollIntoView({ block: 'center' });
+		return true;
 	}
 
 	/** The name of what is open is above the form. */
@@ -275,7 +298,7 @@
 	}
 
 	async function leave() {
-		if (options && !options.reportValidity()) return;
+		if (await invalid()) return;
 		const index = editing;
 		editing = undefined;
 		await tick();
@@ -299,10 +322,10 @@
 
 	async function convert(event: SubmitEvent) {
 		event.preventDefault();
-		if (status === 'converting') return;
 		if (editing !== undefined) return leave();
 		if (!entry && !several) return;
 		if (!target) return;
+		if ((await invalid()) || status === 'converting') return;
 		if (nothingPicked) return say(lacking(target), true);
 		if (!entry) return convertAll(target);
 		forget();
@@ -380,7 +403,10 @@
 		return {
 			od: od ?? MAP_DEFAULTS.od,
 			hp: hp ?? MAP_DEFAULTS.hp,
-			audioLeadInMs: wholeMs(audioLeadInMs ?? MAP_DEFAULTS.audioLeadInMs, 0),
+			// Another game has no field that could say it.
+			audioLeadInMs: numberProblem(audioLeadInMs, 'audioLeadIn')
+				? MAP_DEFAULTS.audioLeadInMs
+				: (audioLeadInMs ?? MAP_DEFAULTS.audioLeadInMs),
 			pack: pack?.trim() || MAP_DEFAULTS.pack,
 			svMode: svMode ?? MAP_DEFAULTS.svMode,
 			soundMode: soundMode ?? MAP_DEFAULTS.soundMode
@@ -478,7 +504,7 @@
 					></canvas>
 				{/if}
 				<div class="min-w-0 flex-[1_1_12rem]">
-					<h1 class="text-2xl">
+					<h1 class="line-clamp-3 text-2xl">
 						{entry
 							? nameOf(entry)
 							: [
@@ -512,6 +538,7 @@
 				bind:this={options}
 				tabindex="-1"
 				inert={status === 'opening'}
+				novalidate
 				onsubmit={convert}
 				aria-label="Conversion options"
 			>
@@ -655,6 +682,7 @@
 							/>
 						{:else}
 							<SongOptions
+								bind:this={songOptions}
 								song={entry.song}
 								edit={entry.edit}
 								{target}
