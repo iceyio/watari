@@ -158,9 +158,8 @@ impl Job<'_> {
         if let Some(song_ms) = request.preview_ms {
             return song_ms.filter(|&ms| ms >= 0).map(|ms| i64::from(ms) * 1000);
         }
-        self.map
-            .preview_us
-            .map(|time| time.saturating_add(self.offset_us).max(0))
+        // The offset moves the notes against the audio, and this is a place in the audio.
+        self.map.preview_us
     }
 }
 

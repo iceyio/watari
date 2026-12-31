@@ -232,7 +232,7 @@ fn edits_and_offset_are_applied() {
     let out = one("x.qua", &write(&maps, &request).unwrap().files[0].text);
     assert_eq!(out.summary().title, "New: \"title\" # 'x'");
     assert_eq!(out.summary().name, "Other");
-    assert_eq!(out.preview_us, Some(4_021_000));
+    assert_eq!(out.preview_us, Some(4_321_000));
     assert_eq!(out.hit_sounds.len(), 18);
     for (moved, original) in notes(&out).iter().zip(notes(&maps[0])) {
         assert!((moved.0 + 300.0 - original.0).abs() < 1e-6);
