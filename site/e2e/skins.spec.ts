@@ -28,6 +28,10 @@ const versionDialog = (page: Page) =>
 
 // It is asked for once. The tests that are not about it keep the version that is chosen already.
 test.beforeEach(async ({ page }, { title }) => {
+	await page.addLocatorHandler(
+		page.getByRole('dialog', { name: /^Converted successfully!$|converted for/ }),
+		() => page.keyboard.press('Escape')
+	);
 	if (title.startsWith('the version of Malody is asked for')) return;
 	await page.addLocatorHandler(versionDialog(page), () => page.keyboard.press('Escape'));
 });
@@ -85,7 +89,7 @@ test('a skin goes from osu!mania to Quaver', async ({ page }) => {
 	await expect(page.getByRole('radio', { name: /Malody/ })).toBeVisible();
 	await page.getByRole('textbox', { name: 'Name' }).fill('Crossed');
 	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
-	await expect(page.getByRole('heading', { name: 'Your Quaver skin is ready' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Converted successfully!' })).toBeVisible();
 
 	const { name, files } = await download(page);
 	expect(name).toBe('Crossed.qs');
@@ -170,7 +174,7 @@ test('a skin goes from Quaver to Malody, with its colours painted', async ({ pag
 	await expect(page.getByRole('radio', { name: /Malody/ })).toBeChecked();
 	await pick(page, 'Note colour', '16th notes');
 	await page.getByRole('button', { name: 'Convert to Malody' }).click();
-	await expect(page.getByRole('heading', { name: 'Your Malody skin is ready' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Converted successfully!' })).toBeVisible();
 	const { name, files } = await download(page);
 	expect(name).toBe('Sample.msz');
 	const script = await files.get('script-key-4K.mui')!.text();
@@ -558,7 +562,7 @@ test('for Etterna only 4K and 7K can be chosen, and there are no sliders', async
 	);
 	await page.getByRole('checkbox', { name: /^4K/ }).check();
 	await convert.click();
-	await expect(page.getByRole('heading', { name: 'Your Etterna skin is ready' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Converted successfully!' })).toBeVisible();
 
 	await page.getByRole('radio', { name: /osu!mania/ }).check();
 	await expect(slider).toHaveValue('500');
@@ -589,7 +593,7 @@ test('holds that end early in the skin can get their full length', async ({ page
 
 	const metrics = async () => {
 		await page.getByRole('button', { name: 'Convert to Etterna' }).click();
-		await expect(page.getByRole('heading', { name: 'Your Etterna skin is ready' })).toBeVisible();
+		await expect(page.getByRole('region', { name: 'Converted successfully!' })).toBeVisible();
 		const { files } = await download(page);
 		const text = await files.get('NoteSkins/dance/Sample_skin/metrics.ini')!.text();
 		const caps = [...files.keys()].filter((path) => path.includes('/dance/') && /cap/.test(path));
@@ -1003,7 +1007,7 @@ test('batch skin conversion unwraps custom hit sound files safely over postMessa
 	await page.getByRole('button', { name: 'Done' }).click();
 
 	await page.getByRole('button', { name: 'Convert 2 to Quaver' }).click();
-	await expect(page.getByRole('heading', { name: '2 of 2 converted' })).toBeVisible();
+	await expect(page.getByRole('region', { name: '2 of 2 converted' })).toBeVisible();
 	const { files } = await download(page);
 	const editedQs = files.get('Sample skin.qs')!;
 	const inner = new Map<string, Blob>();

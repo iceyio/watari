@@ -14,6 +14,7 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import Backdrop from './Backdrop.svelte';
 	import BatchOptions from './BatchOptions.svelte';
+	import Check from './Check.svelte';
 	import Failures from './Failures.svelte';
 	import GameIcon from './GameIcon.svelte';
 	import MapOptions, { type Emptied } from './MapOptions.svelte';
@@ -23,6 +24,7 @@
 	import SkinOptions from './SkinOptions.svelte';
 	import SongOptions from './SongOptions.svelte';
 	import Start from './Start.svelte';
+	import Support from './Support.svelte';
 	import Working from './Working.svelte';
 	import { filesOf } from './drop.ts';
 	import { numberProblem, SkinEdit, SongEdit } from './edits.svelte.ts';
@@ -85,6 +87,8 @@
 	let options = $state<HTMLFormElement>();
 	let songOptions = $state<SongOptions>();
 	let outcome = $state<HTMLElement>();
+	let doneDialog = $state<HTMLDialogElement>();
+	let celebrated = false;
 	let cover = $state.raw<ImageBitmap | null>(null);
 	let shownCover: ImageBitmap | null = null;
 
@@ -97,7 +101,6 @@
 	const several = $derived(entries.length > 1);
 	const entry = $derived(several ? entries[editing ?? -1] : entries[0]);
 	const skin = $derived(entry?.skin);
-	const kind = $derived(skin ? 'skin' : 'map');
 	const sources = $derived(new Set(entries.map(({ game }) => game)));
 	const source = $derived(
 		sources.size === 0 ? from : sources.size === 1 ? [...sources][0] : undefined
@@ -141,6 +144,14 @@
 		})
 	);
 	const failed = $derived(results.filter(({ result }) => result.problem !== null));
+	/** What came out, above the result and in the dialog. */
+	const madeWhat = $derived(
+		!target
+			? ''
+			: batch
+				? `${results.length - failed.length} of ${results.length} converted for ${games[target].name}`
+				: 'Converted successfully!'
+	);
 
 	/** The background that the map will have, behind its options and next to its name. */
 	$effect(() => {
@@ -313,6 +324,7 @@
 		stop?.abort();
 		stop = undefined;
 		progress = undefined;
+		doneDialog?.close();
 		if (url) URL.revokeObjectURL(url);
 		url = '';
 		result = undefined;
@@ -352,6 +364,7 @@
 			status = 'done';
 			await tick();
 			outcome?.focus();
+			celebrate();
 		} catch (error) {
 			if (mine !== run || error instanceof Cancelled) return;
 			say(explain(error));
@@ -390,12 +403,21 @@
 			}
 			await tick();
 			(made ? outcome : options)?.focus();
+			// What failed is listed on the page, and is not covered.
+			if (made?.file && failed.length === 0) celebrate();
 		} catch (error) {
 			if (mine !== run || error instanceof Cancelled) return;
 			progress = undefined;
 			say(explain(error));
 			status = 'open';
 		}
+	}
+
+	/** Once, or it would have to be closed after every conversion. */
+	function celebrate() {
+		if (celebrated) return;
+		celebrated = true;
+		doneDialog?.showModal();
 	}
 
 	function mapSettings() {
@@ -591,20 +613,12 @@
 					</fieldset>
 
 					{#if result && target && output}
-						<Outcome
-							bind:element={outcome}
-							{target}
-							heading="Your {games[target].name} {kind} is ready"
-							file={result}
-							{url}
-						/>
+						<Outcome bind:element={outcome} {target} heading={madeWhat} file={result} {url} />
 					{:else if batch?.file && target}
 						<Outcome
 							bind:element={outcome}
 							{target}
-							heading="{results.length - failed.length} of {results.length} converted for {games[
-								target
-							].name}"
+							heading={madeWhat}
 							file={{ fileName: batch.fileName, file: batch.file }}
 							{url}
 							children={failed.length > 0 ? failures : undefined}
@@ -729,6 +743,23 @@
 				<span class="text-sm font-semibold text-soft">{malodySkins[value]} file</span>
 			</button>
 		{/each}
+	</div>
+</dialog>
+
+<!-- Closing it brings the focus back to the result. -->
+<dialog
+	bind:this={doneDialog}
+	class="m-auto w-[min(26rem,calc(100%-2rem))] rounded-panel border border-line bg-panel p-5 text-center text-ink backdrop:bg-page/80"
+	style:--own={target && `var(--color-${target})`}
+	aria-labelledby="done"
+	closedby="any"
+>
+	<div class="mb-3 flex justify-center"><Check /></div>
+	<h2 id="done">{madeWhat}</h2>
+	<div class="mt-5 flex flex-wrap justify-center gap-2">
+		<Support />
+		<!-- svelte-ignore a11y_autofocus -->
+		<button type="button" class="btn" autofocus onclick={() => doneDialog?.close()}>Close</button>
 	</div>
 </dialog>
 

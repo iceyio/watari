@@ -53,6 +53,48 @@ async function optionsOf(page: Page, at: number) {
 	return drawer;
 }
 
+const doneDialog = (page: Page) =>
+	page.getByRole('dialog', { name: /^Converted successfully!$|converted for/ });
+
+// It comes once, after the first conversion. The tests that are not about it close it.
+test.beforeEach(async ({ page }, { title }) => {
+	if (title.startsWith('the dialog after a conversion')) return;
+	await page.addLocatorHandler(doneDialog(page), () => page.keyboard.press('Escape'));
+});
+
+test('the dialog after a conversion comes once, and closing it leads to the result', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 320, height: 700 });
+	await page.goto('/');
+	await choose(page, 'set.osz', await osz());
+	await page.getByRole('radio', { name: /Quaver/ }).check();
+	const convert = page.getByRole('button', { name: 'Convert to Quaver' });
+	const download = page.waitForEvent('download');
+	await convert.click();
+	const dialog = doneDialog(page);
+	await expect(dialog).toBeVisible();
+	await download;
+	const box = (await dialog.boundingBox())!;
+	expect(box.x).toBeGreaterThanOrEqual(0);
+	expect(box.x + box.width).toBeLessThanOrEqual(320);
+	// In a new tab, or the open files would be lost.
+	await expect(dialog.getByRole('link', { name: 'Give a Support' })).toHaveAttribute(
+		'target',
+		'_blank'
+	);
+	await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(dialog).toBeHidden();
+	const outcome = page.getByRole('region', { name: 'Converted successfully!' });
+	await expect(outcome).toBeFocused();
+
+	await page.getByRole('checkbox', { name: 'Convert 4K Sample' }).uncheck();
+	await convert.click();
+	await expect(outcome).toBeFocused();
+	await expect(dialog).toBeHidden();
+});
+
 test('a map set goes from osu!mania to Etterna', async ({ page }) => {
 	const requests: string[] = [];
 	page.on('request', (request) => requests.push(request.url()));
@@ -70,7 +112,7 @@ test('a map set goes from osu!mania to Etterna', async ({ page }) => {
 	const download = page.waitForEvent('download');
 	await page.getByRole('button', { name: 'Convert to Etterna' }).click();
 
-	await expect(page.getByRole('heading', { name: 'Your Etterna map is ready' })).toBeVisible();
+	await expect(page.getByRole('region', { name: 'Converted successfully!' })).toBeVisible();
 	await expect(page.getByText('bg.jpg is missing from the files.')).toBeVisible();
 	// The download starts by itself.
 	const file = await download;
@@ -369,7 +411,7 @@ test('the difficulty of the preview is picked above it, and a row of the list op
 
 	// To look at another one leaves the result, which a new name does not.
 	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
-	const result = page.getByRole('region', { name: 'Your Quaver map is ready' });
+	const result = page.getByRole('region', { name: 'Converted successfully!' });
 	await expect(result).toBeVisible();
 	await next.click();
 	await shown('One');
@@ -443,7 +485,7 @@ test('everything works from the keyboard', async ({ page, browserName }) => {
 	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeChecked();
 	await page.getByRole('textbox', { name: 'Title', exact: true }).focus();
 	await page.keyboard.press('Enter');
-	await expect(page.getByRole('region', { name: 'Your Quaver map is ready' })).toBeFocused();
+	await expect(page.getByRole('region', { name: 'Converted successfully!' })).toBeFocused();
 });
 
 test('every conversion has its own page', async ({ page }) => {
@@ -641,20 +683,37 @@ for (const storage of ['the storage of the browser', 'memory'])
 		await expect(page.getByText('No difficulty is chosen')).toBeVisible();
 	});
 
-test('what fails in a batch is listed after it', async ({ page }) => {
-	await page.addInitScript(() => {
+/** The second song of a pack fails. */
+const failSecond = (page: Page) =>
+	page.addInitScript(() => {
 		const { postMessage } = Worker.prototype;
 		Worker.prototype.postMessage = function (data: { item?: { song?: number } }) {
 			if (data.item?.song === 1) data.item.song = 99;
 			postMessage.call(this, data);
 		};
 	});
+
+test('what fails in a batch is listed after it', async ({ page }) => {
+	await failSecond(page);
 	await page.goto('/');
 	await choose(page, 'pack.zip', await pack(2));
 	await page.getByRole('radio', { name: /Etterna/ }).check();
 	await page.getByRole('button', { name: 'Convert 2 to Etterna' }).click();
 	const outcome = page.getByRole('region', { name: '1 of 2 converted for Etterna' });
 	await expect(outcome.getByRole('listitem').filter({ hasText: 'Song 1' })).toContainText('Failed');
+});
+
+test('the dialog after a conversion of several does not cover what failed', async ({ page }) => {
+	await failSecond(page);
+	await page.goto('/');
+	await choose(page, 'pack.zip', await pack(2));
+	await page.getByRole('radio', { name: /Etterna/ }).check();
+	await page.getByRole('button', { name: 'Convert 2 to Etterna' }).click();
+	await expect(page.getByRole('region', { name: '1 of 2 converted for Etterna' })).toBeFocused();
+	await expect(doneDialog(page)).toBeHidden();
+	await page.getByRole('checkbox', { name: /Song 1/ }).uncheck();
+	await page.getByRole('button', { name: 'Convert 1 to Etterna' }).click();
+	await expect(doneDialog(page)).toContainText('1 of 1 converted for Etterna');
 });
 
 test('the background and the banner can be chosen and removed', async ({ page }) => {
@@ -759,7 +818,7 @@ test('a batch can be cancelled and started again', async ({ page }) => {
 	await expect(page.getByRole('alert')).toHaveText('Choose at least one map or skin.');
 	await page.getByRole('checkbox', { name: /Song 7,?\b/ }).check();
 	await page.getByRole('button', { name: 'Convert 1 to Quaver' }).click();
-	await expect(page.getByRole('heading', { name: '1 of 1 converted' })).toBeVisible();
+	await expect(page.getByRole('region', { name: '1 of 1 converted' })).toBeVisible();
 });
 
 test('a batch without enough room warns first', async ({ page }) => {

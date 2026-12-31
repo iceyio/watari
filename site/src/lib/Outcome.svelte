@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Game } from '@watari/convert';
 	import { onMount, type Snippet } from 'svelte';
+	import Check from './Check.svelte';
 	import { bytes } from './text.ts';
 
 	interface Props {
@@ -29,18 +30,7 @@
 	aria-labelledby="outcome"
 >
 	<div class="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
-		<svg class="size-11 flex-none" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-			<circle class="fill-(--own)" cx="12" cy="12" r="12" />
-			<path
-				class="stroke-page transition-[stroke-dashoffset] delay-150 duration-500 ease-out starting:[stroke-dashoffset:1]"
-				d="m7 12.5 3.5 3.5L17 9"
-				pathLength="1"
-				stroke-dasharray="1"
-				stroke-width="2.6"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-			/>
-		</svg>
+		<Check />
 		<div class="min-w-0 flex-[1_1_14rem]">
 			<h2 id="outcome">{heading}</h2>
 			<p>{file.fileName} ({bytes(file.file.size)})</p>
