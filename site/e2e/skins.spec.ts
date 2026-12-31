@@ -23,6 +23,15 @@ async function choose(page: Page, name: string, files: Files | Blob) {
 	await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 });
 }
 
+const versionDialog = (page: Page) =>
+	page.getByRole('dialog', { name: 'Which version of Malody?' });
+
+// It is asked for once. The tests that are not about it keep the version that is chosen already.
+test.beforeEach(async ({ page }, { title }) => {
+	if (title.startsWith('the version of Malody is asked for')) return;
+	await page.addLocatorHandler(versionDialog(page), () => page.keyboard.press('Escape'));
+});
+
 async function pick(page: Page, name: string, option: string) {
 	await page.getByRole('combobox', { name }).click();
 	await page.getByRole('option', { name: option, exact: true }).click();
@@ -271,6 +280,40 @@ test('the version of Malody is chosen from the keyboard, on a screen 320 wide', 
 	expect(overflow).toBeLessThanOrEqual(0);
 });
 
+test('the version of Malody is asked for once, when it is chosen for a skin', async ({ page }) => {
+	await page.goto('/');
+	await choose(page, 'sample.osk', osuSkin);
+	const dialog = versionDialog(page);
+	const malody = page.getByRole('radio', { name: /^Malody/ });
+	const version = page.getByRole('combobox', { name: 'Malody version' });
+	await expect(page.getByRole('radio', { name: /Quaver/ })).toBeVisible();
+	await expect(dialog).toHaveCount(0);
+	await malody.check();
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByRole('button', { name: /^4\.3\.7/ })).toBeFocused();
+	await dialog.getByRole('button', { name: /^V/ }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(malody).toBeChecked();
+	await expect(version).toHaveText('V (.msp)');
+	await page.getByRole('radio', { name: /Quaver/ }).check();
+	await malody.check();
+	await expect(version).toHaveText('V (.msp)');
+	await expect(dialog).toHaveCount(0);
+
+	// The page for it has Malody chosen from the start. Escape keeps the version.
+	await page.setViewportSize({ width: 320, height: 600 });
+	await page.goto('/osu-mania-to-malody-skin-converter/');
+	await choose(page, 'sample.osk', osuSkin);
+	await expect(dialog).toBeVisible();
+	const { x, width } = (await dialog.boundingBox())!;
+	expect(x).toBeGreaterThanOrEqual(0);
+	expect(x + width).toBeLessThanOrEqual(320);
+	await page.keyboard.press('Escape');
+	await expect(dialog).toHaveCount(0);
+	await expect(version).toHaveText('4.3.7 (.msz)');
+	await expect(page.getByRole('form', { name: 'Conversion options' })).toBeFocused();
+});
+
 test('on a wide screen the version of Malody is chosen on its card', async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await page.goto('/osu-mania-to-malody-skin-converter/');
@@ -286,12 +329,12 @@ test('on a wide screen the version of Malody is chosen on its card', async ({ pa
 	const cut = await version.locator('span').evaluate((text) => text.scrollWidth - text.clientWidth);
 	expect(cut).toBeLessThanOrEqual(0);
 	await expect(page.getByText('.qs file')).toBeVisible();
-	await expect(page.getByText('.msz file')).toHaveCount(0);
+	await expect(page.getByText('.msz file').filter({ visible: true })).toHaveCount(0);
 	await pick(page, 'Malody version', 'V (.msp)');
 	await expect(version).toHaveText('V (.msp)');
 	await page.getByRole('radio', { name: /Quaver/ }).check();
 	await expect(version).toHaveCount(0);
-	await expect(page.getByText('.msp file')).toBeVisible();
+	await expect(page.getByText('.msp file').filter({ visible: true })).toBeVisible();
 });
 
 test('several files have one version of Malody, if a skin is among them', async ({ page }) => {

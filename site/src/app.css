@@ -673,6 +673,8 @@
 
 	/* The version of Malody, below the games or, from `lg` on, on the card of Malody. */
 	.version-select {
+		--color-accent: var(--color-malody);
+		--color-accent-light: var(--color-malody);
 		--fl-outer: var(--color-page);
 		--fl-inner: var(--color-panel);
 	}

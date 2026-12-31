@@ -65,6 +65,8 @@
 	let chosen = $state<Game>();
 	let settings = $state<Emptied>({ ...MAP_DEFAULTS });
 	let malody = $state<MalodyVersion>('4.3.7');
+	let versionDialog = $state<HTMLDialogElement>();
+	let versionAsked = false;
 	let result = $state.raw<Converted>();
 	let picks = $state<boolean[]>([]);
 	let space = $state<number>();
@@ -110,6 +112,12 @@
 	const skinForMalody = $derived(
 		target === 'malody' && entries.some(({ skin, game }, i) => picks[i] && skin && game !== target)
 	);
+	/** The versions take different files, which is easy to miss, so it is asked for once. */
+	$effect(() => {
+		if (!skinForMalody || versionAsked || !versionDialog) return;
+		versionAsked = true;
+		versionDialog.showModal();
+	});
 	const working = $derived(progress && chosenEntries[progress.done]);
 	/** What is missing before the conversion can start. */
 	function lacking(target: Game): string {
@@ -665,6 +673,36 @@
 		</div>
 	</div>
 {/if}
+
+<dialog
+	bind:this={versionDialog}
+	class="m-auto w-[min(26rem,calc(100%-2rem))] rounded-panel border border-line bg-panel p-5 text-ink backdrop:bg-page/80"
+	aria-labelledby="version-question"
+	onclose={() => {
+		// What had the focus before can be gone. Then it is nowhere, or for a moment still in here.
+		const { activeElement } = document;
+		if (activeElement === document.body || versionDialog?.contains(activeElement))
+			options?.focus({ preventScroll: true });
+	}}
+>
+	<h2 id="version-question" class="mb-4 text-center">Which version of Malody?</h2>
+	<div class="grid grid-cols-2 gap-3">
+		{#each versions as { value } (value)}
+			<button
+				type="button"
+				class="grid min-h-24 cursor-pointer place-content-center rounded-control border border-edge bg-page text-center transition-colors hover:border-accent-light hover:bg-raised"
+				onclick={() => {
+					if (malody !== value) forget();
+					malody = value;
+					versionDialog?.close();
+				}}
+			>
+				<span class="text-2xl font-extrabold">{value}</span>
+				<span class="text-sm font-semibold text-soft">{malodySkins[value]} file</span>
+			</button>
+		{/each}
+	</div>
+</dialog>
 
 {#snippet failures()}
 	<Failures {failed} />
