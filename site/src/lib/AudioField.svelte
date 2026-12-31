@@ -22,7 +22,7 @@
 		/** One difficulty can have another file, but not none. */
 		removable?: boolean;
 		onchange: () => void;
-		/** Shown once a file is chosen. */
+		/** Next to the heading. */
 		children?: Snippet | undefined;
 	}
 
@@ -214,7 +214,10 @@
 </script>
 
 <div class="field" role="group" aria-label="Audio">
-	<span>Audio</span>
+	<div class="media-heading">
+		<span>Audio</span>
+		{@render children?.()}
+	</div>
 	<div
 		class={[
 			'media-box',
@@ -356,7 +359,6 @@
 				</button>
 			{/if}
 		</div>
-		{#if choice !== 'keep'}{@render children?.()}{/if}
 	</div>
 	<input
 		bind:this={picker}

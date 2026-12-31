@@ -23,7 +23,7 @@
 		/** What a difficulty without a picture gets: the choice for the background, for banners. */
 		instead?: PictureChoice;
 		onchange: () => void;
-		/** Shown once something is chosen. */
+		/** Next to the heading. */
 		children?: Snippet | undefined;
 	}
 
@@ -153,7 +153,10 @@
 </script>
 
 <div class="field" role="group" aria-label={label}>
-	<span>{label}</span>
+	<div class="media-heading">
+		<span>{label}</span>
+		{@render children?.()}
+	</div>
 	<button
 		type="button"
 		class={['media-box', !image && 'is-empty', zone.over && 'is-over']}
@@ -217,7 +220,6 @@
 				</button>
 			{/if}
 		</div>
-		{#if choice !== 'keep'}{@render children?.()}{/if}
 	</div>
 	<input
 		bind:this={picker}

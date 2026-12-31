@@ -82,6 +82,9 @@ function detailsOf({ charts }: Song) {
 	};
 }
 
+/** What can be copied from one difficulty to the others. */
+export type RowKey = OwnText | 'od' | 'hp' | 'offset' | 'audio' | PictureKind;
+
 export interface RowEdit {
 	chart: Chart;
 	picked: boolean;
@@ -177,16 +180,17 @@ export class SongEdit {
 		};
 	}
 
-	/** What a difficulty gets. An empty creator is the one it came with. */
-	#valueOf(row: RowEdit, key: OwnText | 'audio' | PictureKind) {
-		return key === 'creator' ? row.creator.trim() || row.chart.creator : row[key];
+	/** What a difficulty gets. An empty creator is that of the song, or the one it came with. */
+	#valueOf(row: RowEdit, key: RowKey) {
+		if (key !== 'creator') return row[key];
+		return row.creator.trim() || this.details.creator.trim() || row.chart.creator;
 	}
 
-	allHave(key: OwnText | 'audio' | PictureKind, from: RowEdit): boolean {
+	allHave(key: RowKey, from: RowEdit): boolean {
 		return this.rows.every((row) => this.#valueOf(row, key) === this.#valueOf(from, key));
 	}
 
-	applyToAll(key: OwnText | 'audio' | PictureKind, from: RowEdit) {
+	applyToAll(key: RowKey, from: RowEdit) {
 		const value = this.#valueOf(from, key);
 		for (const row of this.rows) Object.assign(row, { [key]: value });
 	}

@@ -9,7 +9,6 @@
 		type SoundMode,
 		type SvMode
 	} from '@watari/convert';
-	import ApplyToAll from './ApplyToAll.svelte';
 	import { tick } from 'svelte';
 	import AudioField from './AudioField.svelte';
 	import CompactDrop from './CompactDrop.svelte';
@@ -22,6 +21,7 @@
 		twoScripts,
 		type OwnText,
 		type RowEdit,
+		type RowKey,
 		type SongEdit
 	} from './edits.svelte.ts';
 
@@ -46,8 +46,6 @@
 		batchSettings,
 		onchange
 	}: Props = $props();
-
-	type MediaKind = 'audio' | 'background' | 'banner';
 
 	/** The last one asked for. `shown` follows when its notes are there. */
 	let wanted = $state.raw<Chart>();
@@ -186,6 +184,13 @@
 		return there && row[key] !== edit.ownTexts(row.chart)[key];
 	}
 
+	function isChanged(row: RowEdit, key: RowKey): boolean {
+		if (key === 'background' || key === 'banner') return row[key] !== 'keep';
+		if (key === 'audio' || key === 'od' || key === 'hp' || key === 'offset')
+			return row[key] !== null;
+		return isEdited(row, key);
+	}
+
 	const TEXTS: OwnText[] = ['creator', 'source', 'genre', 'tags', 'preview'];
 
 	function hasOverride(row: RowEdit): boolean {
@@ -243,15 +248,27 @@
 	</button>
 {/snippet}
 
-{#snippet applyToAll(row: RowEdit, key: OwnText | MediaKind, what: string)}
-	<ApplyToAll
-		{what}
-		done={edit.allHave(key, row)}
-		onapply={() => {
-			edit.applyToAll(key, row);
-			onchange();
-		}}
-	/>
+{#snippet applyToAll(row: RowEdit, key: RowKey, what: string)}
+	{#if isChanged(row, key) && !edit.allHave(key, row)}
+		<button
+			type="button"
+			class="btn btn-sm"
+			aria-label="Apply to all: {what}"
+			onclick={({ currentTarget, detail }) => {
+				const field = currentTarget
+					.closest('.own-field, .field, .compact-drop')
+					?.querySelector<HTMLElement>(
+						'input:is([type="text"], [type="number"]), .btn-icon-subtle, .compact-drop > button'
+					);
+				edit.applyToAll(key, row);
+				onchange();
+				// The button goes away, and from the keyboard the focus would be lost with it.
+				if (detail === 0) field?.focus();
+			}}
+		>
+			Apply to all
+		</button>
+	{/if}
 {/snippet}
 
 {#if shown}
@@ -338,59 +355,45 @@
 					</div>
 					{#if open}
 						<div class="diff-drawer">
-							<div class="fl-grid grid cols-fit-48 gap-x-4 gap-y-3" oninput={onchange}>
+							<div class="fl-grid grid cols-fit-56 gap-x-4 gap-y-3" oninput={onchange}>
 								<label class="fl-field col-span-full">
 									<span class="fl-label">Name</span>
 									<input type="text" placeholder={row.chart.name} bind:value={row.name} />
 								</label>
 								{#if target === 'osu'}
+									{#each [{ key: 'od', label: 'OD', song: songOd() }, { key: 'hp', label: 'HP', song: songHp() }] as const as { key, label, song } (key)}
+										<div class="own-field">
+											<label class="fl-field">
+												<span class="fl-label">{label}</span>
+												<input
+													type="number"
+													min="0"
+													max="10"
+													step="0.1"
+													placeholder={song}
+													bind:value={row[key]}
+												/>
+											</label>
+											{@render applyToAll(row, key, label)}
+										</div>
+									{/each}
+								{/if}
+								<div class="own-field">
 									<label class="fl-field">
-										<span class="fl-label">OD</span>
+										<span class="fl-label">Offset in ms</span>
 										<input
 											type="number"
-											min="0"
-											max="10"
-											step="0.1"
-											placeholder={songOd()}
-											bind:value={row.od}
+											step="1"
+											min="-10000"
+											max="10000"
+											placeholder={String(edit.offset ?? 0)}
+											bind:value={row.offset}
 										/>
 									</label>
-									<label class="fl-field">
-										<span class="fl-label">HP</span>
-										<input
-											type="number"
-											min="0"
-											max="10"
-											step="0.1"
-											placeholder={songHp()}
-											bind:value={row.hp}
-										/>
-									</label>
-								{/if}
-								{#if !owns('creator')}
-									<label class="fl-field">
-										<span class="fl-label">Creator</span>
-										<input
-											type="text"
-											placeholder={edit.details.creator || row.chart.creator}
-											bind:value={row.creator}
-										/>
-									</label>
-								{/if}
-								<label class="fl-field">
-									<span class="fl-label">Offset in ms</span>
-									<input
-										type="number"
-										step="1"
-										min="-10000"
-										max="10000"
-										placeholder={String(edit.offset ?? 0)}
-										bind:value={row.offset}
-									/>
-								</label>
+									{@render applyToAll(row, 'offset', 'Offset in ms')}
+								</div>
 								{#if target !== 'etterna'}
-									{const together = $derived(owns('preview') && !edit.isOwn('audio', target))}
-									<div class={['own-field', together && 'col-span-full']}>
+									<div class="own-field">
 										<label class="fl-field">
 											<span class="fl-label">Preview time</span>
 											<input
@@ -401,16 +404,18 @@
 												{@attach (input) => input.setCustomValidity(previewProblem(row.preview))}
 											/>
 										</label>
-										{#if together}{@render applyToAll(row, 'preview', 'Preview time')}{/if}
+										{@render applyToAll(row, 'preview', 'Preview time')}
 									</div>
 								{/if}
-								{#each OWN_FIELDS.filter(({ key }) => owns(key)) as { key, label } (key)}
+								{#each OWN_FIELDS.filter(({ key }) => key === 'creator' || owns(key)) as { key, label } (key)}
 									<div class="own-field col-span-full">
 										<label class="fl-field">
 											<span class="fl-label">{label}</span>
 											<input
 												type="text"
-												placeholder={key === 'creator' ? row.chart.creator : 'None'}
+												placeholder={key === 'creator'
+													? edit.details.creator || row.chart.creator
+													: 'None'}
 												bind:value={row[key]}
 											/>
 										</label>
@@ -439,7 +444,9 @@
 										bind:value={row.audio}
 										{client}
 										{onchange}
-									/>
+									>
+										{@render applyToAll(row, 'audio', 'Audio')}
+									</CompactDrop>
 								{/if}
 								<div class="grid cols-fit-56 gap-4 empty:hidden">
 									{#each PICTURES.filter(({ kind }) => owns(kind)) as { kind, label } (kind)}
@@ -452,7 +459,7 @@
 											instead={kind === 'banner' ? row.background : null}
 											{onchange}
 										>
-											{#if edit.rows.length > 1}{@render applyToAll(row, kind, label)}{/if}
+											{@render applyToAll(row, kind, label)}
 										</PictureField>
 									{/each}
 								</div>

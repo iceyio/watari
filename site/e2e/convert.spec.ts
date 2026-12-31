@@ -1204,6 +1204,9 @@ test('what the difficulties do not agree on is in the options of each, and can b
 	await expect(await tags(1)).toHaveValue('beta two');
 	await expect(await preview(0)).toHaveValue('1:05');
 	await expect(await press(0, 'Reset')).toBeDisabled();
+	// It is only offered for what was changed.
+	const offers = page.getByRole('button', { name: /^Apply to all/ });
+	await expect(offers).toHaveCount(0);
 	const convert = async () => {
 		const download = page.waitForEvent('download');
 		await page.getByRole('button', { name: 'Convert to Quaver' }).click();
@@ -1224,16 +1227,24 @@ test('what the difficulties do not agree on is in the options of each, and can b
 
 	await (await tags(1)).fill('same');
 	const apply = await press(1, 'Apply to all: Tags');
+	// It lies in its field, at the end.
+	const [button, box] = [(await apply.boundingBox())!, (await (await tags(1)).boundingBox())!];
+	expect(button.x).toBeGreaterThan(box.x + box.width / 2);
+	expect(button.x + button.width).toBeLessThan(box.x + box.width);
+	expect(button.y).toBeGreaterThan(box.y);
+	expect(button.y + button.height).toBeLessThan(box.y + box.height);
 	await apply.focus();
 	await page.keyboard.press('Enter');
-	await expect(apply).toBeDisabled();
+	await expect(apply).toHaveCount(0);
+	await expect(await tags(1)).toBeFocused();
 	await expect(await tags(0)).toHaveValue('same');
-	await (await preview(1)).fill('');
+	await expect(await press(0, 'Apply to all: Tags')).toHaveCount(0);
+	await (await preview(0)).fill('0:07');
 	await (await press(0, 'Apply to all: Preview time')).click();
-	await expect(await preview(1)).toHaveValue('1:05');
+	await expect(await preview(1)).toHaveValue('0:07');
 	const same = await convert();
 	for (const text of same) expect(text).toMatch(/^Tags: same$/m);
-	expect(previews(same)).toEqual(['65300', '65000']);
+	expect(previews(same)).toEqual(['7000', '7000']);
 
 	// The button of the song leaves the difficulties alone, and theirs brings back what they had.
 	const reset = page.getByRole('button', { name: 'Reset details, timing and media' });
@@ -1289,7 +1300,7 @@ test('an emptied name or creator is the one the difficulty came with, and Reset 
 	await creator.fill('');
 	const apply = drawer.getByRole('button', { name: 'Apply to all: Creator' });
 	await apply.click();
-	await expect(apply).toBeDisabled();
+	await expect(apply).toHaveCount(0);
 	const download = page.waitForEvent('download');
 	await page.getByRole('button', { name: 'Convert to Quaver' }).click();
 	const file = new Blob([readFileSync(await (await download).path())]);
@@ -1314,6 +1325,57 @@ test('an emptied name or creator is the one the difficulty came with, and Reset 
 	await expect((await optionsOf(page, 1)).getByRole('textbox', { name: 'Creator' })).toHaveValue(
 		'Bob'
 	);
+});
+
+test('every value that was changed can be applied to all', async ({ page }) => {
+	await page.goto('/quaver-to-osu-mania-map-converter/');
+	const map = (name: string) =>
+		sample('quaver/4K.qua').replace(/^DifficultyName:.*$/m, `DifficultyName: ${name}`);
+	await choose(page, 'set.qp', await zip({ 'a.qua': map('A'), 'b.qua': map('B') }));
+	const offers = page.getByRole('button', { name: /^Apply to all/ });
+	const values = [
+		['spinbutton', 'OD', '6'],
+		['spinbutton', 'HP', '5.5'],
+		['spinbutton', 'Offset in ms', '-120'],
+		['textbox', 'Preview time', '0:05'],
+		['textbox', 'Creator', 'Guest']
+	] as const;
+	await optionsOf(page, 0);
+	await expect(offers).toHaveCount(0);
+	for (const [role, name, value] of values) {
+		const field = (await optionsOf(page, 0)).getByRole(role, { name });
+		await field.fill(value);
+		const apply = page.getByRole('button', { name: `Apply to all: ${name}` });
+		const [button, box] = [(await apply.boundingBox())!, (await field.boundingBox())!];
+		expect(button.x).toBeGreaterThan(box.x);
+		expect(button.x + button.width).toBeLessThan(box.x + box.width);
+		await apply.focus();
+		await page.keyboard.press('Enter');
+		await expect(offers).toHaveCount(0);
+		await expect(field).toBeFocused();
+	}
+	for (const [role, name, value] of values)
+		await expect((await optionsOf(page, 1)).getByRole(role, { name })).toHaveValue(value);
+	// Names have to differ.
+	await (await optionsOf(page, 1)).getByRole('textbox', { name: 'Name' }).fill('C');
+	await expect(offers).toHaveCount(0);
+
+	const download = page.waitForEvent('download');
+	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
+	const file = new Blob([readFileSync(await (await download).path())]);
+	const texts: string[] = [];
+	for (const entry of await new ZipReader(new BlobReader(file)).getEntries())
+		if (!entry.directory && entry.filename.endsWith('.osu'))
+			texts.push(await entry.getData(new TextWriter()));
+	expect(texts).toHaveLength(2);
+	for (const text of texts)
+		for (const line of [
+			'OverallDifficulty:6',
+			'HPDrainRate:5.5',
+			'PreviewTime: 5000',
+			'Creator:Guest'
+		])
+			expect(text).toContain(line);
 });
 
 test('Etterna shows the preview time and the genre of the first chosen difficulty', async ({

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Cancelled, InputError, type Client, type InputFile } from '@watari/convert';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import MediaIcon from './MediaIcon.svelte';
 	import { DropZone } from './dropzone.svelte.ts';
 	import { toast } from './toasts.svelte.ts';
@@ -11,9 +11,11 @@
 		value: InputFile | null;
 		client: Client;
 		onchange: () => void;
+		/** Before the buttons. */
+		children?: Snippet | undefined;
 	}
 
-	let { fallback, value = $bindable(), client, onchange }: Props = $props();
+	let { fallback, value = $bindable(), client, onchange, children }: Props = $props();
 
 	let picker = $state<HTMLInputElement>();
 	let chooser = $state<HTMLButtonElement>();
@@ -77,6 +79,7 @@
 		{zone.over ? 'Drop MP3, OGG or WAV' : value ? value.path : `Song default (${fallback})`}
 	</span>
 	<div class="compact-drop-actions">
+		<div class="relative z-1 empty:hidden">{@render children?.()}</div>
 		<span class="compact-drop-icon pointer-events-none" aria-hidden="true">
 			<MediaIcon name="folder" />
 		</span>

@@ -337,16 +337,31 @@
 		margin-top: 0.2rem;
 	}
 
-	/* A field of a difficulty with the button that copies it to the others. */
+	/* A field of a difficulty, and in it the button that copies it to the others. */
 	.own-field {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: end;
-		gap: 0.5rem;
+		position: relative;
 
-		.fl-field {
-			flex: 1 1 10rem;
+		&:has(.btn) .fl-field > input:is([type='text'], [type='number']) {
+			padding-right: 7.75rem;
+		}
+
+		.btn {
+			position: absolute;
+			right: 0.45rem;
+			bottom: 0.425rem;
+		}
+	}
+
+	.media-heading {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		min-height: 2rem;
+
+		/* Nothing moves when it comes and goes. */
+		.btn {
+			margin-block: -0.125rem;
 		}
 	}
 
