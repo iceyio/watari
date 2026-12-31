@@ -704,7 +704,16 @@ test('the background and the banner can be chosen and removed', async ({ page })
 	await background.getByRole('button', { name: 'Undo background' }).click();
 	await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
 	expect(await convert()).toEqual(expect.arrayContaining(['mine.png', 'bg.jpg']));
+	// To remove the background is not to remove the banner, which was the same picture.
+	await banner.getByRole('button', { name: 'Undo banner' }).click();
+	await background.getByRole('button', { name: 'Remove background' }).click();
+	await expect(background).toContainText('None');
+	await expect(banner).toContainText('bg.jpg');
+	await expect(banner.locator('canvas')).toBeVisible();
+	expect(await convert()).toContain('bg.jpg');
+	await background.getByRole('button', { name: 'Undo background' }).click();
 	// Without a banner of its own it does not get the background.
+	await page.getByLabel('Banner file').setInputFiles(file('mine.png', picture));
 	await banner.getByRole('button', { name: 'Remove banner' }).click();
 	expect(await convert()).not.toContain('mine.png');
 
@@ -714,6 +723,9 @@ test('the background and the banner can be chosen and removed', async ({ page })
 	await expect(background).toHaveCount(1);
 	await expect(media.getByRole('group', { name: 'Background' })).toContainText('bg.jpg');
 	await expect(media.getByRole('group', { name: 'Banner' })).toContainText('bg.jpg');
+	// It would find the picture and take it for the background again, so both go.
+	await background.getByRole('button', { name: 'Remove background' }).click();
+	await expect(media.getByRole('group', { name: 'Banner' })).toContainText('None');
 });
 
 test('OD and HP can be chosen for osu!mania, and empty fields count as 8', async ({ page }) => {

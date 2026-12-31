@@ -456,7 +456,7 @@
 											charts={[row.chart]}
 											{client}
 											bind:choice={row[kind]}
-											instead={kind === 'banner' ? row.background : null}
+											instead={kind === 'banner' ? (row.background ?? 'keep') : null}
 											{onchange}
 										>
 											{@render applyToAll(row, kind, label)}

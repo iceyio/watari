@@ -492,9 +492,14 @@ export class Session {
 		}
 		// Etterna shows no picture in the list of songs otherwise. Quaver takes the background by itself.
 		if (songBanner !== null)
-			for (const chart of charts)
-				if (!bannerless.has(chart.id))
-					chart.banner ??= shared ? (firstBanner ?? firstBg) : chart.background;
+			for (const chart of charts) {
+				if (bannerless.has(chart.id)) continue;
+				chart.banner ??= shared ? (firstBanner ?? firstBg) : chart.background;
+				// If only the background is removed, the banner stays the picture that it was. Not in Etterna, which
+				// would find the file and take it for the background again.
+				const own = song.charts.find(({ id }) => id === chart.id);
+				if (!shared) chart.banner ??= await media.image(own?.background ?? null);
+			}
 		if (charts.length === 0 && request.charts.length > 0)
 			throw new InputError(`No difficulty is left. ${[...unsupported].join(' ')}`);
 		const {

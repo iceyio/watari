@@ -3,7 +3,13 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { Budget, listArchive } from '../src/archive.ts';
 import { BatchFile, sweep } from '../src/batch.ts';
 import { Session } from '../src/session.ts';
-import { MAP_DEFAULTS, OWN_PICTURES, type Game, type MalodyVersion } from '../src/types.ts';
+import {
+	MAP_DEFAULTS,
+	OWN_PICTURES,
+	type ChartChange,
+	type Game,
+	type MalodyVersion
+} from '../src/types.ts';
 import { Converter } from '../wasm/watari_maps.js';
 import {
 	audio,
@@ -225,7 +231,9 @@ test('chosen and removed pictures are applied', async () => {
 	const background = { path: 'x/new.png', file: new Blob([png(2, 2)]) };
 	const { file } = await from.convert(request(songs[0]!, 'quaver', { background, banner: null }));
 	expect([...(await unzip(file)).keys()]).toContain('new.png');
-	const removed = await from.convert(request(songs[0]!, 'quaver', { background: null }));
+	const removed = await from.convert(
+		request(songs[0]!, 'quaver', { background: null, banner: null })
+	);
 	expect([...(await unzip(removed.file)).keys()]).not.toContain('bg.jpg');
 });
 
@@ -673,7 +681,7 @@ describe('what stops a batch', () => {
 	test('a difficulty can go without its background and banner, but not in Etterna', async () => {
 		const [from, { songs }] = await open(sets.osu);
 		const [first, second] = songs[0]!.charts;
-		const charts = [
+		const charts: ChartChange[] = [
 			{ id: first!.id, name: 'A', background: null, banner: null },
 			{ id: second!.id, name: 'B' }
 		];
@@ -687,6 +695,9 @@ describe('what stops a batch', () => {
 			['bg.jpg', 'bg.jpg']
 		]);
 		for (const [background] of await reread('etterna')) expect(background).toBe('bg.jpg');
+		// Without a banner of its own it keeps the background there if only that is removed.
+		charts[0] = { id: first!.id, name: 'A', background: null };
+		expect((await reread('quaver'))[0]).toEqual([null, 'bg.jpg']);
 	});
 
 	test('groups mixed-case song folders and skips .sm when .ssc exists', async () => {

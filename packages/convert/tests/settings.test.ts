@@ -102,6 +102,10 @@ describe.each(directions(games))('a map from %s to %s', (from, to) => {
 		expect(both.charts[0]!.banner).toBe(banners ? 'one.png' : null);
 		expect((await convert({ banner: null })).charts[0]!.banner).toBeNull();
 
+		const kept = await convert({ background: null });
+		for (const chart of kept.charts)
+			expect(chart).toMatchObject({ background: null, banner: to === 'quaver' ? 'bg.jpg' : null });
+
 		const removed = await convert({ background: null, banner: null });
 		for (const chart of removed.charts)
 			expect(chart).toMatchObject({ background: null, banner: null });
