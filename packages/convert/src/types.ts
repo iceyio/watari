@@ -55,7 +55,9 @@ export interface Chart {
 	od: number | null;
 	hp: number | null;
 	sounds: string[];
+	/** All of them, with the holds and the mines. */
 	notes: number;
+	holds: number;
 	mines: number;
 	lengthMs: number;
 	bpmMin: number;
@@ -228,11 +230,15 @@ export interface ChartChange {
 	id: number;
 	name: string;
 	creator?: string | null | undefined;
+	source?: string | undefined;
+	tags?: string | undefined;
+	genre?: string | undefined;
 	od?: number | null | undefined;
 	hp?: number | null | undefined;
 	offsetMs?: number | null | undefined;
 	previewMs?: number | null | undefined;
 	audio?: InputFile | null | undefined;
+	/** A new picture, or null for none. Etterna has one of each for a song. */
 	background?: InputFile | null | undefined;
 	banner?: InputFile | null | undefined;
 }

@@ -92,6 +92,14 @@ fn sampled(target: Game, files: &[&str]) -> String {
 }
 
 #[test]
+fn a_summary_counts_holds_with_rolls_and_mines() {
+    let notes = song(4, true);
+    let summary = one("x.ssc", &ssc(4, &notes)).summary();
+    assert_eq!(summary.notes, notes.len());
+    assert_eq!((summary.holds, summary.mines), (36, 18));
+}
+
+#[test]
 fn an_osu_map_names_the_files_of_its_hit_sounds() {
     assert_eq!(
         one("x.osu", SAMPLES).summary().sounds,
@@ -601,6 +609,24 @@ fn metadata_lead_in_preview_and_per_chart_overrides_apply() {
     );
     assert_eq!((oa.preview_ms, ob.preview_ms), (Some(5000), Some(5000)));
 
+    // A difficulty can have its own source, tags and genre, or none, whatever the song has.
+    req.charts[0].tags = Some("gamma".into());
+    req.charts[1].source = Some(String::new());
+    req.charts[1].genre = Some("Rock".into());
+    let own = write(&maps, &req).unwrap().files;
+    let (a, b) = (
+        one("a.qua", &own[0].text).summary(),
+        one("b.qua", &own[1].text).summary(),
+    );
+    assert_eq!(
+        (a.source.as_str(), a.tags.as_str(), a.genre.as_str()),
+        ("My Source", "gamma", "Electronic")
+    );
+    assert_eq!(
+        (b.source.as_str(), b.tags.as_str(), b.genre.as_str()),
+        ("", "alpha beta", "Rock")
+    );
+
     // Etterna: subtitle, genre.
     let mut ereq = request(Game::Etterna, &maps);
     ereq.subtitle = Some("Remix".into());
@@ -749,17 +775,6 @@ fn const_mode_compensates_before_first_bpm_and_early_notes() {
         let now = speed(&neg_out, ms);
         assert!((now - 200.0).abs() < 4.0, "osu (-400) at {ms}: {now}");
     }
-}
-
-#[test]
-fn summary_omits_removed_hold_and_roll_fields() {
-    let map = one("x.osu", &osu(4, &song(4, false)));
-    let value = serde_json::to_value(map.summary()).unwrap();
-    let object = value.as_object().unwrap();
-    assert!(!object.contains_key("holds"));
-    assert!(!object.contains_key("rolls"));
-    assert!(object.contains_key("notes"));
-    assert!(object.contains_key("mines"));
 }
 
 /// A 4K map of osu! with these lines.

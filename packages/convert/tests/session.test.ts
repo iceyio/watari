@@ -640,13 +640,53 @@ describe('what stops a batch', () => {
 		expect(held.size).toBe(0);
 	});
 
-	test('opened charts omit removed holds and rolls fields', async () => {
+	test('opened charts count their holds and mines', async () => {
 		const [, opened] = await open(sets.osu);
 		const chart = opened.songs[0]!.charts[0]!;
-		expect('holds' in chart).toBe(false);
-		expect('rolls' in chart).toBe(false);
-		expect(chart.notes).toBeGreaterThan(0);
-		expect(typeof chart.mines).toBe('number');
+		const lines = sample('osu/mania_4k.osu').split('[HitObjects]')[1]!.trim().split(/\r?\n/);
+		expect(chart.notes).toBe(lines.length);
+		expect(chart.holds).toBe(lines.filter((line) => Number(line.split(',')[3]) & 128).length);
+		expect(chart.mines).toBe(0);
+	});
+
+	test('a difficulty can have its own source, tags and genre, but not in Etterna', async () => {
+		const [from, { songs }] = await open(sets.osu);
+		const [first, second] = songs[0]!.charts;
+		const charts = [
+			{ id: first!.id, name: 'A', source: 'Album', tags: 'one two', genre: 'Rock' },
+			{ id: second!.id, name: 'B' }
+		];
+		const reread = async (target: Game) => {
+			const { fileName, file } = await from.convert(
+				request(songs[0]!, target, { charts, genre: 'Pop' })
+			);
+			const opened = await session().open([{ path: fileName, file }]);
+			return opened.songs[0]!.charts.map(({ source, tags, genre }) => [source, tags, genre]);
+		};
+		expect(await reread('quaver')).toEqual([
+			['Album', 'one two', 'Rock'],
+			['', first!.tags, 'Pop']
+		]);
+		expect((await reread('etterna')).map(([, , genre]) => genre)).toEqual(['Pop', 'Pop']);
+	});
+
+	test('a difficulty can go without its background and banner, but not in Etterna', async () => {
+		const [from, { songs }] = await open(sets.osu);
+		const [first, second] = songs[0]!.charts;
+		const charts = [
+			{ id: first!.id, name: 'A', background: null, banner: null },
+			{ id: second!.id, name: 'B' }
+		];
+		const reread = async (target: Game) => {
+			const { fileName, file } = await from.convert(request(songs[0]!, target, { charts }));
+			const opened = await session().open([{ path: fileName, file }]);
+			return opened.songs[0]!.charts.map(({ background, banner }) => [background, banner]);
+		};
+		expect(await reread('quaver')).toEqual([
+			[null, null],
+			['bg.jpg', 'bg.jpg']
+		]);
+		for (const [background] of await reread('etterna')) expect(background).toBe('bg.jpg');
 	});
 
 	test('groups mixed-case song folders and skips .sm when .ssc exists', async () => {

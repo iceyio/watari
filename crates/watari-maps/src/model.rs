@@ -59,7 +59,9 @@ pub struct Summary {
     pub od: Option<f32>,
     pub hp: Option<f32>,
     pub sounds: Vec<String>,
+    /// All of them, with the holds and the mines.
     pub notes: usize,
+    pub holds: usize,
     pub mines: usize,
     pub length_ms: i64,
     pub bpm_min: f32,
@@ -143,6 +145,8 @@ impl Map {
             hp: self.hp,
             sounds,
             notes: self.chart.notes.len(),
+            holds: self
+                .notes_of(|kind| matches!(kind, NoteType::Hold { .. } | NoteType::Burst { .. })),
             mines: self.mines(),
             length_ms: end.saturating_sub(start) / 1000,
             bpm_min: bpms().fold(f32::MAX, f32::min),

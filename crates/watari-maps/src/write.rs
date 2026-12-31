@@ -109,6 +109,12 @@ pub struct ChartRequest {
     pub sounds: BTreeMap<String, String>,
     /// Per-difficulty overrides.
     #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub tags: Option<String>,
+    #[serde(default)]
+    pub genre: Option<String>,
+    #[serde(default)]
     pub od: Option<f32>,
     #[serde(default)]
     pub hp: Option<f32>,
@@ -231,13 +237,13 @@ fn job<'a>(map: &'a Map, chart: &'a ChartRequest, name: String, request: &Reques
     let meta = &mut rox.metadata;
     meta.title = request.title.as_str().into();
     meta.artist = request.artist.as_str().into();
-    if let Some(source) = &request.source {
+    if let Some(source) = chart.source.as_ref().or(request.source.as_ref()) {
         meta.source = some(source).map(Into::into);
     }
-    if let Some(tags) = &request.tags {
+    if let Some(tags) = chart.tags.as_ref().or(request.tags.as_ref()) {
         meta.tags = tags.split_whitespace().map(Into::into).collect();
     }
-    if let Some(genre) = &request.genre {
+    if let Some(genre) = chart.genre.as_ref().or(request.genre.as_ref()) {
         meta.genre = some(genre).map(Into::into);
     }
     meta.creator = chart.creator.as_str().into();

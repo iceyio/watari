@@ -429,6 +429,7 @@ export class Session {
 		const unsupported = new Set<string>();
 		const keepKeysounds = request.soundMode === 'both' || request.soundMode === 'keysounds';
 		const charts = [];
+		const bannerless = new Set<number>();
 		for (const chartReq of request.charts) {
 			const { id, name } = chartReq;
 			const chart = song.charts.find((chart) => chart.id === id);
@@ -452,8 +453,8 @@ export class Session {
 						? null
 						: await media.audio(chart);
 			const chartBg: string | null =
-				!shared && chartReq.background
-					? await media.chosenPicture(chartReq.background)
+				!shared && chartReq.background !== undefined
+					? chartReq.background && (await media.chosenPicture(chartReq.background))
 					: typeof songBg === 'function'
 						? songBg()
 						: songBg === null
@@ -462,14 +463,15 @@ export class Session {
 			firstBg ??= chartBg;
 			const chartBanner: string | null = !BANNERS.includes(target)
 				? null
-				: !shared && chartReq.banner
-					? await media.chosenPicture(chartReq.banner)
+				: !shared && chartReq.banner !== undefined
+					? chartReq.banner && (await media.chosenPicture(chartReq.banner))
 					: typeof songBanner === 'function'
 						? songBanner()
 						: songBanner === null
 							? null
 							: (shared && firstBanner) || (await media.image(chart.banner));
 			firstBanner ??= chartBanner;
+			if (!shared && chartReq.banner === null) bannerless.add(id);
 			charts.push({
 				id,
 				name,
@@ -482,13 +484,17 @@ export class Session {
 				...(chartReq.hp !== undefined && chartReq.hp !== null && { hp: chartReq.hp }),
 				...(chartReq.offsetMs !== undefined &&
 					chartReq.offsetMs !== null && { offsetMs: chartReq.offsetMs }),
+				...(chartReq.source !== undefined && { source: chartReq.source }),
+				...(chartReq.tags !== undefined && { tags: chartReq.tags }),
+				...(!shared && chartReq.genre !== undefined && { genre: chartReq.genre }),
 				...(!shared && chartReq.previewMs !== undefined && { previewMs: chartReq.previewMs })
 			});
 		}
 		// Etterna shows no picture in the list of songs otherwise. Quaver takes the background by itself.
 		if (songBanner !== null)
 			for (const chart of charts)
-				chart.banner ??= shared ? (firstBanner ?? firstBg) : chart.background;
+				if (!bannerless.has(chart.id))
+					chart.banner ??= shared ? (firstBanner ?? firstBg) : chart.background;
 		if (charts.length === 0 && request.charts.length > 0)
 			throw new InputError(`No difficulty is left. ${[...unsupported].join(' ')}`);
 		const {
