@@ -16,7 +16,6 @@
 	} from '@watari/convert';
 	import { onDestroy } from 'svelte';
 	import HitSoundsField from './HitSoundsField.svelte';
-	import MalodyOption from './MalodyOption.svelte';
 	import Select from './Select.svelte';
 	import SkinPreview from './SkinPreview.svelte';
 	import { sameTuning, type SkinEdit } from './edits.svelte.ts';
@@ -27,23 +26,12 @@
 		edit: SkinEdit;
 		target: Game | undefined;
 		malody: MalodyVersion;
-		/** One of several, which have the version together. */
-		several: boolean;
 		client: Client;
 		converting: boolean;
 		onchange: () => void;
 	}
 
-	let {
-		skin,
-		edit,
-		target,
-		malody = $bindable(),
-		several,
-		client,
-		converting,
-		onchange
-	}: Props = $props();
+	let { skin, edit, target, malody, client, converting, onchange }: Props = $props();
 
 	const id = $props.id();
 	let shownKeys = $state(0);
@@ -219,40 +207,35 @@
 {/snippet}
 
 <div class="sheet">
-	{#if target === 'malody' && !several}
-		<MalodyOption bind:version={malody} {onchange} />
-	{/if}
-	<fieldset>
-		<legend>Key counts</legend>
-		<ul class="key-pills">
-			{#each edit.layouts as layout (layout.keys)}
-				{const current = $derived(shown === layout)}
-				<li class="key-pill" aria-current={current ? 'true' : undefined}>
-					<button
-						type="button"
-						class="absolute inset-0 cursor-pointer rounded-control"
-						aria-pressed={current}
-						aria-label="Preview {layout.keys}K"
-						onclick={() => (shownKeys = layout.keys)}
-					></button>
-					<input
-						class="relative z-1 cursor-pointer"
-						type="checkbox"
-						bind:checked={layout.picked}
-						disabled={!has(layout.keys)}
-						aria-label="{layout.keys}K"
-						{onchange}
-					/>
-					<span class="pointer-events-none">{layout.keys}K</span>
-				</li>
-			{/each}
-		</ul>
-	</fieldset>
-
 	{#if shown && own}
 		<div class="grid grid-cols-1 items-start gap-6 md:grid-cols-[24rem_minmax(0,1fr)]">
-			<section class="grid gap-3" aria-label="Preview">
-				<h2 class="md:leading-11">Preview</h2>
+			<section aria-label="Preview">
+				<fieldset>
+					<legend class="sr-only">Key counts</legend>
+					<ul class="key-tabs">
+						{#each edit.layouts as layout (layout.keys)}
+							{const current = $derived(shown === layout)}
+							<li class="key-tab" aria-current={current ? 'true' : undefined}>
+								<button
+									type="button"
+									class="absolute inset-0 cursor-pointer"
+									aria-pressed={current}
+									aria-label="Preview {layout.keys}K"
+									onclick={() => (shownKeys = layout.keys)}
+								></button>
+								<input
+									class="relative z-1 cursor-pointer"
+									type="checkbox"
+									bind:checked={layout.picked}
+									disabled={!has(layout.keys)}
+									aria-label="{layout.keys}K"
+									{onchange}
+								/>
+								<span class="pointer-events-none">{layout.keys}K</span>
+							</li>
+						{/each}
+					</ul>
+				</fieldset>
 				{#if look && look.keys === shown.keys}
 					<SkinPreview
 						{look}
@@ -261,7 +244,7 @@
 						paused={converting || reading}
 					/>
 				{:else}
-					<p class="grid h-130 place-items-center rounded-lg bg-page text-soft md:h-140">
+					<p class="grid h-130 place-items-center rounded-b-lg bg-page text-soft md:h-140">
 						{failed ? 'No preview' : 'Reading the images'}
 					</p>
 				{/if}

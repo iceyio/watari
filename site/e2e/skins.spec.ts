@@ -182,7 +182,7 @@ test('a skin goes from Malody V to osu!mania', async ({ page }) => {
 	await choose(page, 'sample.msp', await malodyVSkin());
 	await expect(page.getByRole('heading', { name: 'Skin: Sample V' })).toBeVisible();
 	await expect(page.getByText('Malody, 4K')).toBeVisible();
-	await expect(page.getByRole('group', { name: 'Malody version' })).toHaveCount(0);
+	await expect(page.getByRole('combobox', { name: 'Malody version' })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Convert to osu!mania' }).click();
 	const { name, files } = await download(page);
 	expect(name).toBe('Sample V.osk');
@@ -203,17 +203,15 @@ const withThree: Files = { ...osuSkin, 'skin.ini': `${osuSkin['skin.ini']}\n[Man
 test('a skin for Malody V is a .msp for each key count from 4K', async ({ page }) => {
 	await page.goto('/osu-mania-to-malody-skin-converter/');
 	await choose(page, 'sample.osk', withThree);
-	const versions = page.getByRole('group', { name: 'Malody version' });
-	const old = versions.getByRole('radio', { name: '4.3.7 (.msz)' });
-	const current = versions.getByRole('radio', { name: 'V (.msp)' });
+	const versions = page.getByRole('combobox', { name: 'Malody version' });
 	const three = page.getByRole('checkbox', { name: /^3K/ });
 	const convert = page.getByRole('button', { name: 'Convert to Malody' });
-	await expect(old).toBeChecked();
+	await expect(versions).toHaveText('4.3.7 (.msz)');
 	await expect(three).toBeEnabled();
 	await convert.click();
 	expect((await download(page)).name).toBe('Sample skin.msz');
 
-	await current.check();
+	await pick(page, 'Malody version', 'V (.msp)');
 	// The old result is gone.
 	await expect(convert).toBeVisible();
 	await expect(three).toBeDisabled();
@@ -240,7 +238,7 @@ test('a skin for Malody V is a .msp for each key count from 4K', async ({ page }
 	await expect(versions).toHaveCount(0);
 	await expect(three).toBeEnabled();
 	await page.getByRole('radio', { name: /Malody/ }).check();
-	await expect(current).toBeChecked();
+	await expect(versions).toHaveText('V (.msp)');
 });
 
 test('the version of Malody is chosen from the keyboard, on a screen 320 wide', async ({
@@ -251,24 +249,21 @@ test('the version of Malody is chosen from the keyboard, on a screen 320 wide', 
 	await page.goto('/osu-mania-to-malody-skin-converter/');
 	await choose(page, 'sample.osk', osuSkin);
 	const target = page.getByRole('radio', { name: /^Malody/ });
-	const old = page.getByRole('radio', { name: '4.3.7 (.msz)' });
-	const current = page.getByRole('radio', { name: 'V (.msp)' });
+	const version = page.getByRole('combobox', { name: 'Malody version' });
 	await target.focus();
 	// Safari only tabs to buttons after a change in its settings.
-	if (browserName === 'webkit') await old.focus();
-	else {
-		await page.keyboard.press('Tab');
-		await expect(page.getByRole('button', { name: 'Convert to Malody' })).toBeFocused();
-		await page.keyboard.press('Tab');
-	}
-	await expect(old).toBeFocused();
-	await page.keyboard.press('ArrowRight');
-	await expect(current).toBeFocused();
-	await expect(current).toBeChecked();
-	await page.keyboard.press('ArrowLeft');
-	await expect(old).toBeChecked();
+	if (browserName === 'webkit') await version.focus();
+	else await page.keyboard.press('Tab');
+	await expect(version).toBeFocused();
+	await page.keyboard.press('Enter');
 	await page.keyboard.press('ArrowDown');
-	await expect(current).toBeChecked();
+	await page.keyboard.press('Enter');
+	await expect(version).toHaveText('V (.msp)');
+	await expect(version).toBeFocused();
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('ArrowUp');
+	await page.keyboard.press('Enter');
+	await expect(version).toHaveText('4.3.7 (.msz)');
 
 	const overflow = await page.evaluate(
 		() => document.documentElement.scrollWidth - document.documentElement.clientWidth
@@ -276,14 +271,27 @@ test('the version of Malody is chosen from the keyboard, on a screen 320 wide', 
 	expect(overflow).toBeLessThanOrEqual(0);
 });
 
-test('on a wide screen the choice of the game names the file of the version', async ({ page }) => {
+test('on a wide screen the version of Malody is chosen on its card', async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 800 });
 	await page.goto('/osu-mania-to-malody-skin-converter/');
 	await choose(page, 'sample.osk', osuSkin);
-	await expect(page.getByText('.msz file')).toBeVisible();
-	await page.getByRole('radio', { name: 'V (.msp)' }).check();
-	await expect(page.getByText('.msp file')).toBeVisible();
+	const version = page.getByRole('combobox', { name: 'Malody version' });
+	const card = page.locator('label', { has: page.getByRole('radio', { name: 'Malody' }) });
+	const [inner, outer] = [(await version.boundingBox())!, (await card.boundingBox())!];
+	expect(inner.x).toBeGreaterThan(outer.x + outer.width / 2);
+	expect(inner.x + inner.width).toBeLessThan(outer.x + outer.width);
+	expect(inner.y).toBeGreaterThan(outer.y);
+	expect(inner.y + inner.height).toBeLessThan(outer.y + outer.height);
+	// Its text is not cut off.
+	const cut = await version.locator('span').evaluate((text) => text.scrollWidth - text.clientWidth);
+	expect(cut).toBeLessThanOrEqual(0);
+	await expect(page.getByText('.qs file')).toBeVisible();
 	await expect(page.getByText('.msz file')).toHaveCount(0);
+	await pick(page, 'Malody version', 'V (.msp)');
+	await expect(version).toHaveText('V (.msp)');
+	await page.getByRole('radio', { name: /Quaver/ }).check();
+	await expect(version).toHaveCount(0);
+	await expect(page.getByText('.msp file')).toBeVisible();
 });
 
 test('several files have one version of Malody, if a skin is among them', async ({ page }) => {
@@ -305,15 +313,15 @@ test('several files have one version of Malody, if a skin is among them', async 
 			await file('skin.osk', withThree)
 		]);
 	await expect(page.getByRole('heading', { name: '2 of 2 chosen' })).toBeVisible();
-	const versions = page.getByRole('group', { name: 'Malody version' });
+	const versions = page.getByRole('combobox', { name: 'Malody version' });
 	await expect(versions).toHaveCount(0);
 	await page.getByRole('radio', { name: /Malody/ }).check();
-	await expect(versions.getByRole('radio', { name: '4.3.7 (.msz)' })).toBeChecked();
+	await expect(versions).toHaveText('4.3.7 (.msz)');
 	const skin = page.getByRole('checkbox', { name: /Sample skin/ });
 	await skin.uncheck();
 	await expect(versions).toHaveCount(0);
 	await skin.check();
-	await versions.getByRole('radio', { name: 'V (.msp)' }).check();
+	await pick(page, 'Malody version', 'V (.msp)');
 
 	// The skin follows the choice, which is made once for all.
 	await page.getByRole('button', { name: 'Edit Skin: Sample skin' }).click();
@@ -344,10 +352,9 @@ test('a skin without a key count for the chosen version cannot be chosen', async
 			await file('skin.osk', osuSkin)
 		]);
 	const two = page.getByRole('checkbox', { name: /Two/ });
-	const versions = page.getByRole('group', { name: 'Malody version' });
 	await page.getByRole('radio', { name: /Malody/ }).check();
 	await expect(page.getByRole('button', { name: 'Convert 2 to Malody' })).toBeEnabled();
-	await versions.getByRole('radio', { name: 'V (.msp)' }).check();
+	await pick(page, 'Malody version', 'V (.msp)');
 	await expect(two).toBeDisabled();
 	await expect(page.getByText('Watari makes 4K to 10K skins for Malody V.')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Convert 1 to Malody' })).toBeEnabled();
@@ -355,7 +362,7 @@ test('a skin without a key count for the chosen version cannot be chosen', async
 	// The version can still be changed if it refuses everything that is left.
 	await page.getByRole('checkbox', { name: /Sample/ }).uncheck();
 	await expect(page.getByRole('button', { name: 'Convert 0 to Malody' })).toBeDisabled();
-	await versions.getByRole('radio', { name: '4.3.7 (.msz)' }).check();
+	await pick(page, 'Malody version', '4.3.7 (.msz)');
 	await expect(page.getByRole('button', { name: 'Convert 1 to Malody' })).toBeEnabled();
 	await page.getByRole('radio', { name: /Etterna/ }).check();
 	await expect(two).toBeDisabled();
@@ -416,7 +423,7 @@ test('direction, keys, sizes, stage and sounds change the result', async ({ page
 	let drawn = await picture();
 	const malodyV = async () => {
 		await page.getByRole('radio', { name: /Malody/ }).check();
-		await page.getByRole('radio', { name: /^V / }).check();
+		await pick(page, 'Malody version', 'V (.msp)');
 	};
 	const changes = async (change: Promise<unknown>) => {
 		await change;
@@ -713,37 +720,36 @@ function taggedAudio(header: number[], tag: string): Buffer {
 	return buf;
 }
 
-test('key-count pills select preview independently of checkboxes and work from keyboard', async ({
+test('key-count tabs select preview independently of checkboxes and work from keyboard', async ({
 	page
 }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.goto('/');
 	await choose(page, 'sample.osk', osuSkin);
 
-	// No visible "Preview" buttons inside the pills.
+	// No visible "Preview" buttons inside the tabs.
 	await expect(page.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
-	const fourPill = page.locator('.key-pill').filter({ hasText: '4K' });
-	const sevenPill = page.locator('.key-pill').filter({ hasText: '7K' });
-	await expect(fourPill).toHaveAttribute('aria-current', 'true');
-	await expect(page.getByRole('heading', { name: 'Preview', exact: true })).toBeVisible();
+	const fourTab = page.locator('.key-tab').filter({ hasText: '4K' });
+	const sevenTab = page.locator('.key-tab').filter({ hasText: '7K' });
+	await expect(fourTab).toHaveAttribute('aria-current', 'true');
 	const canvas = page.locator('canvas');
 	const picture = () => canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL());
 	const four = await picture();
 
-	// Clicking the 7K pill switches the preview.
-	await sevenPill.getByRole('button', { name: 'Preview 7K' }).click();
-	await expect(sevenPill).toHaveAttribute('aria-current', 'true');
-	await expect(fourPill).not.toHaveAttribute('aria-current', 'true');
+	// Clicking the 7K tab switches the preview.
+	await sevenTab.getByRole('button', { name: 'Preview 7K' }).click();
+	await expect(sevenTab).toHaveAttribute('aria-current', 'true');
+	await expect(fourTab).not.toHaveAttribute('aria-current', 'true');
 	await expect.poll(picture).not.toBe(four);
 
 	// Unchecking 4K checkbox does not switch the preview back.
-	await fourPill.getByRole('checkbox', { name: '4K' }).uncheck();
-	await expect(sevenPill).toHaveAttribute('aria-current', 'true');
+	await fourTab.getByRole('checkbox', { name: '4K' }).uncheck();
+	await expect(sevenTab).toHaveAttribute('aria-current', 'true');
 
-	// Keyboard Enter selects 4K pill.
-	await fourPill.getByRole('button', { name: 'Preview 4K' }).focus();
+	// Keyboard Enter selects the 4K tab.
+	await fourTab.getByRole('button', { name: 'Preview 4K' }).focus();
 	await page.keyboard.press('Enter');
-	await expect(fourPill).toHaveAttribute('aria-current', 'true');
+	await expect(fourTab).toHaveAttribute('aria-current', 'true');
 	await expect.poll(picture).toBe(four);
 });
 
@@ -770,7 +776,7 @@ test('custom skin hit sounds support drop auto-match, validation, Web Audio prev
 	await expect(page.getByRole('combobox', { name: 'Hit sounds' })).toHaveCount(0);
 	await expect(group).toHaveCount(0);
 	await page.getByRole('radio', { name: /Malody/ }).check();
-	await page.getByRole('radio', { name: /^V / }).check();
+	await pick(page, 'Malody version', 'V (.msp)');
 	await expect(page.getByRole('combobox', { name: 'Hit sounds' })).toHaveCount(0);
 	await expect(group).toHaveCount(0);
 	await page.getByRole('radio', { name: /Quaver/ }).check();
@@ -888,7 +894,7 @@ test('custom skin hit sounds support drop auto-match, validation, Web Audio prev
 
 	// Convert to Malody 4.3.7.
 	await page.getByRole('radio', { name: /Malody/ }).check();
-	await page.getByRole('radio', { name: '4.3.7 (.msz)' }).check();
+	await pick(page, 'Malody version', '4.3.7 (.msz)');
 	await page.getByRole('button', { name: 'Convert to Malody' }).click();
 	const malodyOut = await download(page);
 	expect(await malodyOut.files.get('hit.wav')!.text()).toContain('normal-tag');

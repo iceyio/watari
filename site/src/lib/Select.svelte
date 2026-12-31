@@ -1,10 +1,12 @@
 <script lang="ts" generics="T">
+	import type { ClassValue } from 'svelte/elements';
+
 	interface Props {
 		label: string;
 		value: T;
 		options: readonly { readonly value: T; readonly label: string }[];
 		onchange: () => void;
-		class?: string;
+		class?: ClassValue;
 	}
 
 	let { label, value = $bindable(), options, onchange, class: className }: Props = $props();

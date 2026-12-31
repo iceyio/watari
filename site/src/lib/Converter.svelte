@@ -17,10 +17,10 @@
 	import BatchOptions from './BatchOptions.svelte';
 	import Failures from './Failures.svelte';
 	import GameIcon from './GameIcon.svelte';
-	import MalodyOption from './MalodyOption.svelte';
 	import MapOptions, { type Emptied } from './MapOptions.svelte';
 	import Notes from './Notes.svelte';
 	import Outcome from './Outcome.svelte';
+	import Select from './Select.svelte';
 	import SkinOptions from './SkinOptions.svelte';
 	import SongOptions from './SongOptions.svelte';
 	import Start from './Start.svelte';
@@ -42,6 +42,10 @@
 	let { heading, intro, from, to }: Props = $props();
 
 	const all: Game[] = ['osu', 'quaver', 'etterna', 'malody'];
+	const versions = (Object.keys(malodySkins) as MalodyVersion[]).map((value) => ({
+		value,
+		label: `${value} (${malodySkins[value]})`
+	}));
 	const client = new Client();
 	onDestroy(() => {
 		run++;
@@ -514,36 +518,50 @@
 			>
 				{#if editing === undefined}
 					<fieldset
-						class={[
-							'flex gap-3 max-sm:gap-2',
-							targets.length > 3 && 'max-sm:grid max-sm:grid-cols-2'
-						]}
+						class="relative grid grid-cols-1 gap-3"
 						aria-label="Convert to"
 						disabled={several && status === 'converting'}
 					>
-						{#each targets as game (game)}
-							<label
-								style:--own="var(--color-{game})"
-								class="flex min-h-15 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-panel border-2 border-line bg-panel px-4 text-lg font-extrabold transition-colors hover:bg-raised has-checked:border-(--own) has-checked:bg-[color-mix(in_oklab,var(--own)_16%,var(--color-panel))] has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent-light max-sm:relative max-sm:flex-col max-sm:justify-center max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-base"
-							>
-								<!-- Three names in a row fit on a phone without the circles, so they fill the box unseen. The border shows the choice. -->
-								<input
-									class="cursor-pointer accent-(--own) outline-none max-sm:absolute max-sm:inset-0 max-sm:size-full max-sm:opacity-0"
-									type="radio"
-									name="target"
-									value={game}
-									bind:group={chosen}
-									onchange={forget}
-								/>
-								<GameIcon {game} />
-								<span class="text-(--own)">{games[game].name}</span>
-								{#if entry}
-									<small class="ml-auto text-sm font-semibold text-soft max-md:hidden">
-										{outputOf(game)} file
-									</small>
-								{/if}
-							</label>
-						{/each}
+						<div
+							class={[
+								'flex gap-3 max-sm:gap-2',
+								targets.length > 3 && 'max-sm:grid max-sm:grid-cols-2'
+							]}
+						>
+							{#each targets as game (game)}
+								<label
+									style:--own="var(--color-{game})"
+									class="flex min-h-15 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-panel border-2 border-line bg-panel px-4 text-lg font-extrabold transition-colors hover:bg-raised has-checked:border-(--own) has-checked:bg-[color-mix(in_oklab,var(--own)_16%,var(--color-panel))] has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent-light max-sm:relative max-sm:flex-col max-sm:justify-center max-sm:gap-1 max-sm:px-1 max-sm:py-2 max-sm:text-base"
+								>
+									<!-- Three names in a row fit on a phone without the circles, so they fill the box unseen. The border shows the choice. -->
+									<input
+										class="cursor-pointer accent-(--own) outline-none max-sm:absolute max-sm:inset-0 max-sm:size-full max-sm:opacity-0"
+										type="radio"
+										name="target"
+										value={game}
+										bind:group={chosen}
+										onchange={forget}
+									/>
+									<GameIcon {game} />
+									<span class="text-(--own)">{games[game].name}</span>
+									{#if entry && !(skinForMalody && game === 'malody')}
+										<small class="ml-auto text-sm font-semibold text-soft max-md:hidden">
+											{outputOf(game)} file
+										</small>
+									{/if}
+								</label>
+							{/each}
+						</div>
+						{#if skinForMalody}
+							<!-- Malody is the last of the games, so on a wide screen this lies on its card. -->
+							<Select
+								class={['version-select', entry && 'in-card']}
+								label="Malody version"
+								options={versions}
+								bind:value={malody}
+								onchange={forget}
+							/>
+						{/if}
 					</fieldset>
 
 					{#if result && target && output}
@@ -614,13 +632,6 @@
 								<MapOptions {target} bind:settings onchange={forget} />
 							</fieldset>
 						{/if}
-						{#if skinForMalody}
-							<MalodyOption
-								bind:version={malody}
-								disabled={status === 'converting'}
-								onchange={forget}
-							/>
-						{/if}
 						<BatchOptions
 							{entries}
 							bind:picks
@@ -638,8 +649,7 @@
 								skin={entry.skin}
 								edit={entry.edit}
 								{target}
-								bind:malody
-								{several}
+								{malody}
 								{client}
 								converting={status === 'converting'}
 								onchange={forget}
