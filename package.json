@@ -18,7 +18,7 @@
 		"check": "tsc -p packages/convert && npm run check -w site",
 		"lint": "prettier --check . && eslint .",
 		"format": "prettier --write .",
-		"test": "vitest run --root packages/convert",
+		"test": "vitest run --root packages/convert && vitest run --root site",
 		"test:e2e": "npm run test:e2e -w site"
 	},
 	"devDependencies": {
