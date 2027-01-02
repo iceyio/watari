@@ -271,8 +271,13 @@ export interface Converted {
 	file: Blob;
 }
 
+export interface AudioTrack {
+	file: Blob;
+	length: number;
+}
+
 /** Song settings that can be set at the batch level and overridden per song. */
-export type SongOverridable = Omit<MapSettings, 'pack'>;
+type SongOverridable = Omit<MapSettings, 'pack'>;
 /** What is chosen for one song or skin, apart from what counts for all maps. */
 export type SongChanges = Omit<ConvertRequest, 'song' | 'target' | keyof MapSettings> &
 	Partial<SongOverridable>;

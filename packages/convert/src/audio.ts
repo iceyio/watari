@@ -2,7 +2,7 @@ import { looseFile } from './archive.ts';
 import { nameOf } from './paths.ts';
 import { InputError, type InputFile } from './types.ts';
 
-export type AudioFormat = 'mp3' | 'ogg' | 'wav';
+type AudioFormat = 'mp3' | 'ogg' | 'wav';
 
 /** Detects an MP3, OGG or WAV file from its header bytes. */
 function audioExtension(bytes: Uint8Array): AudioFormat | null {

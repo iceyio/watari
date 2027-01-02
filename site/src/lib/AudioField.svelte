@@ -1,8 +1,8 @@
 <script lang="ts">
 	import {
-		audioLength,
 		Cancelled,
 		InputError,
+		type AudioTrack,
 		type Chart,
 		type Client,
 		type MediaChoice
@@ -59,6 +59,8 @@
 	let placed = false;
 	/** Takes away what was wrong with the last file. */
 	let dismiss = () => {};
+	/** The audio just checked by `pick`, so the effect does not read it again. */
+	let ready: { file: File; track: AudioTrack } | null = null;
 	let gone = false;
 
 	function warn(text: string) {
@@ -126,17 +128,20 @@
 		length = NaN;
 		time = 0;
 		waiting = false;
-		if (!source) return;
+		if (!source) {
+			ready = null;
+			return;
+		}
+		const cached = ready && 'file' in source && ready.file === source.file ? ready.track : null;
+		ready = null;
 		let current = true;
 		let made = '';
-		client
-			.audio(source)
-			.then(async (blob) => {
-				if (!current || !blob) return;
+		(cached ? Promise.resolve(cached) : client.audio(source))
+			.then(async (track) => {
+				if (!current || !track) return;
+				const blob = track.file;
 				url = made = URL.createObjectURL(blob);
-				const seconds = await audioLength(blob);
-				if (!current) return;
-				length = seconds;
+				length = track.length;
 				if (blob.size > LARGE) return;
 				const decoded = await measure(blob);
 				if (!current) return;
@@ -206,9 +211,11 @@
 		const chosen = { path: file.name, file };
 		dismiss();
 		try {
-			const blob = await client.audio(chosen);
-			const length = blob ? await audioLength(blob) : NaN;
-			if (!gone && choice === before) set({ ...chosen, length });
+			const track = await client.audio(chosen);
+			if (!gone && choice === before) {
+				ready = track ? { file, track } : null;
+				set({ ...chosen, length: track?.length ?? NaN });
+			}
 		} catch (error) {
 			if (error instanceof Cancelled) return;
 			warn(error instanceof InputError ? error.message : `${file.name} cannot be read.`);

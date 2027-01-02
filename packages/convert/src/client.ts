@@ -3,6 +3,7 @@ import {
 	Cancelled,
 	InputError,
 	type AudioSource,
+	type AudioTrack,
 	type Batch,
 	type BatchItem,
 	type BatchSettings,
@@ -29,7 +30,7 @@ export type Request =
 	| { method: 'startBatch'; target: Game; settings: BatchSettings }
 	| { method: 'addToBatch'; item: BatchItem }
 	| { method: 'finishBatch' }
-	| { method: 'cancelBatch' };
+	| { method: 'cancelBatch'; batch?: number | undefined };
 
 export type Response =
 	| { id: number; done: number; total: number }
@@ -60,9 +61,9 @@ export class Client {
 		return this.#ask({ method: 'picture', source, large }) as Promise<ImageBitmap | null>;
 	}
 
-	/** An audio file to validate or preview. Null if missing. */
-	audio(source: AudioSource): Promise<Blob | null> {
-		return this.#ask({ method: 'audio', source }) as Promise<Blob | null>;
+	/** An audio file and its length in seconds to validate or preview. Null if missing. */
+	audio(source: AudioSource): Promise<AudioTrack | null> {
+		return this.#ask({ method: 'audio', source }) as Promise<AudioTrack | null>;
 	}
 
 	convert(request: ConvertRequest): Promise<Converted> {
@@ -94,7 +95,7 @@ export class Client {
 		progress: Progress,
 		signal: AbortSignal
 	): Promise<Batch | null> {
-		await this.#ask({ method: 'startBatch', target, settings });
+		const batch = (await this.#ask({ method: 'startBatch', target, settings })) as number;
 		try {
 			for (const [i, item] of items.entries()) {
 				if (signal.aborted) break;
@@ -104,10 +105,10 @@ export class Client {
 			if (!signal.aborted) return (await this.#ask({ method: 'finishBatch' })) as Batch;
 		} catch (error) {
 			// A worker that ended has nothing left to clean up.
-			if (this.#worker) await this.#ask({ method: 'cancelBatch' }).catch(() => {});
+			if (this.#worker) await this.#ask({ method: 'cancelBatch', batch }).catch(() => {});
 			throw error;
 		}
-		await this.#ask({ method: 'cancelBatch' });
+		await this.#ask({ method: 'cancelBatch', batch });
 		return null;
 	}
 

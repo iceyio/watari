@@ -490,6 +490,31 @@ describe('what stops a batch', () => {
 		}
 	);
 
+	test('rethrows non-quota errors from access.write instead of claiming no space left', async () => {
+		for (const failure of [
+			new DOMException('closed', 'InvalidStateError'),
+			new TypeError('io failed')
+		]) {
+			const handle = {
+				createSyncAccessHandle: async () => ({
+					write: () => {
+						throw failure;
+					},
+					close() {},
+					flush() {}
+				})
+			};
+			const root = { getFileHandle: async () => handle, removeEntry: async () => {} };
+			vi.stubGlobal('navigator', {
+				storage: { getDirectory: async () => root },
+				locks: { request: async (_: string, held: () => void) => held() }
+			});
+			const batch = await BatchFile.create();
+			await expect(batch.add([{ path: 'a', data: new Blob(['x']) }])).rejects.toBe(failure);
+			await batch.discard();
+		}
+	});
+
 	test.each([
 		['a TypeError', new TypeError('broken'), TypeError],
 		['QuotaExceededError', new DOMException('full', 'QuotaExceededError'), 'There is no space left']
@@ -919,5 +944,27 @@ describe('a batch', () => {
 			[0, 2],
 			[1, 2]
 		]);
+	});
+
+	test('ignores cancelBatch for an older batch id', async () => {
+		const { from, opened } = await mixed();
+		const first = await from.startBatch('quaver', MAP_DEFAULTS);
+		const second = await from.startBatch('quaver', MAP_DEFAULTS);
+		expect(second).not.toBe(first);
+		await from.cancelBatch(first);
+		await from.addToBatch({ song: opened.songs[0]!.id });
+		expect((await from.finishBatch()).file).not.toBeNull();
+		const third = await from.startBatch('quaver', MAP_DEFAULTS);
+		await from.cancelBatch(third);
+		await expect(from.finishBatch()).rejects.toThrow('Nothing is being converted');
+	});
+
+	test('frees the converter once on close()', async () => {
+		const converter = new Converter();
+		const free = vi.spyOn(converter, 'free');
+		const from = new Session(converter);
+		await from.close();
+		await from.close();
+		expect(free).toHaveBeenCalledTimes(1);
 	});
 });

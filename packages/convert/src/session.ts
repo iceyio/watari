@@ -84,6 +84,7 @@ export class Session {
 	#budget = new Budget();
 	#batch:
 		| {
+				id: number;
 				target: Game;
 				settings: BatchSettings;
 				file: BatchFile;
@@ -91,7 +92,9 @@ export class Session {
 				entries: BatchEntry[];
 		  }
 		| undefined;
+	#nextBatch = 0;
 	#lastBatch: BatchFile | undefined;
+	#closed = false;
 
 	constructor(converter: MapConverter, painter: Painter = new CanvasPainter()) {
 		this.#converter = converter;
@@ -265,16 +268,19 @@ export class Session {
 		return { ...rest, file: await writeArchive(files) };
 	}
 
-	async startBatch(target: Game, settings: BatchSettings): Promise<void> {
+	async startBatch(target: Game, settings: BatchSettings): Promise<number> {
 		await this.cancelBatch();
 		this.#releaseLastBatch();
+		const id = ++this.#nextBatch;
 		this.#batch = {
+			id,
 			target,
 			settings,
 			file: await BatchFile.create(),
 			names: new Names(),
 			entries: []
 		};
+		return id;
 	}
 
 	/** Converts one more song or skin. What goes wrong with it does not stop the others. */
@@ -320,10 +326,11 @@ export class Session {
 		return { fileName, file, entries };
 	}
 
-	async cancelBatch(): Promise<void> {
+	async cancelBatch(id?: number): Promise<void> {
 		const batch = this.#batch;
+		if (!batch || (id !== undefined && batch.id !== id)) return;
 		this.#batch = undefined;
-		await batch?.file.discard();
+		await batch.file.discard();
 	}
 
 	#releaseLastBatch(): void {
@@ -334,6 +341,10 @@ export class Session {
 	async close(): Promise<void> {
 		await this.cancelBatch();
 		this.#releaseLastBatch();
+		if (!this.#closed) {
+			this.#closed = true;
+			this.#converter.free();
+		}
 	}
 
 	async #songOf(

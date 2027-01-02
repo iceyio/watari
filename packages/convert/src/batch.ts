@@ -127,11 +127,13 @@ async function storedFile() {
 		stream: new WritableStream<Uint8Array<ArrayBuffer>>({
 			write(chunk) {
 				for (let at = 0; at < chunk.length;) {
-					let written = 0;
+					let written: number;
 					try {
 						written = access.write(chunk.subarray(at), { at: size });
 					} catch (error) {
-						console.error(error);
+						if (error instanceof DOMException && error.name === 'QuotaExceededError')
+							throw new InputError(FULL);
+						throw error;
 					}
 					if (written === 0) throw new InputError(FULL);
 					at += written;

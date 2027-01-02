@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { audioLength, Cancelled, InputError, type Client } from '@watari/convert';
+	import { Cancelled, InputError, type Client } from '@watari/convert';
 	import { onDestroy, type Snippet } from 'svelte';
 	import MediaIcon from './MediaIcon.svelte';
 	import { DropZone } from './dropzone.svelte.ts';
@@ -39,11 +39,10 @@
 		const chosen = { path: file.name, file };
 		dismiss();
 		try {
-			const blob = await client.audio(chosen);
-			const length = blob ? await audioLength(blob) : NaN;
+			const track = await client.audio(chosen);
 			if (!gone && value === before) {
 				dismiss();
-				value = { ...chosen, length };
+				value = { ...chosen, length: track?.length ?? NaN };
 				onchange();
 			}
 		} catch (error) {

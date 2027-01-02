@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import init, { Converter } from '../wasm/watari_maps.js';
 import { room, sweep } from './batch.ts';
+import { audioLength } from './length.ts';
 import { pictures } from './pictures.ts';
 import { Session } from './session.ts';
 import { InputError, type Progress } from './types.ts';
@@ -21,6 +22,7 @@ async function handle(request: Request, progress: Progress): Promise<unknown> {
 		}
 		void sweep();
 		await session?.close();
+		session = undefined;
 		session = new Session(new Converter());
 		return session.open(request.inputs, progress);
 	}
@@ -36,8 +38,10 @@ async function handle(request: Request, progress: Progress): Promise<unknown> {
 				throw new InputError(`${request.source.path} is damaged.`);
 			return image;
 		}
-		case 'audio':
-			return session.audio(request.source);
+		case 'audio': {
+			const file = await session.audio(request.source);
+			return file && { file, length: await audioLength(file) };
+		}
 		case 'convert':
 			return session.convert(request.request);
 		case 'look':
@@ -53,7 +57,7 @@ async function handle(request: Request, progress: Progress): Promise<unknown> {
 		case 'finishBatch':
 			return session.finishBatch();
 		case 'cancelBatch':
-			return session.cancelBatch();
+			return session.cancelBatch(request.batch);
 	}
 }
 
@@ -74,7 +78,9 @@ async function shrunk(file: Blob, width: number, height: number): Promise<ImageB
 	}
 }
 
-self.onmessage = async ({ data }: MessageEvent<Request & { id: number }>) => {
+let queue = Promise.resolve();
+
+async function respond(data: Request & { id: number }): Promise<void> {
 	let response: Response;
 	let last = Date.now();
 	const progress: Progress = (done, total) => {
@@ -91,5 +97,15 @@ self.onmessage = async ({ data }: MessageEvent<Request & { id: number }>) => {
 	// The pictures of a look are moved to the page. Copies would stay here until memory runs short.
 	const moved =
 		['look', 'picture'].includes(data.method) && response.ok ? [...pictures(response.value)] : [];
-	self.postMessage(response, moved);
+	try {
+		self.postMessage(response, moved);
+	} catch (error) {
+		// Without an answer the page would wait forever, and so would every request after this one.
+		const message = String(error);
+		self.postMessage({ id: data.id, ok: false, known: false, message } satisfies Response);
+	}
+}
+
+self.onmessage = ({ data }: MessageEvent<Request & { id: number }>) => {
+	queue = queue.then(() => respond(data));
 };
