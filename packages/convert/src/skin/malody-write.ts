@@ -133,7 +133,7 @@ export async function writeMalody(
 export async function cover({ layouts: [layout] }: Skin, out: Output): Promise<void> {
 	if (!layout) return;
 	const side = 256;
-	const scale = (side * 0.9) / stageWidth(layout);
+	const scale = (side * 0.9) / Math.max(1, stageWidth(layout));
 	const edges = columnEdges(layout);
 	const layers = layout.columns.map(({ note: [note], width }, i): Layer => {
 		const art = first(note);
@@ -273,7 +273,7 @@ class Writer {
 		this.#rhythm = rhythm;
 		this.#pictures = pictures;
 		this.#up = layout.scroll === 'up';
-		this.#left = layout.centre - stageWidth(layout) / 2;
+		this.#left = layout.centre - Math.max(1, stageWidth(layout)) / 2;
 	}
 
 	#name(what: string): string {
@@ -314,7 +314,7 @@ class Writer {
 		const edges = columnEdges(this.#layout);
 		for (const [i, column] of columns.entries()) await this.#column(i + 1, column, edges[i] ?? 0);
 		await this.#glow(edges);
-		const width = stageWidth(this.#layout);
+		const width = Math.max(1, stageWidth(this.#layout));
 		if (barLine && barLine[3] > 0) {
 			const middle = across(this.#layout.centre);
 			this.#nodes.push(
@@ -348,7 +348,8 @@ class Writer {
 
 	async #stage(): Promise<void> {
 		const { columns, backdrop, padding, lines, left, right, hint, hitLine, hitY } = this.#layout;
-		const width = stageWidth(this.#layout);
+		const width = Math.max(1, stageWidth(this.#layout));
+		const span = Math.max(1, width + 2 * padding);
 		const edges = columnEdges(this.#layout);
 		// As pictures, since it is not known for sure how the game places a node with only a colour.
 		const colour = async (name: string, values: Values, [r, g, b, a]: Colour, alpha = 1) => {
@@ -363,7 +364,7 @@ class Writer {
 			this.#nodes.push(node(name, { ...values, tex, opacity: opacity(shown) }));
 		};
 		if (backdrop) {
-			const place = { zindex: Z.stage, ...this.#tall(-padding, width + 2 * padding) };
+			const place = { zindex: Z.stage, ...this.#tall(-padding, span) };
 			if (backdrop.art.shape === 'fill' && backdrop.art.colour)
 				await colour('_stage', place, backdrop.art.colour, backdrop.alpha);
 			else if (backdrop.alpha > 0)
@@ -406,7 +407,7 @@ class Writer {
 			this.#nodes.push(
 				node('_hint', {
 					zindex: Z.hint,
-					...this.#box(-padding, hitY + hint.y + hint.height / 2, width + 2 * padding, hint.height),
+					...this.#box(-padding, hitY + hint.y + hint.height / 2, span, hint.height),
 					tex: await this.#pictures.art(this.#name('hint'), this.#seen(hint.art))
 				})
 			);

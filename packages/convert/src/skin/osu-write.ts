@@ -334,7 +334,7 @@ class Writer {
 		const lightName = this.#name('stage-light');
 		this.#set('StageLight', lightName);
 		if (light && columns.some((column) => column.light) && light.height >= 1) {
-			const width = stageWidth(this.#layout) / keys;
+			const width = Math.max(1, stageWidth(this.#layout) / keys);
 			await sized(out, lightName, width, light.height, [
 				{ art: light.art, x: 0, y: 0, width, height: light.height }
 			]);

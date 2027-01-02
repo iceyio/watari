@@ -467,7 +467,7 @@ async function lookAt(
 		height,
 		bottom
 	});
-	const width = stageWidth(layout);
+	const width = Math.max(1, stageWidth(layout));
 	const edges = columnEdges(layout);
 	const ratio = (art: Art) => art.height / art.width;
 	const mean = meanWidth(layout);
@@ -483,7 +483,7 @@ async function lookAt(
 		return [{ art, height }];
 	});
 	const { hint, light, left, right, backdrop } = layout;
-	const wide = width + 2 * layout.padding;
+	const wide = Math.max(1, width + 2 * layout.padding);
 	return {
 		keys: layout.keys,
 		tuning: tuningOf(layout),

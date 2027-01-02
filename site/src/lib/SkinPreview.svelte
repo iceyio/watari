@@ -97,10 +97,10 @@
 				pressed: place(column.pressed)
 			};
 		});
-		const stage = x;
+		const stage = Math.max(1, x);
 		const { padding } = look;
 		const beside = Math.max(look.left?.width ?? 0, look.right?.width ?? 0, 8);
-		const wide = stage + 2 * (padding + Math.min(beside, 120));
+		const wide = Math.max(1, stage + 2 * (padding + Math.min(beside, 120)));
 		// The whole height of the screen, unless the stage is too wide for that.
 		// The whole width too while the stage is moved, since its place is not to be seen otherwise.
 		const whole = centre !== look.tuning.centre;

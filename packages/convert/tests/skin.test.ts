@@ -996,18 +996,26 @@ describe('missing and damaged files', () => {
 	});
 
 	it('clamps negative stage width and writes blank images for scale 0', async () => {
-		const negSpacing = await convert(
-			{
+		for (const spacing of ['-40,-40,-40', '-100,-100,-100']) {
+			const files = {
 				'skin.ini': osuIni(
-					'[Mania]\nKeys: 4\nColumnWidth: 30,30,30,30\nColumnSpacing: -100,-100,-100\n'
+					`[Mania]\nKeys: 4\nColumnWidth: 30,30,30,30\nColumnSpacing: ${spacing}\n`
 				),
 				'mania-note1.png': png(32, 16, RED)
-			},
-			'quaver'
-		);
-		const mask = picture(negSpacing.out, '4k/Stage/stage-bgmask.png');
-		expect(mask.width).toBeLessThanOrEqual(16);
-		expect(mask.height).toBeGreaterThanOrEqual(1);
+			};
+			const negSpacing = await convert(files, 'quaver', {});
+			const mask = picture(negSpacing.out, '4k/Stage/stage-bgmask.png');
+			expect(mask.width).toBeLessThanOrEqual(16);
+			expect(mask.height).toBeGreaterThanOrEqual(1);
+
+			const malodyOut = await convert(files, 'malody', {});
+			const cover = picture(malodyOut.out, 'cover.png');
+			expect([cover.width, cover.height]).toEqual([256, 256]);
+			const mui = new TextDecoder().decode(malodyOut.out.get('script-key-4K.mui'));
+			expect(mui).not.toMatch(/NaN|Infinity|size=-/);
+			const look = await malodyOut.session.look(malodyOut.info.id, 4, 0);
+			expect(look.width).toBeGreaterThanOrEqual(1);
+		}
 
 		const zeroScale = await convert(
 			{
