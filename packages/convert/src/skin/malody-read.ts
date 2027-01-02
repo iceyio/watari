@@ -75,11 +75,11 @@ export async function readMalody(
 	};
 	let skin: Skin | null = null;
 	const lookups = { count: 0 };
+	const root = new Pictures(folder, lookups);
+	for (const path of folder.paths()) if (/^[^/]+\.plist$/.test(path)) await root.addAtlas(path);
 	for (const keys of keyCounts) {
 		const mui = await parseMui(text, scripts.get(keys) ?? '', keys);
-		const pictures = new Pictures(folder, lookups);
-		for (const path of folder.paths())
-			if (/^[^/]+\.plist$/.test(path)) await pictures.addAtlas(path);
+		const pictures = root.clone();
 		for (const path of mui.atlases) await pictures.addAtlas(path);
 		const reader = new Reader(mui, keys, pictures);
 		const layout = await reader.layout();
@@ -149,6 +149,13 @@ class Pictures {
 	constructor(folder: Folder, budget: { count: number }) {
 		this.#folder = folder;
 		this.#budget = budget;
+	}
+
+	clone(): Pictures {
+		const copy = new Pictures(this.#folder, this.#budget);
+		copy.#frames = new Map(this.#frames);
+		copy.#atlases = new Set(this.#atlases);
+		return copy;
 	}
 
 	async addAtlas(path: string): Promise<void> {

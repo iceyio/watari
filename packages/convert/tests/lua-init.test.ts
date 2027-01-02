@@ -321,6 +321,8 @@ describe('the Init of a script', () => {
 		'for i = 1, 1e9 do end',
 		'for i = 1, 1e5 do for j = 1, 1e5 do m.Width = j end end',
 		'for i = 2, 1, 0 do end',
+		'for i = 1, 10, 0 do end',
+		'for i = 9007199254740990, 9007199254740991, 0.25 do end',
 		`local s = 'x' for i = 1, 1e9 do s = s .. s end`,
 		'local t = {} for i = 1, 1e9 do t[i] = {} end',
 		'local function f() f() f() end f()',

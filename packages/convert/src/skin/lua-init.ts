@@ -210,9 +210,13 @@ class InitReader extends Reader {
 		const [from, to, step = 1] = range.map((value) => this.value(value));
 		if (typeof from !== 'number' || typeof to !== 'number' || typeof step !== 'number')
 			return this.#repeat([declare([name], UNKNOWN), ...body]);
-		for (let i = from; step > 0 ? i <= to : i >= to; i += step) {
+		if (step === 0) this.host.spend(Infinity);
+		for (let i = from; step > 0 ? i <= to : i >= to;) {
 			this.host.spend(1);
 			this.block([declare([name], i), ...body]);
+			const next = i + step;
+			if (next === i) this.host.spend(Infinity);
+			i = next;
 		}
 	}
 
