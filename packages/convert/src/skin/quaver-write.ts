@@ -251,6 +251,7 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 	const receptorTop = 768 - offset - drawnHeight;
 
 	const coloured = columns.some(({ note, head }) => note.length > 1 || head.length > 1);
+	const ends = columns.filter(({ tail }) => tail).length;
 	for (const [i, column] of columns.entries()) {
 		const n = i + 1;
 		const objects = `${folder}/HitObjects`;
@@ -267,7 +268,10 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 					first(strips[snap + 1] ?? strips.at(-1) ?? strips[0])
 				);
 		await strip(out, `${objects}/note-holdbody-${n}`, stretchedBody(column.body, layout));
-		if (column.tail) await out.copy(`${objects}/note-holdend-${n}.png`, column.tail);
+		const end = `${objects}/note-holdend-${n}.png`;
+		if (column.tail) await out.copy(end, column.tail);
+		// Quaver shows its own picture for a missing one. As high as a note, it ends the body at the same place.
+		else if (ends > 0) await out.paint(end, first(head).width, first(head).height, []);
 		for (const [state, { art, height, bottom }] of [
 			['up', column.receptor],
 			['down', column.pressed]
@@ -282,7 +286,6 @@ async function writeLayout(layout: Layout, out: Output): Promise<string[]> {
 				}
 			]);
 	}
-	const ends = columns.filter(({ tail }) => tail).length;
 
 	const stage = Math.max(1, size * keys + gap * (keys - 1));
 	const ini = [

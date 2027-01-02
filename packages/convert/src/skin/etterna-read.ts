@@ -1,7 +1,7 @@
 import { TooLarge, type Source } from '../archive.ts';
 import { InputError } from '../types.ts';
 import { Files, Folder, MOST_FRAMES } from './folder.ts';
-import { drawn, shrink, type Layer } from './image.ts';
+import { drawn, emptyRows, shrink, topOf, type Layer, type Painter } from './image.ts';
 import { number, Section } from './ini.ts';
 import {
 	callsOf,
@@ -377,15 +377,22 @@ class Noteskin {
 	}
 
 	metric(group: string, key: string): string | undefined {
+		const lower = group.toLowerCase();
 		for (const sections of this.#metrics) {
-			const value = sections.get(group.toLowerCase())?.get(key);
+			const value = sections.get(lower)?.get(key);
 			if (value !== undefined) return value;
+		}
+		if (lower !== 'notedisplay') {
+			for (const sections of this.#metrics) {
+				const value = sections.get('notedisplay')?.get(key);
+				if (value !== undefined) return value;
+			}
 		}
 		return undefined;
 	}
 
-	amount(key: string): number {
-		const text = this.metric('NoteDisplay', key)?.replace(/\/\/.*/, '');
+	amount(key: string, group = 'NoteDisplay'): number {
+		const text = this.metric(group, key)?.replace(/\/\/.*/, '');
 		return number(text) ?? 0;
 	}
 
@@ -515,7 +522,7 @@ class Noteskin {
 		const { folder, path } = place;
 		if (depth > 12) return node();
 		if (IMAGES.some((extension) => path.endsWith(extension))) {
-			const frames = await this.#frames(place, null, element);
+			const frames = await this.#frames(place, null, element, button);
 			return { ...node(), frames };
 		}
 		const text = (await folder.text(path)) ?? '';
@@ -566,7 +573,7 @@ class Noteskin {
 						? this.#find(texture, IMAGES, place)
 						: null;
 			if (file && IMAGES.some((extension) => file.path.endsWith(extension)))
-				result.frames = await this.#frames(file, order(value), element);
+				result.frames = await this.#frames(file, order(value), element, button);
 		} else if (actor === 'Model') this.models = true;
 		// With a list of children, Etterna leaves out the actors beside it.
 		const children = entries.get('children');
@@ -591,7 +598,8 @@ class Noteskin {
 	async #frames(
 		{ folder, path }: Place,
 		list: { frame: number; seconds: number }[] | null,
-		element: string
+		element: string,
+		button: string
 	): Promise<Some<Frame> | null> {
 		const sheet = await folder.art(path);
 		if (!sheet) return null;
@@ -606,13 +614,13 @@ class Noteskin {
 		const part = /head/i.test(element) ? 'HoldHead' : 'TapNote';
 		const coloured = /^(tap note|(hold|roll) head)/i.test(element);
 		const step = (axis: 'X' | 'Y') =>
-			coloured ? this.amount(`${part}NoteColorTextureCoordSpacing${axis}`) : 0;
+			coloured ? this.amount(`${part}NoteColorTextureCoordSpacing${axis}`, button) : 0;
 		const [stepX, stepY] = [step('X'), step('Y')];
 		const colours = Math.min(
 			RHYTHMS.length,
-			Math.max(1, number(this.metric('NoteDisplay', `${part}NoteColorCount`)) ?? 8)
+			Math.max(1, number(this.metric(button, `${part}NoteColorCount`)) ?? 8)
 		);
-		const byBeat = this.metric('NoteDisplay', `${part}NoteColorType`)?.toLowerCase() === 'progress';
+		const byBeat = this.metric(button, `${part}NoteColorType`)?.toLowerCase() === 'progress';
 		// The steps are parts of the texture, whose sides are the next powers of two unless stretched.
 		const [wide, high] = [sheet.width, sheet.height].map((side) =>
 			path.includes('stretch') ? side : 2 ** Math.ceil(Math.log2(side))
@@ -858,6 +866,8 @@ function compose(name: string, list: Shown[], half: number, rhythm = 0): Art {
 		Math.abs(only.x) + Math.abs(only.y) < 0.5 &&
 		Math.abs(only.width - ETTERNA_COLUMN) < 1 &&
 		Math.abs(only.height - 2 * capped) < 1 &&
+		// A picture can be drawn higher or lower than it is, with `res` in its name.
+		Math.abs((pick(only).height / pick(only).width) * only.width - only.height) < 1 &&
 		(only.turn % 180 === 0 || Math.abs(only.width - only.height) < 1)
 	)
 		return {
@@ -940,7 +950,11 @@ async function chainOf(mode: Mode, input: Files, root: string) {
  * Reads a noteskin for the game types it is for. Its folder says which one, and without that what is
  * in it. Says why if there is no picture of a note that Watari can find.
  */
-export async function readEtterna(input: Files, root: string): Promise<Skin | string> {
+export async function readEtterna(
+	input: Files,
+	root: string,
+	painter: Painter
+): Promise<Skin | string> {
 	const folder = /(?:^|\/)(dance|kb7|pump|beat|popn|solo)\/[^/]*$/i.exec(root)?.[1]?.toLowerCase();
 	const modes = ETTERNA_MODES.filter((mode) => mode.folder === (folder ?? mode.folder));
 	if (modes.length === 0)
@@ -949,7 +963,7 @@ export async function readEtterna(input: Files, root: string): Promise<Skin | st
 	let problem = '';
 	for (const mode of modes) {
 		if (!folder && mode.keys !== 4 && !(await namesKeys(input, root))) continue;
-		const layout = await readMode(mode, input, root).catch((error: unknown) => {
+		const layout = await readMode(mode, input, root, painter).catch((error: unknown) => {
 			if (error instanceof TooLarge) throw error;
 			// Commands that nest without end run out of stack.
 			if (error instanceof InputError || error instanceof RangeError) return TOO_MUCH;
@@ -981,7 +995,12 @@ async function namesKeys(input: Files, root: string): Promise<boolean> {
 	return /\bkey1\b/i.test(text ?? '');
 }
 
-async function readMode(mode: Mode, input: Files, root: string): Promise<Layout | string> {
+async function readMode(
+	mode: Mode,
+	input: Files,
+	root: string,
+	painter: Painter
+): Promise<Layout | string> {
 	const { keys, buttons } = mode;
 	const { chain, metrics, onDefault, lacking, beside } = await chainOf(mode, input, root);
 	const [own] = chain;
@@ -1063,7 +1082,7 @@ async function readMode(mode: Mode, input: Files, root: string): Promise<Layout 
 			return actor && skin.shown(actor, STAND);
 		};
 		// When notes fall down the pictures of the body are turned over, or the caps change places.
-		const flips = skin.amount('FlipHoldBodyWhenReverse') !== 0;
+		const flips = skin.amount('FlipHoldBodyWhenReverse', button) !== 0;
 		const over = (list: Shown[]) =>
 			flips ? list.map((shown) => ({ ...shown, flip: !shown.flip })) : list;
 		skin.byColour = false;
@@ -1073,13 +1092,38 @@ async function readMode(mode: Mode, input: Files, root: string): Promise<Layout 
 			: still(plainArt('Hold bodies', 0.4, 0, 'fill'));
 		const cap = over((await parts(`Hold ${flips ? 'Bottomcap' : 'Topcap'} Inactive`)) ?? []);
 		const offset = flips
-			? skin.amount('StopDrawingHoldBodyOffsetFromTail')
-			: -skin.amount('StartDrawingHoldBodyOffsetFromHead');
+			? skin.amount('StopDrawingHoldBodyOffsetFromTail', button)
+			: -skin.amount('StartDrawingHoldBodyOffsetFromHead', button);
 		// The cap goes on from the end of the body, which is in the middle of the picture here.
 		const ends = [
 			...cap.slice(0, 1).map((shown) => ({ ...shown, y: -(offset + shown.height / 2) })),
 			...((await parts('Hold Tail Inactive')) ?? [])
 		].filter(({ frame }) => frame.width > 2 && frame.height > 2);
+		// osu! and Quaver put the lower edge of the end where that of a note is, and stop the body in
+		// the middle of the picture. So it starts there and is no higher than the end and the body need.
+		const [{ width: across, height: tall }] = all[0].frames;
+		const below = ((tall / across) * ETTERNA_COLUMN) / 2;
+		const halfOf = (shown: Shown) => reach([{ ...shown, y: 0 }]);
+		// Nothing can be drawn below that edge, so an end that reaches further moves up until all of it shows.
+		let up = Math.max(0, ...ends.map((shown) => shown.y + halfOf(shown) - below));
+		const least = () => Math.max(2 - below, below + 2 * (offset + up));
+		const endUpTo = (above: number) => {
+			const middle = (above - below) / 2 - up;
+			const list = ends.map((shown) => ({ ...shown, y: shown.y + middle }));
+			return compose(`${button} Hold End`, list, (above + below) / 2);
+		};
+		let above = Math.max(least(), ...ends.map((shown) => halfOf(shown) - shown.y + up));
+		if (ends.length > 0) {
+			const art = endUpTo(above);
+			// What is wrong with a picture is told when it is drawn.
+			const data = await painter.pixels(topOf(art)).catch(() => null);
+			const empty = data ? emptyRows(data, art.width) / art.height : 0;
+			const tip = above - empty * (above + below);
+			// osu!stable draws every body up to the middle of a note, where it would stick out over a lower end.
+			up += Math.max(0, -tip);
+			// Empty rows at the tip would move the middle up, and the body would stick out as well.
+			above = Math.max(least(), tip, 0);
+		}
 
 		const actor = await skin.element(button, 'Receptor');
 		const inside = (list: Shown[]) =>
@@ -1115,7 +1159,7 @@ async function readMode(mode: Mode, input: Files, root: string): Promise<Layout 
 			note: all,
 			head: head?.all ?? all,
 			body,
-			tail: ends.length > 0 ? compose(`${button} Hold End`, ends, reach(ends)) : null,
+			tail: ends.length > 0 ? endUpTo(above) : null,
 			receptor,
 			pressed: held.length > 0 ? placed('Receptor pressed', held) : receptor,
 			tapScale: ETTERNA_UNIT,
@@ -1174,7 +1218,7 @@ async function readMode(mode: Mode, input: Files, root: string): Promise<Layout 
 		receptorsOnTop: false,
 		flipNotes: false,
 		flipTails: true,
-		bodyRepeats: skin.amount('UseStretchHolds') === 0,
+		bodyRepeats: skin.amount('UseStretchHolds', buttons[0]) === 0,
 		comboY: 344,
 		judgementY: 492,
 		barLine: null,

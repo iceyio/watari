@@ -1075,4 +1075,105 @@ return Def.ActorFrame {
 		const note = [...out.keys()].find((path) => path.includes('dance/Gap/_Left Note'));
 		expect(note).toContain(`(res ${width}x`);
 	});
+
+	it('reads per-column hold offsets from each button section', async () => {
+		const perButton = async (ini: string) => {
+			const session = new Session(new Converter(), new NodePainter());
+			const { skins } = await session.open([
+				{
+					path: 'pack.zip',
+					file: await zip({
+						...arrows,
+						'Arrows/metrics.ini': ini
+					})
+				}
+			]);
+			return session.look(skins[0]!.id, 4, 0);
+		};
+		const withButtonOffset = await perButton(
+			metrics.replace(
+				'StopDrawingHoldBodyOffsetFromTail=0',
+				'StopDrawingHoldBodyOffsetFromTail=0\n[Down]\nStopDrawingHoldBodyOffsetFromTail=-24'
+			)
+		);
+		const withGlobalOffset = await perButton(
+			metrics.replace(
+				'StopDrawingHoldBodyOffsetFromTail=0',
+				'StopDrawingHoldBodyOffsetFromTail=-24'
+			)
+		);
+		// Left inherits 0 from [NoteDisplay], Down overrides to -24.
+		expect(withButtonOffset.columns[0]!.tail!.height).not.toBeCloseTo(
+			withButtonOffset.columns[1]!.tail!.height
+		);
+		expect(withButtonOffset.columns[1]!.tail!.height).toBeCloseTo(
+			withGlobalOffset.columns[1]!.tail!.height
+		);
+	});
+
+	it('puts the end of a hold where Etterna has it, or as low as all of it shows', async () => {
+		const end = async (offset: number) => {
+			const ini = metrics.replace('OffsetFromTail=0', `OffsetFromTail=${offset}`);
+			const { picture } = await convert({ ...arrows, 'Arrows/metrics.ini': ini }, 'quaver');
+			return picture('4k/HitObjects/note-holdend-1.png');
+		};
+		// A note reaches 32 below and above its middle. The lower edge of both is on the beat.
+		const late = await end(24);
+		expect([late.width, late.height]).toEqual([64, 112]);
+		expect([20, 28, 52, 60].map((y) => pixel(late, 32, y))).toEqual([CLEAR, BLUE, RED, CLEAR]);
+		const early = await end(-24);
+		expect([early.width, early.height]).toEqual([64, 40]);
+		expect([2, 14, 20, 30, 36].map((y) => pixel(early, 32, y))).toEqual([
+			BLUE,
+			BLUE,
+			RED,
+			RED,
+			CLEAR
+		]);
+		// A cap that reaches below the lower edge moves up until all of it shows.
+		for (const offset of [-48, -200]) {
+			const low = await end(offset);
+			expect([low.width, low.height]).toEqual([64, 32]);
+			expect([2, 14, 18, 30].map((y) => pixel(low, 32, y))).toEqual([BLUE, BLUE, RED, RED]);
+		}
+	});
+
+	it('keeps an end as high as it is drawn, whatever the size of its picture', async () => {
+		const rest = Object.entries(arrows).filter(([path]) => !path.includes('BottomCap'));
+		const squeezed = {
+			...Object.fromEntries(rest),
+			'Arrows/metrics.ini': metrics.replace('OffsetFromTail=0', 'OffsetFromTail=-48'),
+			'Arrows/Down Hold BottomCap Active (res 64x16).png': png(64, 32, BLUE)
+		};
+		const { picture } = await convert(squeezed, 'quaver');
+		const end = picture('4k/HitObjects/note-holdend-1.png');
+		// 16 high, with its tip at the middle of a note, where osu!stable stops the body.
+		expect([end.width, end.height]).toEqual([64, 32]);
+		expect([2, 14, 18, 30].map((y) => pixel(end, 32, y))).toEqual([BLUE, BLUE, CLEAR, CLEAR]);
+	});
+
+	it('leaves the empty rows at the tip of an end out, so that the body stops where it should', async () => {
+		const files = {
+			...arrows,
+			'Arrows/metrics.ini': metrics.replace('OffsetFromTail=0', 'OffsetFromTail=-16'),
+			// Turned over, the 12 rows are at the bottom and the empty ones at the tip.
+			'Arrows/Down Hold BottomCap Active.png': png(64, 64, (_, y) => (y < 12 ? BLUE : CLEAR))
+		};
+		const { picture } = await convert(files, 'quaver');
+		const end = picture('4k/HitObjects/note-holdend-1.png');
+		// The body stops in the middle of the picture, and the end goes on from there to the middle of a note.
+		expect([end.width, end.height]).toEqual([64, 40]);
+		expect([6, 10, 18, 22].map((y) => pixel(end, 32, y))).toEqual([CLEAR, BLUE, BLUE, CLEAR]);
+	});
+
+	it('gives Quaver an empty end for a column without one, as high as a note', async () => {
+		const ini = `${metrics}[Right]\nFlipHoldBodyWhenReverse=0\n`;
+		const { picture, text } = await convert({ ...arrows, 'Arrows/metrics.ini': ini }, 'quaver');
+		expect(text('skin.ini')).toContain('DrawLongNoteEnd = True');
+		expect(pixel(picture('4k/HitObjects/note-holdend-1.png'), 32, 4)).toEqual(BLUE);
+		const end = picture('4k/HitObjects/note-holdend-4.png');
+		const head = picture('4k/HitObjects/note-holdhitobject-4.png');
+		expect(end.width / end.height).toBeCloseTo(head.width / head.height);
+		expect(pixel(end, Math.floor(end.width / 2), Math.floor(end.height / 2))[3]).toBe(0);
+	});
 });

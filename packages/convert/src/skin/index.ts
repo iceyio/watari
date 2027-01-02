@@ -81,7 +81,7 @@ export class Skins {
 			const label = root || name;
 			try {
 				if (game === 'etterna') {
-					const skin = await readEtterna(input, root);
+					const skin = await readEtterna(input, root, this.#painter);
 					if (typeof skin === 'string') {
 						skipped.push({ name: label, reason: skin });
 						continue;
@@ -124,6 +124,7 @@ export class Skins {
 				skipped.push({ name: label, reason });
 			}
 		}
+		this.#painter.clear?.();
 		for (const { skin, root } of noteskins.values()) found.push(this.#add(skin, root, name));
 		return found;
 	}
