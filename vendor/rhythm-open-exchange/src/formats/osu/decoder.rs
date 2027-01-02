@@ -168,13 +168,20 @@ fn early_version_offset_us(beatmap: &super::types::OsuBeatmap) -> i64 {
     }
 }
 
+const MAX_US: i64 = i32::MAX as i64 * 1000;
+
 fn build_timing_points(beatmap: &super::types::OsuBeatmap, chart: &mut RoxChart) {
     let offset_us = early_version_offset_us(beatmap);
     let mut points = Vec::with_capacity(beatmap.timing_points.len());
     for tp in &beatmap.timing_points {
+        if !tp.time.is_finite() {
+            continue;
+        }
         #[allow(clippy::cast_possible_truncation)]
         // ms→µs i64: a float to int cast saturates
-        let time_us = ((tp.time * 1000.0).round() as i64).saturating_add(offset_us);
+        let time_us = ((tp.time * 1000.0).round() as i64)
+            .saturating_add(offset_us)
+            .clamp(-MAX_US, MAX_US);
         if let Some(bpm) = tp.bpm() {
             points.push(TimingPoint::Bpm {
                 time_us,

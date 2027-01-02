@@ -463,6 +463,54 @@ fn extreme_offsets_and_timestamps_do_not_overflow() {
 }
 
 #[test]
+fn non_finite_and_extreme_osu_timing_points_are_bounded() {
+    let text = "\
+osu file format v14
+[General]
+Mode: 3
+[Difficulty]
+CircleSize: 4
+[TimingPoints]
+NaN,500,4,1,0,100,1,0
+-inf,500,4,1,0,100,1,0
+inf,500,4,1,0,100,1,0
+0,300,4,1,0,100,1,0
+1e20,500,4,1,0,100,1,0
+[HitObjects]
+64,192,1000,1,0,0:0:0:0:
+";
+    let maps = read("x.osu", text.as_bytes()).maps;
+    assert_eq!(maps.len(), 1);
+    assert!((speed(&maps[0], 0.0) - 200.0).abs() < 0.01);
+    let limit = i64::from(i32::MAX) * 1000;
+    assert!(
+        maps[0]
+            .chart
+            .timing_points
+            .iter()
+            .all(|tp| tp.time_us().abs() <= limit)
+    );
+    for target in [Game::Quaver, Game::Malody] {
+        let out = write(&maps, &request(target, &maps)).unwrap();
+        let written = &out.files[0].text;
+        assert!(
+            !written.contains("NaN") && !written.to_ascii_lowercase().contains("inf"),
+            "{target:?}:\n{written}"
+        );
+        let parsed = one(extension(target), written);
+        assert!(
+            parsed
+                .chart
+                .timing_points
+                .iter()
+                .all(|tp| tp.time_us().abs() <= limit),
+            "{target:?}"
+        );
+    }
+    assert!(write(&maps, &request(Game::Etterna, &maps)).is_err());
+}
+
+#[test]
 fn common_bpm_tie_picks_first_seen_bpm() {
     let text = "Mode: Keys4\nBPMDoesNotAffectScrollVelocity: true\nTimingPoints:\n- {StartTime: 0, Bpm: 120}\n- {StartTime: 1000, Bpm: 180}\nHitObjects:\n- {StartTime: 2000, Lane: 1}\n";
     let map = one("tie.qua", text);

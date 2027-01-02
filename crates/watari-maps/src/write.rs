@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use rox::formats::osu::encoder::{to_beatmap, write_beatmap};
 use rox::formats::qua::encoder::{to_qua, write_qua};
@@ -276,7 +276,19 @@ fn job<'a>(map: &'a Map, chart: &'a ChartRequest, name: String, request: &Reques
 
 /// Replaces scroll velocity changes with ones that cancel BPM changes, so notes scroll at one speed.
 fn flatten_sv(chart: &mut RoxChart) {
-    let base = common_bpm(chart);
+    let end = chart
+        .notes
+        .iter()
+        .map(rox::Note::end_time_us)
+        .max()
+        .unwrap_or(0);
+    let base = rox::formats::qua::decoder::common_bpm(
+        end,
+        chart
+            .timing_points
+            .iter()
+            .filter_map(|tp| Some((tp.time_us(), tp.bpm_value()?))),
+    );
     let earliest_note = chart
         .notes
         .iter()
@@ -320,37 +332,6 @@ fn flatten_sv(chart: &mut RoxChart) {
         }
     }
     chart.timing_points = flattened;
-}
-
-/// The BPM that lasts longest up to the last note; the first seen breaks ties.
-fn common_bpm(chart: &RoxChart) -> f32 {
-    let end = chart
-        .notes
-        .iter()
-        .map(rox::Note::end_time_us)
-        .max()
-        .unwrap_or(0);
-    let mut points: Vec<(i64, f32)> = chart
-        .timing_points
-        .iter()
-        .filter_map(|tp| {
-            let bpm = tp.bpm_value()?;
-            (bpm.is_finite() && bpm > 0.0).then_some((tp.time_us(), bpm))
-        })
-        .collect();
-    points.sort_by_key(|point| point.0);
-    let mut lengths: HashMap<u32, (usize, f32, i64)> = HashMap::new();
-    for (index, &(time, bpm)) in points.iter().enumerate() {
-        let start = if index == 0 { 0 } else { time };
-        let next = points.get(index + 1).map_or(end, |point| point.0.min(end));
-        let length = next.saturating_sub(start).max(0);
-        let entry = lengths.entry(bpm.to_bits()).or_insert((index, bpm, 0));
-        entry.2 = entry.2.saturating_add(length);
-    }
-    lengths
-        .values()
-        .max_by_key(|&&(first, _, length)| (length, core::cmp::Reverse(first)))
-        .map_or(120.0, |&(_, bpm, _)| bpm)
 }
 
 /// Gives keysounds the names of their files in the output and removes those without one.

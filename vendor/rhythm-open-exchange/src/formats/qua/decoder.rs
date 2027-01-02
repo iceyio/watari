@@ -95,7 +95,19 @@ fn build_timing_points(qua: &QuaChart) -> Vec<TimingPoint> {
     );
     if qua.bpm_does_not_affect_sv {
         points.sort_by_key(TimingPoint::time_us);
-        divide_by_bpm(&points, qua.initial_scroll_velocity, common_bpm(qua))
+        let end = qua
+            .hit_objects
+            .iter()
+            .map(|ho| us(ho.hold_end().unwrap_or(ho.start_time)))
+            .max()
+            .unwrap_or(0);
+        let base = common_bpm(
+            end,
+            qua.timing_points
+                .iter()
+                .map(|tp| (us(tp.start_time), tp.bpm)),
+        );
+        divide_by_bpm(&points, qua.initial_scroll_velocity, base)
     } else {
         from_resetting(points)
     }
@@ -134,26 +146,21 @@ fn divide_by_bpm(points: &[TimingPoint], initial: f32, base: f32) -> Vec<TimingP
     result
 }
 
-/// The BPM that lasts longest up to the last note, which Quaver takes as the base.
-fn common_bpm(qua: &QuaChart) -> f32 {
-    let end = qua
-        .hit_objects
-        .iter()
-        .map(|ho| us(ho.hold_end().unwrap_or(ho.start_time)))
-        .max()
-        .unwrap_or(0);
-    let mut points: Vec<(i64, f32)> = qua
-        .timing_points
-        .iter()
-        .filter(|tp| tp.bpm.is_finite() && tp.bpm > 0.0)
-        .map(|tp| (us(tp.start_time), tp.bpm))
+/// The BPM that lasts longest up to `end_us`, with the first seen breaking ties.
+#[must_use]
+pub fn common_bpm(end_us: i64, points: impl IntoIterator<Item = (i64, f32)>) -> f32 {
+    let mut points: Vec<(i64, f32)> = points
+        .into_iter()
+        .filter(|&(_, bpm)| bpm.is_finite() && bpm > 0.0)
         .collect();
     points.sort_by_key(|point| point.0);
     let mut lengths: HashMap<u32, (usize, f32, i64)> = HashMap::new();
     for (index, &(time, bpm)) in points.iter().enumerate() {
         // The first BPM also covers what comes before it.
         let start = if index == 0 { 0 } else { time };
-        let next = points.get(index + 1).map_or(end, |point| point.0.min(end));
+        let next = points
+            .get(index + 1)
+            .map_or(end_us, |point| point.0.min(end_us));
         let length = next.saturating_sub(start).max(0);
         let entry = lengths.entry(bpm.to_bits()).or_insert((index, bpm, 0));
         entry.2 = entry.2.saturating_add(length);
