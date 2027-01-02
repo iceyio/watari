@@ -13,7 +13,7 @@ import { BatchFile } from './batch.ts';
 import { Names, extensionOf, folderOf, nameOf, safeName, safePath } from './paths.ts';
 import { playable } from './silence.ts';
 import { noteskinName } from './skin/etterna-write.ts';
-import { CanvasPainter, checkSize, imageSize, type Painter } from './skin/image.ts';
+import { CanvasPainter, checkSize, pictureSize, type Painter } from './skin/image.ts';
 import type { Holds } from './skin/holds.ts';
 import { Skins } from './skin/index.ts';
 import {
@@ -608,7 +608,7 @@ const mediaName = (name: string, fallback: string): string =>
 async function readPicture(input: InputFile) {
 	const name = nameOf(input.path);
 	const data = await looseFile(input).read();
-	const size = imageSize(new Uint8Array(await data.arrayBuffer()));
+	const size = await pictureSize(data);
 	if (!size) throw new InputError(`${name} is not a PNG or JPEG picture.`);
 	checkSize(name, size.width, size.height);
 	// Games go by the extension, which can be wrong.
@@ -770,7 +770,7 @@ class Media {
 		const source = this.#find(reference);
 		if (!source) throw new InputError(`${reference} is missing from the files.`);
 		const data = await source.read();
-		const size = imageSize(new Uint8Array(await data.arrayBuffer()));
+		const size = await pictureSize(data);
 		if (!size) return null;
 		try {
 			checkSize(reference, size.width, size.height);

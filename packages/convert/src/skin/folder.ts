@@ -1,12 +1,11 @@
 import { TooLarge, type Source } from '../archive.ts';
 import { safePath } from '../paths.ts';
 import { InputError } from '../types.ts';
-import { checkSize, imageSize } from './image.ts';
+import { checkSize, pictureSize } from './image.ts';
 import type { Art } from './model.ts';
 
 const IMAGE_BYTES = 64 * 1024 * 1024;
 const TEXT_BYTES = 1024 * 1024;
-const HEADER_BYTES = 64 * 1024;
 /** Longer animations are cut. */
 export const MOST_FRAMES = 240;
 
@@ -106,12 +105,7 @@ export class Folder {
 		const full = this.#files.get(path)?.path ?? path;
 		const file = await this.file(path);
 		if (!file) return null;
-		const head = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer());
-		const size =
-			imageSize(head) ??
-			(file.size > head.length && head[0] === 0xff && head[1] === 0xd8
-				? imageSize(new Uint8Array(await file.arrayBuffer()))
-				: null);
+		const size = await pictureSize(file);
 		try {
 			if (!size) throw new InputError('This is not a PNG or JPEG picture.');
 			checkSize(full, size.width, size.height);

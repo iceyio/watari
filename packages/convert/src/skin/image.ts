@@ -6,6 +6,20 @@ const LONGEST = 40_000;
 const PIXELS = 64_000_000;
 /** What every graphics card can show, and what is written at most. */
 const TEXTURE = 4096;
+const HEADER_BYTES = 64 * 1024;
+
+/** The size of a PNG or JPEG file, reading only the header first. */
+export async function pictureSize(
+	file: Blob
+): Promise<{ width: number; height: number; png: boolean } | null> {
+	const head = new Uint8Array(await file.slice(0, HEADER_BYTES).arrayBuffer());
+	return (
+		imageSize(head) ??
+		(file.size > head.length && head[0] === 0xff && head[1] === 0xd8
+			? imageSize(new Uint8Array(await file.arrayBuffer()))
+			: null)
+	);
+}
 
 /** The size in a PNG or JPEG header, null for anything else. */
 export function imageSize(

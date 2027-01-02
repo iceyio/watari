@@ -967,4 +967,32 @@ describe('a batch', () => {
 		await from.close();
 		expect(free).toHaveBeenCalledTimes(1);
 	});
+
+	test('reads PNG header without loading the whole picture', async () => {
+		const big = new Uint8Array(70_000);
+		big.set([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0,
+			0x00, 0x10, 0, 0, 0x00, 0x10, 8, 6, 0, 0, 0, 0, 0, 0, 0
+		]);
+		const data = await zip({
+			'a.osu': sample('osu/mania_4k.osu'),
+			'bg.jpg': big
+		});
+		const from = session();
+		const { songs } = await from.open([{ path: 'a.osz', file: data }]);
+		const chart = songs[0]!.charts[0]!;
+		const sizes: number[] = [];
+		const real = Blob.prototype.arrayBuffer;
+		const spy = vi.spyOn(Blob.prototype, 'arrayBuffer').mockImplementation(function (this: Blob) {
+			sizes.push(this.size);
+			return real.call(this);
+		});
+		try {
+			const found = await from.picture({ chart: chart.id, kind: 'background' });
+			expect(found).not.toBeNull();
+			expect(sizes.every((size) => size <= 65_536)).toBe(true);
+		} finally {
+			spy.mockRestore();
+		}
+	});
 });
